@@ -351,24 +351,24 @@
               <button class="btn" type="button" data-build-action="preview">Show hologram</button>
               <button class="btn" type="button" data-build-action="peek_solid" id="build-peek-solid">Peek solid build</button>
               <button class="btn primary" type="button" data-build-action="start">Start build</button>
-              <button class="btn" type="button" data-build-action="pause">Pause</button>
-              <button class="btn" type="button" data-build-action="resume">Resume</button>
-              <button class="btn" type="button" data-build-action="stop">Stop</button>
-              <button class="btn" type="button" data-build-action="takeover">Take over</button>
+              <button class="btn build-job-only" type="button" data-build-action="pause">Pause</button>
+              <button class="btn build-job-only" type="button" data-build-action="resume">Resume</button>
+              <button class="btn build-job-only" type="button" data-build-action="stop">Stop</button>
+              <button class="btn build-job-only" type="button" data-build-action="takeover">Take over</button>
             </div>
             <div class="build-layer-bar">
-              <span class="muted small">Layer focus:</span>
-              <button class="btn sm" type="button" id="build-layer-prev" title="Previous layer">− Layer</button>
-              <span id="build-layer-readout" class="mono small">Auto (all)</span>
-              <button class="btn sm" type="button" id="build-layer-next" title="Next layer">+ Layer</button>
-              <button class="btn sm" type="button" id="build-layer-auto" title="Show all layers bottom-up">Auto</button>
+              <span class="muted small build-job-only">Layer focus:</span>
+              <button class="btn sm build-job-only" type="button" id="build-layer-prev" title="Previous layer">− Layer</button>
+              <span id="build-layer-readout" class="mono small build-job-only">Auto (all)</span>
+              <button class="btn sm build-job-only" type="button" id="build-layer-next" title="Next layer">+ Layer</button>
+              <button class="btn sm build-job-only" type="button" id="build-layer-auto" title="Show all layers bottom-up">Auto</button>
               <button class="btn sm" type="button" id="build-only-held" title="Highlight only the block currently in your hand">Only held block</button>
             </div>
             <p id="build-activity" class="muted">Configure placement before starting.</p>
-            <label for="build-progress-meter" id="build-progress-label">Verified blocks</label>
-            <progress id="build-progress-meter" value="0" max="1"></progress>
-            <dl id="build-metrics" class="build-metrics"></dl>
-            <div class="build-controls">
+            <label class="build-job-only" for="build-progress-meter" id="build-progress-label">Verified blocks</label>
+            <progress class="build-job-only" id="build-progress-meter" value="0" max="1"></progress>
+            <dl id="build-metrics" class="build-metrics build-job-only"></dl>
+            <div class="build-controls build-job-only">
               <button class="btn sm" type="button" data-build-action="verify">Verify</button>
               <button class="btn sm" type="button" data-build-action="repair">Repair</button>
               <button class="btn sm" type="button" data-build-action="recalculate">Recalculate</button>

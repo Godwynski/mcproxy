@@ -199,3 +199,12 @@ test("materialPlan treats live rows covered by the inventory as ready and counts
   assert.equal(done.text, "Everything is gathered.");
   assert.deepEqual(materialPlan(undefined), { items: [], ready: 0, total: 0, slots: 0, shulkers: 0, text: "Everything is gathered." });
 });
+
+test("unsupportedNote explains the importer's skip counts in plain words", () => {
+  assert.equal(unsupportedNote("block entity data", 24), "24 blocks have extra data (chest contents, sign text, colors) that won't be copied");
+  assert.equal(unsupportedNote("block entity data", 1), "1 block has extra data (chest contents, sign text, colors) that won't be copied");
+  assert.equal(unsupportedNote("entities", 1), "1 entity (mobs, item frames, armor stands) won't be placed");
+  assert.equal(unsupportedNote("entities", 3), "3 entities (mobs, item frames, armor stands) won't be placed");
+  assert.equal(unsupportedNote("minecraft:end_portal", 2, (n) => n.replace("minecraft:", "")), "end_portal × 2 · AutoBuild can't place this block");
+  assert.equal(unsupportedNote("minecraft:barrier", "x"), "minecraft:barrier × 0 · AutoBuild can't place this block");
+});

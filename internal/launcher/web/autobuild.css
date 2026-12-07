@@ -3,6 +3,7 @@
 #view-autobuild[data-empty="true"] .build-workbench { grid-template-columns: minmax(0, 1fr); }
 #view-autobuild[data-empty="true"] .build-preview-tools { display: none; }
 #view-autobuild[data-empty="true"] .build-canvas-wrap { height: 160px; }
+#view-autobuild[data-job="false"] .build-job-only { display: none; }
 .build-emergency:disabled { display: none; } /* only there while something can be stopped */
 .build-view { max-width: 1360px; margin-inline: auto; gap: 14px; }
 .build-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
@@ -76,7 +77,13 @@
 .build-filter-active { background: var(--accent-soft); }
 @container (max-width: 820px) {
   .build-workbench { grid-template-columns: minmax(0, 1fr); }
-  .build-side { grid-template-columns: minmax(0, 1fr); }
+  /* One column: follow the task order (structure, place & mode, then build and materials). */
+  .build-main, .build-side { display: contents; }
+  .build-stage { order: 1; }
+  #build-settings { order: 2; }
+  .build-progress { order: 3; }
+  .build-inspection { order: 4; }
+  .build-side > section { order: 5; }
 }
 @container (max-width: 540px) {
   .build-inspection { grid-template-columns: minmax(0, 1fr); }

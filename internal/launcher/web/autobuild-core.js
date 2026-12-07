@@ -185,5 +185,13 @@
     return value === undefined || value === null ? "—" : Math.round(Number(value) || 0) + " / 20";
   }
 
-  Object.assign(globalThis, { outOf20, buildConfig, buildProjection, fitProjection, buildActionPayload, nudgeAnchor, stepRotation, nextMirror, placeAheadOfPlayer, buildActionStates, stackLabel, materialPlan });
+  // The importer's skip counts in plain words. "entities" and "block entity data" are mcstructure.Parse labels.
+  function unsupportedNote(name, count, displayName = (value) => value) {
+    const n = Number(count) || 0;
+    if (name === "entities") return n + (n === 1 ? " entity" : " entities") + " (mobs, item frames, armor stands) won't be placed";
+    if (name === "block entity data") return n + (n === 1 ? " block has" : " blocks have") + " extra data (chest contents, sign text, colors) that won't be copied";
+    return displayName(name) + " × " + n + " · AutoBuild can't place this block";
+  }
+
+  Object.assign(globalThis, { unsupportedNote, outOf20,buildConfig, buildProjection, fitProjection, buildActionPayload, nudgeAnchor, stepRotation, nextMirror, placeAheadOfPlayer, buildActionStates, stackLabel, materialPlan });
 })();

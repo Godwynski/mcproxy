@@ -435,7 +435,7 @@ body.map-open .split { grid-template-columns: 1fr; }
 }
 @container (max-width: 520px) {
   .mod-desc { display: none; }
-  .task-name { width: 100%; }
+  .task-btns { flex-basis: 100%; } /* name and state share the first line */
 }
 
 /* ---------- narrow: beside the emulator ---------- */
@@ -463,7 +463,7 @@ body.map-open .split { grid-template-columns: 1fr; }
   .bar { gap: 6px; padding: 0 6px; }
   .conn { max-width: 40%; }
   #on-count { display: none; }
-  .task-name { width: 100%; }
+  .task-btns { flex-basis: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
