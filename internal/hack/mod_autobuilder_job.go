@@ -511,6 +511,17 @@ func (b *AutoBuilder) controlJob(ctx Ctx, w *World, command BuilderCommand) erro
 		if err := next.Config.validate(); err != nil {
 			return err
 		}
+	case "set_options":
+		// Toggles that are safe to change while building; placement, mode and supply need a pause.
+		c := command.Config
+		if c == nil {
+			return errors.New("job configuration is required")
+		}
+		next.Config.AirPlace, next.Config.AutoSelect, next.Config.RealmSafe = c.AirPlace, c.AutoSelect, c.RealmSafe
+		next.Config.AvoidMobs, next.Config.AllowNight = c.AvoidMobs, c.AllowNight
+		b.airPlace.Value, b.autoSelect.Value, b.realmSafe.Value = c.AirPlace, c.AutoSelect, c.RealmSafe || b.isRealmTarget
+		b.avoidMobs.Value, b.allowNight.Value = c.AvoidMobs, c.AllowNight
+		b.dirty, b.hasEval = true, false
 	case "set_filter":
 		if command.FilterBlock != nil {
 			next.Config.FilterBlock = normalizeBuilderFilter(*command.FilterBlock)
@@ -602,6 +613,10 @@ func (b *AutoBuilder) controlJob(ctx Ctx, w *World, command BuilderCommand) erro
 		return err
 	}
 	b.job = &next
+	if command.Action == "set_options" {
+		b.addJobEvent("Live settings updated")
+		return nil
+	}
 	if command.Action == "set_filter" {
 		if b.peeking {
 			_, _ = b.enablePeek(ctx, w)

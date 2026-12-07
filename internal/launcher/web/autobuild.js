@@ -208,6 +208,9 @@
       button.disabled = act.nudge;
     }
     byId("build-apply").disabled = act.apply;
+    // While building, only live options can change; locked fields would otherwise look applied when they are not.
+    for (const [name, node] of Object.entries(fields)) node.disabled = settingLocked(name, activeBuild);
+    byId("build-live-note").hidden = !activeBuild;
     byId("build-here").disabled = !connected || activeBuild || busy;
     const aheadBtn = byId("build-ahead");
     if (aheadBtn) aheadBtn.disabled = !connected || activeBuild || busy;
@@ -467,6 +470,11 @@
     perform(() => mutate("configure", { config: readConfig() }));
   });
   form.addEventListener("input", (event) => {
+    const state = view?.build?.state;
+    if ((state === "running" || state === "cleanup") && liveOptions.includes(event.target.name)) {
+      perform(() => mutate("set_options", { config: readConfig() }));
+      return;
+    }
     changed = true;
     if (["rotation", "mirror", "region_enabled"].includes(event.target.name)) fetchPreview();
     renderStatus();
