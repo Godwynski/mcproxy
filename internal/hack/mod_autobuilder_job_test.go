@@ -435,3 +435,52 @@ func TestBuilderConfigAirPlaceReachesTheModule(t *testing.T) {
 		}
 	}
 }
+
+// Ticking Air place in the launcher during a running build must take effect without a pause.
+func TestBuilderSetOptionsTurnsOnAirPlaceMidBuild(t *testing.T) {
+	dir := t.TempDir()
+	library := mcstructure.Library{Dir: filepath.Join(dir, "library")}
+	entry, err := library.Import("pillar.mcstructure", writeBuilderUpload(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, grid := builderTestWorld()
+	grid.set(0, 63, 0, "minecraft:stone", nil) // the player's floor; the pillar floats above air
+	w.Inventory[0] = item(10, 64)
+	ab := NewAutoBuilder()
+	manager := NewManager(&fakeCtx{}, w, "", []Module{ab})
+	if err := manager.BindBuilderJob(library, filepath.Join(dir, "job.json")); err != nil {
+		t.Fatal(err)
+	}
+	cfg := DefaultBuilderConfig()
+	cfg.StructureID, cfg.Anchor, cfg.Hologram, cfg.Interval = entry.ID, mcstructure.Pos{X: 2, Y: 66, Z: 0}, false, 1
+	if err := manager.BuilderControl(BuilderCommand{Action: "configure", Config: &cfg}); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.BuilderControl(BuilderCommand{Action: "start"}); err != nil {
+		t.Fatal(err)
+	}
+	in := authInput(w.Self.Pos, 1)
+	manager.HandleClient(in)
+	if _, sent := in.ItemInteractionData.Value(); sent {
+		t.Fatal("placed a floating block with air place off")
+	}
+
+	live := cfg
+	live.AirPlace = true
+	live.Anchor = mcstructure.Pos{X: 50, Y: 66, Z: 0} // not a live option: must be ignored
+	if err := manager.BuilderControl(BuilderCommand{Action: "set_options", Config: &live}); err != nil {
+		t.Fatalf("set_options during a running build: %v", err)
+	}
+	if s := manager.BuilderStatus(); s.State != "running" || !s.Config.AirPlace || s.Config.Anchor != cfg.Anchor {
+		t.Fatalf("after set_options: state=%q air=%v anchor=%v", s.State, s.Config.AirPlace, s.Config.Anchor)
+	}
+	in = authInput(w.Self.Pos, 20)
+	manager.HandleClient(in)
+	if tx, ok := in.ItemInteractionData.Value(); !ok || tx.BlockPosition != (protocol.BlockPos{2, 66, 0}) {
+		t.Fatalf("air place should now fill the floating cell (2,66,0), got ok=%v %+v", ok, tx)
+	}
+	if err := manager.BuilderControl(BuilderCommand{Action: "set_options"}); err == nil {
+		t.Fatal("set_options without a config must fail")
+	}
+}

@@ -185,6 +185,11 @@
     return value === undefined || value === null ? "—" : Math.round(Number(value) || 0) + " / 20";
   }
 
+  // Settings the proxy applies to a running build (action set_options). The rest wait for a pause,
+  // except the mode, which has its own "Switch mode during build" button.
+  const liveOptions = ["air_place", "auto_select", "realm_safe", "avoid_mobs", "allow_night"];
+  const settingLocked = (name, activeBuild) => Boolean(activeBuild) && name !== "mode" && !liveOptions.includes(name);
+
   // The importer's skip counts in plain words. "entities" and "block entity data" are mcstructure.Parse labels.
   function unsupportedNote(name, count, displayName = (value) => value) {
     const n = Number(count) || 0;
@@ -193,5 +198,5 @@
     return displayName(name) + " × " + n + " · AutoBuild can't place this block";
   }
 
-  Object.assign(globalThis, { unsupportedNote, outOf20,buildConfig, buildProjection, fitProjection, buildActionPayload, nudgeAnchor, stepRotation, nextMirror, placeAheadOfPlayer, buildActionStates, stackLabel, materialPlan });
+  Object.assign(globalThis, { liveOptions, settingLocked, unsupportedNote, outOf20,buildConfig, buildProjection, fitProjection, buildActionPayload, nudgeAnchor, stepRotation, nextMirror, placeAheadOfPlayer, buildActionStates, stackLabel, materialPlan });
 })();

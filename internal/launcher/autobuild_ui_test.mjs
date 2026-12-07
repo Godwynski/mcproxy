@@ -208,3 +208,13 @@ test("unsupportedNote explains the importer's skip counts in plain words", () =>
   assert.equal(unsupportedNote("minecraft:end_portal", 2, (n) => n.replace("minecraft:", "")), "end_portal × 2 · AutoBuild can't place this block");
   assert.equal(unsupportedNote("minecraft:barrier", "x"), "minecraft:barrier × 0 · AutoBuild can't place this block");
 });
+
+test("during a build only live options stay editable; everything is editable otherwise", () => {
+  for (const name of ["air_place", "auto_select", "realm_safe", "avoid_mobs", "allow_night", "mode"]) {
+    assert.equal(settingLocked(name, true), false, name);
+  }
+  for (const name of ["anchor_x", "rotation", "material", "storage", "hologram", "replace"]) {
+    assert.equal(settingLocked(name, true), true, name);
+    assert.equal(settingLocked(name, false), false, name);
+  }
+});
