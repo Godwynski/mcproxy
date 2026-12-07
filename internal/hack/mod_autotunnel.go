@@ -1,0 +1,1686 @@
+package hack
+
+import (
+	"fmt"
+	"log/slog"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"mcproxy/internal/miner"
+	"mcproxy/internal/xray"
+
+	"github.com/go-gl/mathgl/mgl32"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+)
+
+const (
+	tunnelWatchdogTicks     = 80   // 4s at 20 Hz without break/step progress -> halt
+	tunnelChunkWaitTicks    = 60   // 3s waiting for unloaded chunks before halting
+	tunnelBridgeConfirmWait = 20   // 1s waiting for server UpdateBlock after bridging
+	tunnelDebrisRadius      = 3    // shell/ahead radius for ancient_debris notifications
+	tunnelMaxDetourNodes    = 1024 // BFS cap for horizontal hazard detours
+	tunnelRetreatSteps      = 3    // max breadcrumb cells to back off on emergency lava/fire
+)
+
+type tunnelState uint8
+
+const (
+	tunnelStateHalted tunnelState = iota
+	tunnelStateActive
+	tunnelStateRetreat
+)
+
+func (s tunnelState) String() string {
+	switch s {
+	case tunnelStateActive:
+		return "tunneling"
+	case tunnelStateRetreat:
+		return "retreating"
+	default:
+		return "halted"
+	}
+}
+
+type tunnelStep struct {
+	Feet   miner.Pos
+	Dir    miner.Pos
+	Bridge bool
+}
+
+type tunnelBridgeState struct {
+	active  bool
+	target  miner.Pos // air block at feet.Y-1 to fill
+	support miner.Pos // solid block clicked on side face
+	face    int32
+	clicked mgl32.Vec3
+	slot    int
+	restore int
+	aimed   int
+	wait    int
+}
+
+// tunnelPlaceBlocks expands minerSealBlocks with common Nether building blocks so Nether
+// tunneling can bridge safe floor gaps or seal sudden lava leaks automatically.
+var tunnelPlaceBlocks = func() map[string]bool {
+	m := make(map[string]bool, len(minerSealBlocks)+6)
+	for k := range minerSealBlocks {
+		m[k] = true
+	}
+	for _, b := range []string{"blackstone", "polished_blackstone", "basalt", "smooth_basalt", "cobbled_basalt", "nether_bricks", "nether_brick"} {
+		m[b] = true
+	}
+	return m
+}()
+
+// AutoTunnel safely digs a 1x2 forward tunnel (designed for the Nether) using packet movement
+// and server-authoritative block breaking, detouring around lava, fire, magma, falling gravel,
+// and bridging safe floor gaps.
+type AutoTunnel struct {
+	*Base
+
+	direction    *EnumSetting
+	length       *IntSetting
+	lavaMargin   *IntSetting
+	detour       *BoolSetting
+	detourRange  *IntSetting
+	bridgeGaps   *BoolSetting
+	sealLava     *BoolSetting
+	stopOnDebris *BoolSetting
+	debrisMode   bool
+	avoidMobs    *BoolSetting
+	minHealth    *IntSetting
+	pickReserve  *IntSetting
+
+	mgr         *Manager
+	pup         *puppet
+	state       tunnelState
+	statusNote  string
+	haltReason  string
+	origin      miner.Pos
+	dir         miner.Pos // locked cardinal tunnel heading
+	targetY     int32
+	route       []tunnelStep
+	breadcrumbs miner.Breadcrumbs
+	bridge      tunnelBridgeState
+	seal        minerSeal
+	breaker     blockBreaker
+	breakSlot   int
+	breakTool   string
+	walking     bool
+	lastDir     miner.Pos
+
+	clientYaw, clientPitch float32
+	lastHP                 float32
+	hasLastHP              bool
+
+	tickCount        uint64
+	lastProgressTick uint64
+	chunkWaitSince   uint64
+	chunkWaiting     bool
+
+	startTime       time.Time
+	blocksDug       int
+	advanced        int
+	lavaAvoided     int
+	debrisSeen      map[miner.Pos]bool
+	retreatReason   string
+	borrowedRestore int
+}
+
+func init() { Register(func() Module { return NewAutoTunnel() }) }
+
+// NewAutoTunnel returns a disabled, transient AutoTunnel module.
+func NewAutoTunnel() *AutoTunnel {
+	b := NewBase("autotunnel", "AutoTunnel", CatWorld,
+		"Safe 1x2 Nether auto-tunneler that avoids/detours around lava, fire, and gravel, bridges gaps, and spots Ancient Debris.")
+	return &AutoTunnel{
+		Base:            b,
+		direction:       b.Enum("direction", "Direction", "facing", "facing", "north", "south", "east", "west"),
+		length:          b.Int("length", "Length (0=endless)", 0, 0, 2000),
+		lavaMargin:      b.Int("lava_margin", "Lava Margin", 2, 1, 4),
+		detour:          b.Bool("detour", "Detour Around Lava", true),
+		detourRange:     b.Int("detour_range", "Detour Range", 6, 2, 12),
+		bridgeGaps:      b.Bool("bridge_gaps", "Bridge Safe Gaps", true),
+		sealLava:        b.Bool("seal_lava", "Seal Lava Leaks", true),
+		stopOnDebris:    b.Bool("stop_on_debris", "Stop On Ancient Debris", false),
+		avoidMobs:       b.Bool("avoid_mobs", "Avoid Hostile Mobs", true),
+		minHealth:       b.Int("min_health", "Min Health", 10, 1, 20),
+		pickReserve:     b.Int("pick_reserve", "Pickaxe Reserve", 15, 1, 200),
+		debrisSeen:      make(map[miner.Pos]bool),
+		borrowedRestore: -1,
+	}
+}
+
+// Transient prevents AutoTunnel from auto-starting on join.
+func (m *AutoTunnel) Transient() {}
+
+// Commands returns chat commands owned by AutoTunnel.
+func (m *AutoTunnel) Commands() []string { return []string{".autotunnel"} }
+
+func (m *AutoTunnel) setManager(mgr *Manager) { m.mgr = mgr }
+
+func (m *AutoTunnel) active() bool {
+	return m.Enabled() && m.state != tunnelStateHalted
+}
+
+func (m *AutoTunnel) movementConflict() string {
+	if m.mgr == nil {
+		return ""
+	}
+	if mod, ok := m.mgr.byID["diamondminer"]; ok {
+		if dm, ok := mod.(*DiamondMiner); ok && dm.Enabled() && dm.state != minerStateHalted {
+			return "DiamondMiner"
+		}
+	}
+	if mod, ok := m.mgr.byID["packetmove"]; ok {
+		if pm, ok := mod.(*PacketMove); ok && pm.Enabled() && pm.busy() {
+			return "PacketMove"
+		}
+	}
+	if mod, ok := m.mgr.byID["freecam"]; ok && mod.Enabled() {
+		return "Freecam"
+	}
+	return ""
+}
+
+func (m *AutoTunnel) resetRun(w *World, debrisMode bool) error {
+	if c := m.movementConflict(); c != "" {
+		return fmt.Errorf("stop %s before starting AutoTunnel", c)
+	}
+	if w != nil && w.Self.Dead {
+		return fmt.Errorf("cannot start while dead")
+	}
+	if w != nil && m.minHealth != nil && w.Self.Health > 0 && w.Self.Health <= float32(m.minHealth.Value) {
+		return fmt.Errorf("health %.0f is at or below min_health (%d)", w.Self.Health, m.minHealth.Value)
+	}
+
+	dx, dz := m.resolvedDir(w)
+	origin := miner.Pos{}
+	yaw := float32(0)
+	if w != nil {
+		origin = selfFeetPos(w)
+		yaw = w.Self.Yaw
+	}
+	dir := miner.Pos{X: dx, Z: dz}
+	if debrisMode {
+		if w == nil || w.Self.Dimension != packet.DimensionNether {
+			return fmt.Errorf("Ancient Debris mode can only start in the Nether")
+		}
+		if _, reason := tunnelToolFor(w, "minecraft:ancient_debris", m.pickReserve.Value); reason != "" {
+			return fmt.Errorf("Ancient Debris pickaxe: %s", reason)
+		}
+		// The starting cell may connect to the tunnel behind the player.
+		back := tunnelAdd(origin, miner.Pos{X: -dx, Z: -dz})
+		if reason := coveredTunnelShell(w, origin, back, tunnelAdd(origin, dir)); reason != "" {
+			return fmt.Errorf("start inside a covered 1×2 tunnel: %s", reason)
+		}
+	}
+	if w != nil {
+		m.lastHP = w.Self.Health
+		m.hasLastHP = true
+	} else {
+		m.lastHP = 0
+		m.hasLastHP = false
+	}
+
+	m.state = tunnelStateActive
+	m.debrisMode = debrisMode
+	m.origin = origin
+	m.dir = dir
+	m.targetY = origin.Y
+	m.lastDir = m.dir
+	m.route = nil
+	m.walking = false
+	m.bridge = tunnelBridgeState{restore: -1}
+	m.seal = minerSeal{}
+	m.breaker.reset()
+	m.breakSlot = -1
+	m.breakTool = ""
+	m.statusNote = fmt.Sprintf("heading %s (%d,%d)", dirLabel(dx, dz), dx, dz)
+	m.haltReason = ""
+	m.retreatReason = ""
+	m.chunkWaiting = false
+	m.chunkWaitSince = 0
+	m.tickCount = 0
+	m.lastProgressTick = 0
+	m.startTime = time.Now()
+	m.blocksDug = 0
+	m.advanced = 0
+	m.lavaAvoided = 0
+	clear(m.debrisSeen)
+	m.breadcrumbs = miner.Breadcrumbs{}
+	if w != nil {
+		m.breadcrumbs.Push(origin)
+	}
+	if m.pup == nil {
+		m.pup = newPuppet()
+	} else if m.pup.engaged {
+		m.pup.release(nil, w, yaw, 0)
+	}
+	m.syncWorldState(w)
+	return nil
+}
+
+func (m *AutoTunnel) resolvedDir(w *World) (int32, int32) {
+	if m.direction != nil {
+		switch strings.ToLower(m.direction.Value) {
+		case "north":
+			return 0, -1
+		case "south":
+			return 0, 1
+		case "east":
+			return 1, 0
+		case "west":
+			return -1, 0
+		}
+	}
+	if w != nil {
+		return cardinalForward(w.Self.Yaw)
+	}
+	return 0, 1
+}
+
+func dirLabel(dx, dz int32) string {
+	switch {
+	case dx > 0:
+		return "east"
+	case dx < 0:
+		return "west"
+	case dz > 0:
+		return "south"
+	case dz < 0:
+		return "north"
+	default:
+		return "unknown"
+	}
+}
+
+func (m *AutoTunnel) syncWorldState(w *World) {
+	if w == nil {
+		return
+	}
+	active := m.active()
+	w.Self.setBreaking(breakOwnerAutoTunnel, active && m.breaker.active)
+	w.Self.setToolJob(toolJobAutoTunnel, active)
+	borrowing := active && ((m.bridge.active && m.bridge.restore >= 0) || m.borrowedRestore >= 0)
+	w.Self.setSlotBorrow(slotBorrowAutoTunnel, borrowing)
+}
+
+func (m *AutoTunnel) OnEnable(_ Ctx, w *World) error {
+	return m.resetRun(w, false)
+}
+
+func (m *AutoTunnel) OnDisable(ctx Ctx, w *World) error {
+	m.breaker.abort()
+	m.route = nil
+	m.walking = false
+	m.seal = minerSeal{}
+	restore := m.borrowedRestore
+	if m.bridge.active && m.bridge.restore >= 0 {
+		restore = m.bridge.restore
+	}
+	m.bridge = tunnelBridgeState{restore: -1}
+	m.borrowedRestore = -1
+	m.state = tunnelStateHalted
+	if w != nil {
+		m.releasePuppet(ctx, w)
+		if restore >= 0 && !w.Self.Dead && restore < 9 && w.Self.HeldSlot != restore && !w.Self.SlotBorrowedByOther(slotBorrowAutoTunnel) {
+			equipHotbarSlot(ctx, w, restore)
+		}
+		m.syncWorldState(w)
+	}
+	return nil
+}
+
+func (m *AutoTunnel) halt(ctx Ctx, w *World, reason string, warn bool) {
+	wasHalted := m.state == tunnelStateHalted
+	m.breaker.abort()
+	m.route = nil
+	m.walking = false
+	m.seal = minerSeal{}
+	restore := m.borrowedRestore
+	if m.bridge.active && m.bridge.restore >= 0 {
+		restore = m.bridge.restore
+	}
+	m.bridge = tunnelBridgeState{restore: -1}
+	m.borrowedRestore = -1
+	m.state = tunnelStateHalted
+	m.haltReason = reason
+	m.statusNote = reason
+	if w != nil {
+		m.releasePuppet(ctx, w)
+		if restore >= 0 && !w.Self.Dead && restore < 9 && w.Self.HeldSlot != restore && !w.Self.SlotBorrowedByOther(slotBorrowAutoTunnel) {
+			equipHotbarSlot(ctx, w, restore)
+		}
+		m.syncWorldState(w)
+	}
+	m.setEnabled(false)
+	if !wasHalted && reason != "" && ctx != nil {
+		prefix := "§eAutoTunnel:§r "
+		if warn {
+			prefix = "§cAutoTunnel:§r "
+		}
+		_ = ctx.Say(prefix + reason)
+		if warn && w != nil {
+			_ = ctx.SendToClient(&packet.PlaySound{
+				SoundName:                "note.bass",
+				Position:                 w.Self.Pos,
+				Volume:                   1.0,
+				Pitch:                    0.55,
+				BypassListenerRangeCheck: true,
+			})
+		}
+	}
+}
+
+func (m *AutoTunnel) releasePuppet(ctx Ctx, w *World) {
+	if m.pup != nil && m.pup.engaged && w != nil {
+		m.pup.release(ctx, w, m.clientYaw, m.clientPitch)
+	}
+}
+
+func (m *AutoTunnel) HandleCommand(ctx Ctx, w *World, _ string, args []string) error {
+	const usage = "Usage: .autotunnel start [debris] [facing|north|south|east|west] [length] | stop | status"
+	if len(args) == 0 {
+		if m.Enabled() {
+			return ctx.Say(m.statusLine(w))
+		}
+		args = []string{"start"}
+	}
+	switch strings.ToLower(args[0]) {
+	case "stop":
+		_ = m.OnDisable(ctx, w)
+		m.setEnabled(false)
+		return ctx.Say("AutoTunnel stopped.")
+	case "status":
+		return ctx.Say(m.statusLine(w))
+	case "start":
+		debrisMode := false
+		for _, a := range args[1:] {
+			low := strings.ToLower(a)
+			switch low {
+			case "debris":
+				debrisMode = true
+			case "facing", "north", "south", "east", "west":
+				if err := m.direction.Set(low); err != nil {
+					return ctx.Say("AutoTunnel: " + err.Error())
+				}
+			default:
+				if _, err := strconv.Atoi(a); err == nil {
+					if err := m.length.Set(a); err != nil {
+						return ctx.Say("AutoTunnel: " + err.Error())
+					}
+				} else {
+					return ctx.Say(usage)
+				}
+			}
+		}
+		if err := m.resetRun(w, debrisMode); err != nil {
+			return ctx.Say("AutoTunnel: " + err.Error())
+		}
+		m.setEnabled(true)
+		m.syncWorldState(w)
+		lenText := "endless"
+		if m.length.Value > 0 {
+			lenText = fmt.Sprintf("%d blocks", m.length.Value)
+		}
+		mode := ""
+		if m.debrisMode {
+			mode = " · covered Ancient Debris"
+		}
+		return ctx.Say(fmt.Sprintf("AutoTunnel started (%s, %s, lava_margin=%d)%s.",
+			dirLabel(m.dir.X, m.dir.Z), lenText, m.lavaMargin.Value, mode))
+	default:
+		return ctx.Say(usage)
+	}
+}
+
+func (m *AutoTunnel) statusLine(w *World) string {
+	dir := dirLabel(m.dir.X, m.dir.Z)
+	if m.dir == (miner.Pos{}) && w != nil {
+		dx, dz := m.resolvedDir(w)
+		dir = dirLabel(dx, dz)
+	}
+	target := "endless"
+	if m.length.Value > 0 {
+		target = fmt.Sprintf("%d", m.length.Value)
+	}
+	st := m.state.String()
+	if !m.Enabled() {
+		st = "off"
+	}
+	line := fmt.Sprintf("AutoTunnel [%s] dir=%s progress=%d/%s dug=%d avoided=%d",
+		st, dir, m.advanced, target, m.blocksDug, m.lavaAvoided)
+	if m.statusNote != "" {
+		line += " (" + m.statusNote + ")"
+	}
+	return line
+}
+
+func (m *AutoTunnel) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
+	if m.pup != nil && m.pup.onServer(w, pk) {
+		return nil, true
+	}
+	switch p := pk.(type) {
+	case *packet.Respawn:
+		m.halt(ctx, w, "respawned", false)
+	case *packet.ChangeDimension:
+		m.halt(ctx, w, "changed dimension", false)
+	case *packet.SetHealth:
+		if p.Health <= 0 {
+			m.halt(ctx, w, "player died", true)
+		}
+	}
+	return pk, false
+}
+
+func (m *AutoTunnel) OnTick(ctx Ctx, w *World) error {
+	m.tickCount++
+	if !m.Enabled() {
+		return nil
+	}
+	if w.Self.Dead {
+		m.halt(ctx, w, "player died", true)
+		return nil
+	}
+	if m.state == tunnelStateHalted {
+		m.syncWorldState(w)
+		return nil
+	}
+	// Check vitals/health/damage & mobs/fluids even before PlayerAuthInput arrives.
+	if m.checkEmergencyTick(ctx, w) {
+		return nil
+	}
+	if m.tickCount-m.lastProgressTick >= tunnelWatchdogTicks {
+		m.halt(ctx, w, "halted — no progress for 4s", true)
+		return nil
+	}
+	m.syncWorldState(w)
+	return nil
+}
+
+func (m *AutoTunnel) checkEmergencyTick(ctx Ctx, w *World) bool {
+	if w == nil {
+		return false
+	}
+	h := w.Self.Health
+	hurt := m.hasLastHP && h < m.lastHP-0.01 && w.Self.Hunger > 0
+	m.lastHP, m.hasLastHP = h, true
+	if hurt {
+		m.startEmergencyRetreat(ctx, w, "took damage while tunneling")
+		return true
+	}
+	if int(h) <= m.minHealth.Value && h > 0 {
+		m.halt(ctx, w, fmt.Sprintf("low health (%.1f <= %d)", h, m.minHealth.Value), true)
+		return true
+	}
+	return false
+}
+
+func (m *AutoTunnel) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
+	p, ok := pk.(*packet.PlayerAuthInput)
+	if !ok {
+		return pk, false
+	}
+	m.clientYaw, m.clientPitch = p.Yaw, p.Pitch
+	if !m.Enabled() || w.Self.Dead || m.state == tunnelStateHalted {
+		m.breaker.flushAbort(p)
+		m.releasePuppet(ctx, w)
+		m.restoreBorrowedSlot(ctx, w)
+		m.syncWorldState(w)
+		return p, false
+	}
+	if m.pup == nil {
+		m.pup = newPuppet()
+	}
+	if !m.pup.engaged {
+		m.pup.engage(w, p.Position, p.Yaw)
+	}
+
+	q := *p
+	q.Position = m.pup.eye()
+	w.Self.Pos = q.Position
+	w.Self.OnGround = m.pup.body.onGround
+	w.Self.InputData = m.pup.flags
+
+	m.onAuthInput(ctx, w, &q)
+	if m.state == tunnelStateHalted || !m.pup.engaged {
+		return &q, false
+	}
+
+	g := m.buildPuppetGoal()
+	q.Position = p.Position
+	res := m.pup.apply(ctx, w, &q, g)
+	if m.pup.failed != "" {
+		m.halt(ctx, w, "movement rejected by server ("+m.pup.failed+")", true)
+	}
+	return res, false
+}
+
+func (m *AutoTunnel) buildPuppetGoal() puppetGoal {
+	var g puppetGoal
+	if m.walking && len(m.route) > 0 {
+		step := miner.Step{Feet: m.route[0].Feet, Kind: miner.Flat, Dir: m.route[0].Dir}
+		var next *miner.Step
+		if len(m.route) > 1 {
+			next = &miner.Step{Feet: m.route[1].Feet, Kind: miner.Flat, Dir: m.route[1].Dir}
+		}
+		g = routeGoal(m.pup.body.feet, step, next)
+	}
+	if m.breaker.active {
+		bp := m.breaker.pos
+		g.look = protocol.Option(mgl32.Vec3{float32(bp.X()) + 0.5, float32(bp.Y()) + 0.5, float32(bp.Z()) + 0.5})
+	} else if m.bridge.active {
+		sup := m.bridge.support
+		g.look = protocol.Option(mgl32.Vec3{
+			float32(sup.X) + m.bridge.clicked.X(),
+			float32(sup.Y) + m.bridge.clicked.Y(),
+			float32(sup.Z) + m.bridge.clicked.Z(),
+		})
+	} else if m.seal.active {
+		cp := m.seal.clickPos()
+		g.look = protocol.Option(mgl32.Vec3{float32(cp.X) + 0.5, float32(cp.Y) + 1, float32(cp.Z) + 0.5})
+	}
+	return g
+}
+
+func (m *AutoTunnel) restoreBorrowedSlot(ctx Ctx, w *World) {
+	if m.borrowedRestore < 0 || w == nil {
+		return
+	}
+	restore := m.borrowedRestore
+	m.borrowedRestore = -1
+	if !w.Self.Dead && restore >= 0 && restore < 9 && w.Self.HeldSlot != restore && !w.Self.SlotBorrowedByOther(slotBorrowAutoTunnel) {
+		equipHotbarSlot(ctx, w, restore)
+	}
+}
+
+func (m *AutoTunnel) onAuthInput(ctx Ctx, w *World, p *packet.PlayerAuthInput) {
+	m.restoreBorrowedSlot(ctx, w)
+
+	feet := posFromVec3(m.pup.body.feet)
+	m.breadcrumbs.Push(feet)
+
+	if m.breaker.flushAbort(p) && m.state != tunnelStateActive {
+		m.syncWorldState(w)
+		return
+	}
+
+	// Yield cleanly if another module owns tools/breaker/slot (except our own bridge borrow).
+	if w.Self.SlotBorrowedByOther(slotBorrowAutoTunnel) || w.Self.BreakingByOther(breakOwnerAutoTunnel) || w.Self.isSyntheticBreak(p.Tick) {
+		if m.breaker.active {
+			m.breaker.abort()
+			m.breaker.flushAbort(p)
+		}
+		m.walking = false
+		m.lastProgressTick = m.tickCount
+		m.syncWorldState(w)
+		return
+	}
+
+	// Emergency checks on live world state (damage, fluids/fire, nearby hostiles).
+	if m.state == tunnelStateActive {
+		if m.checkEmergencyTick(ctx, w) {
+			return
+		}
+		if hz := tunnelFluidHazard(w, feet); hz != "" {
+			m.startEmergencyRetreat(ctx, w, hz)
+			return
+		}
+		if mob, ok := m.nearbyHostile(w); ok {
+			m.startEmergencyRetreat(ctx, w, "hostile mob nearby: "+strings.TrimPrefix(mob.Type, "minecraft:"))
+			return
+		}
+		if !m.debrisMode && m.scanDebris(ctx, w, feet) {
+			return
+		}
+	}
+
+	// Execute emergency retreat + optional seal, then halt cleanly.
+	if m.state == tunnelStateRetreat {
+		m.stepRetreat(ctx, w, p, feet)
+		return
+	}
+
+	// Handle manual player break actions cleanly without fighting the player.
+	if actions, ok := p.BlockActions.Value(); ok {
+		for _, act := range actions {
+			if act.Action == protocol.PlayerActionStartBreak || act.Action == protocol.PlayerActionCrackBreak {
+				m.walking = false
+				m.lastProgressTick = m.tickCount
+				m.syncWorldState(w)
+				return
+			}
+		}
+	}
+
+	// Continue active break.
+	if m.breaker.active {
+		m.stepActiveBreak(ctx, w, p)
+		return
+	}
+
+	// Advance arrived steps.
+	for len(m.route) > 0 && feet == m.route[0].Feet {
+		m.lastDir = m.route[0].Dir
+		m.route = m.route[1:]
+		m.lastProgressTick = m.tickCount
+		m.walking = false
+		if fwd := m.forwardOffset(feet); fwd > m.advanced {
+			m.advanced = fwd
+		}
+		if m.length.Value > 0 && m.advanced >= m.length.Value {
+			m.halt(ctx, w, fmt.Sprintf("completed %d-block tunnel", m.advanced), false)
+			return
+		}
+	}
+
+	// Active gap bridging before breaking/stepping into the next step.
+	if m.bridge.active {
+		m.stepBridge(ctx, w, p)
+		return
+	}
+
+	// Clear falling/placed block if one dropped into our current head cell.
+	head := tunnelAbove(feet, 1)
+	if hName, hOk := w.Block(head.X, head.Y, head.Z); hOk {
+		hCls := miner.Classify(hName)
+		if tunnelBreakable(hCls) {
+			if m.debrisMode {
+				back := tunnelAdd(feet, miner.Pos{X: -m.lastDir.X, Z: -m.lastDir.Z})
+				if reason := coveredTunnelShell(w, feet, back); reason != "" {
+					m.halt(ctx, w, reason, true)
+					return
+				}
+			}
+			if reason := m.checkDigSafety(w, head); reason != "" {
+				m.halt(ctx, w, "unsafe block in head cell ("+reason+")", true)
+				return
+			}
+			m.walking = false
+			m.startBreakCell(ctx, w, p, head, hName)
+			m.syncWorldState(w)
+			return
+		}
+	}
+
+	// Need a step or detour plan?
+	if len(m.route) == 0 {
+		m.planNextStep(ctx, w, feet)
+		if m.state != tunnelStateActive || len(m.route) == 0 {
+			return
+		}
+	}
+
+	step := m.route[0]
+	if !adjacentHorizontal(feet, step.Feet) || step.Feet.Y != feet.Y {
+		m.route = nil
+		m.walking = false
+		return
+	}
+
+	// 1. Check floor support or safe bridge first.
+	floor := tunnelAbove(step.Feet, -1)
+	fName, fOk := w.Block(floor.X, floor.Y, floor.Z)
+	if !fOk {
+		m.route = nil
+		m.waitUnloadedOrHalt(ctx, w, "unloaded floor ahead")
+		return
+	}
+	fCls := miner.Classify(fName)
+	if !tunnelSupports(fCls) {
+		if !m.debrisMode && m.bridgeGaps.Value && tunnelClear(fCls) && m.canBridgeFrom(w, feet, floor) {
+			m.beginBridge(ctx, w, feet, step.Dir, floor)
+			m.stepBridge(ctx, w, p)
+			return
+		}
+		// Floor disappeared or became lava since planning: replan/detour.
+		m.route = nil
+		m.walking = false
+		m.planNextStep(ctx, w, feet)
+		return
+	}
+
+	// 2. Re-verify live safety on step column before breaking or stepping.
+	if reason := m.inspectTunnelStep(w, feet, step.Feet, step.Dir, false); reason != "" {
+		m.route = nil
+		m.walking = false
+		if m.detour.Value {
+			m.planNextStep(ctx, w, feet)
+			return
+		}
+		m.halt(ctx, w, reason, true)
+		return
+	}
+
+	// 3. Dig head first (y+1), then feet (y) — top-down catches overhead hazards earliest.
+	for _, digPos := range [2]miner.Pos{tunnelAbove(step.Feet, 1), step.Feet} {
+		bName, bOk := w.Block(digPos.X, digPos.Y, digPos.Z)
+		if !bOk {
+			m.waitUnloadedOrHalt(ctx, w, "unloaded block ahead")
+			return
+		}
+		bCls := miner.Classify(bName)
+		if tunnelClear(bCls) {
+			continue
+		}
+		if reason := m.checkDigSafety(w, digPos); reason != "" {
+			m.route = nil
+			m.walking = false
+			if m.detour.Value {
+				m.planNextStep(ctx, w, feet)
+				return
+			}
+			m.halt(ctx, w, reason, true)
+			return
+		}
+		if blockCenterDist(p.Position, protocol.BlockPos{digPos.X, digPos.Y, digPos.Z}) > maxBlockReach {
+			m.walking = false
+			m.halt(ctx, w, "target block out of reach", true)
+			return
+		}
+		m.walking = false
+		m.startBreakCell(ctx, w, p, digPos, bName)
+		m.syncWorldState(w)
+		return
+	}
+
+	// 4. Head, feet, and floor are clear and safe -> walk forward smoothly.
+	m.walking = true
+	m.chunkWaiting = false
+	m.statusNote = fmt.Sprintf("tunneling %s (%d blocks)", dirLabel(m.dir.X, m.dir.Z), m.advanced)
+	m.syncWorldState(w)
+}
+
+func (m *AutoTunnel) forwardOffset(p miner.Pos) int {
+	return int((p.X-m.origin.X)*m.dir.X + (p.Z-m.origin.Z)*m.dir.Z)
+}
+
+func (m *AutoTunnel) lateralOffset(p miner.Pos) int {
+	// Perpendicular vector (-dir.Z, dir.X).
+	return int((p.X-m.origin.X)*(-m.dir.Z) + (p.Z-m.origin.Z)*m.dir.X)
+}
+
+func adjacentHorizontal(a, b miner.Pos) bool {
+	return a.Y == b.Y && abs32(a.X-b.X)+abs32(a.Z-b.Z) == 1
+}
+
+func (m *AutoTunnel) stepActiveBreak(ctx Ctx, w *World, p *packet.PlayerAuthInput) {
+	pos := m.breaker.pos
+	mpos := miner.Pos{X: pos.X(), Y: pos.Y(), Z: pos.Z()}
+	name, ok := w.Block(pos.X(), pos.Y(), pos.Z())
+	cls := miner.Classify(name)
+	invalid := !ok || tunnelClear(cls) || m.checkDigSafety(w, mpos) != "" ||
+		blockCenterDist(p.Position, pos) > maxBlockReach ||
+		w.Self.HeldSlot != m.breakSlot || w.ItemName(w.HeldItem()) != m.breakTool
+	if !invalid && m.debrisMode {
+		feet := selfFeetPos(w)
+		if mpos == tunnelAbove(feet, 1) {
+			back := tunnelAdd(feet, miner.Pos{X: -m.lastDir.X, Z: -m.lastDir.Z})
+			invalid = coveredTunnelShell(w, feet, back) != ""
+		} else if len(m.route) > 0 {
+			invalid = coveredTunnelShell(w, m.route[0].Feet, feet) != ""
+		}
+	}
+	finished, destroyed := m.breaker.step(p, invalid)
+	if invalid {
+		m.walking = false
+		m.route = nil
+		if !ok {
+			m.waitUnloadedOrHalt(ctx, w, "unloaded block mid-break")
+		}
+		m.syncWorldState(w)
+		return
+	}
+	m.lastProgressTick = m.tickCount
+	if finished && destroyed {
+		m.blocksDug++
+	}
+	m.syncWorldState(w)
+}
+
+func (m *AutoTunnel) startBreakCell(ctx Ctx, w *World, p *packet.PlayerAuthInput, pos miner.Pos, blockName string) {
+	slot, status := tunnelToolFor(w, blockName, m.pickReserve.Value)
+	if status != "" {
+		m.halt(ctx, w, status, true)
+		return
+	}
+	if slot != w.Self.HeldSlot {
+		equipHotbarSlot(ctx, w, slot)
+	}
+	held := w.HeldItem()
+	ticks, known := breakTicksFor(w, blockName, held)
+	if !known {
+		m.halt(ctx, w, fmt.Sprintf("unknown block hardness for %s", strings.TrimPrefix(blockName, "minecraft:")), true)
+		return
+	}
+	bpos := protocol.BlockPos{pos.X, pos.Y, pos.Z}
+	face := faceToward(p.Position, bpos)
+	m.breakTool = w.ItemName(held)
+	m.breakSlot = w.Self.HeldSlot
+	m.lastProgressTick = m.tickCount
+	slog.Debug("autotunnel dig", "pos", pos, "block", blockName, "slot", slot, "tool", m.breakTool, "ticks", ticks)
+	if m.breaker.start(p, bpos, ticks, face) {
+		m.blocksDug++
+	}
+}
+
+func (m *AutoTunnel) beginBridge(ctx Ctx, w *World, from, dir, floor miner.Pos) {
+	slot := tunnelBridgeSlot(w)
+	if slot < 0 {
+		return
+	}
+	face, clicked := blockFaceForStep(dir.X, dir.Z)
+	support := miner.Pos{X: from.X, Y: from.Y - 1, Z: from.Z}
+	restore := -1
+	if w.Self.HeldSlot != slot {
+		restore = w.Self.HeldSlot
+		equipHotbarSlot(ctx, w, slot)
+	}
+	m.bridge = tunnelBridgeState{
+		active:  true,
+		target:  floor,
+		support: support,
+		face:    face,
+		clicked: clicked,
+		slot:    slot,
+		restore: restore,
+	}
+	m.walking = false
+	m.statusNote = fmt.Sprintf("bridging gap at (%d,%d,%d)", floor.X, floor.Y, floor.Z)
+	m.syncWorldState(w)
+}
+
+func (m *AutoTunnel) stepBridge(ctx Ctx, w *World, p *packet.PlayerAuthInput) {
+	b := &m.bridge
+	if !b.active {
+		return
+	}
+	if name, ok := w.Block(b.target.X, b.target.Y, b.target.Z); ok && tunnelSupports(miner.Classify(name)) {
+		restore := b.restore
+		*b = tunnelBridgeState{restore: -1}
+		m.borrowedRestore = restore
+		m.lastProgressTick = m.tickCount
+		m.syncWorldState(w)
+		return
+	}
+	if b.wait > 0 {
+		b.wait++
+		if b.wait > tunnelBridgeConfirmWait {
+			restore := b.restore
+			*b = tunnelBridgeState{restore: -1}
+			m.borrowedRestore = restore
+			m.route = nil
+			m.halt(ctx, w, "bridge block not confirmed by server", true)
+		}
+		m.syncWorldState(w)
+		return
+	}
+	if m.pup != nil && m.pup.engaged {
+		v := m.pup.body.vel
+		if math.Abs(float64(v[0])) > 0.03 || math.Abs(float64(v[2])) > 0.03 {
+			return
+		}
+	}
+	if w.Self.HeldSlot != b.slot {
+		equipHotbarSlot(ctx, w, b.slot)
+		return
+	}
+	if b.aimed < 1 {
+		b.aimed++
+		return
+	}
+	if injectClickBlockFace(w, p, protocol.BlockPos{b.support.X, b.support.Y, b.support.Z}, b.face, b.clicked, b.slot, w.Inventory[b.slot]) {
+		b.wait = 1
+		m.lastProgressTick = m.tickCount
+	}
+	m.syncWorldState(w)
+}
+
+func (m *AutoTunnel) startEmergencyRetreat(ctx Ctx, w *World, reason string) {
+	m.breaker.abort()
+	m.walking = false
+	m.route = nil
+	if m.bridge.active {
+		if m.bridge.restore >= 0 {
+			m.borrowedRestore = m.bridge.restore
+		}
+		m.bridge = tunnelBridgeState{restore: -1}
+	}
+	cur := selfFeetPos(w)
+	if m.pup != nil && m.pup.engaged {
+		cur = posFromVec3(m.pup.body.feet)
+	}
+	rev := m.breadcrumbs.ReversePath()
+	var steps []tunnelStep
+	prev := cur
+	for _, p := range rev {
+		if p == prev {
+			continue
+		}
+		if p.Y != prev.Y || abs32(p.X-prev.X)+abs32(p.Z-prev.Z) != 1 {
+			continue
+		}
+		if tunnelFluidHazard(w, p) != "" {
+			continue
+		}
+		floorName, ok := w.Block(p.X, p.Y-1, p.Z)
+		if !ok || !tunnelSupports(miner.Classify(floorName)) {
+			continue
+		}
+		steps = append(steps, tunnelStep{
+			Feet: p,
+			Dir:  miner.Pos{X: p.X - prev.X, Z: p.Z - prev.Z},
+		})
+		prev = p
+		if len(steps) >= tunnelRetreatSteps {
+			break
+		}
+	}
+	if len(steps) == 0 {
+		m.halt(ctx, w, "emergency halt — "+reason, true)
+		return
+	}
+	m.state = tunnelStateRetreat
+	m.retreatReason = "emergency retreat — " + reason
+	m.statusNote = m.retreatReason
+	m.route = steps
+	m.seal = minerSeal{wanted: m.sealLava.Value}
+	m.lastProgressTick = m.tickCount
+	m.syncWorldState(w)
+}
+
+func (m *AutoTunnel) stepRetreat(ctx Ctx, w *World, p *packet.PlayerAuthInput, feet miner.Pos) {
+	for len(m.route) > 0 && feet == m.route[0].Feet {
+		m.lastDir = m.route[0].Dir
+		m.route = m.route[1:]
+		m.lastProgressTick = m.tickCount
+	}
+	if len(m.route) > 0 {
+		m.walking = true
+		m.syncWorldState(w)
+		return
+	}
+	m.walking = false
+	if m.seal.wanted {
+		m.beginTunnelSeal(w, feet)
+	}
+	if m.seal.active {
+		m.stepTunnelSeal(ctx, w, p)
+		return
+	}
+	m.halt(ctx, w, m.retreatReason, true)
+}
+
+func (m *AutoTunnel) beginTunnelSeal(w *World, feet miner.Pos) {
+	m.seal.wanted = false
+	cell := miner.Pos{X: feet.X - m.lastDir.X, Y: feet.Y, Z: feet.Z - m.lastDir.Z}
+	head := miner.Pos{X: cell.X, Y: cell.Y + 1, Z: cell.Z}
+	if !minerCellClear(w, cell) || !minerCellClear(w, head) || !minerCellSolid(w, tunnelAbove(cell, -1)) {
+		return
+	}
+	slot := tunnelBridgeSlot(w)
+	if slot < 0 {
+		return
+	}
+	m.seal = minerSeal{active: true, cells: [2]miner.Pos{cell, head}, slot: slot}
+}
+
+func (m *AutoTunnel) stepTunnelSeal(ctx Ctx, w *World, p *packet.PlayerAuthInput) {
+	s := &m.seal
+	if !s.active {
+		return
+	}
+	cell := s.cells[s.idx]
+	if minerCellSolid(w, cell) {
+		s.idx++
+		s.wait, s.aimed = 0, 0
+		m.lastProgressTick = m.tickCount
+		if s.idx >= len(s.cells) {
+			s.active, s.done = false, true
+			m.halt(ctx, w, m.retreatReason+" (tunnel sealed)", true)
+		}
+		return
+	}
+	if s.wait > 0 {
+		if s.wait++; s.wait > minerSealConfirmTicks {
+			m.halt(ctx, w, m.retreatReason, true)
+		}
+		return
+	}
+	if m.pup != nil && m.pup.engaged {
+		v := m.pup.body.vel
+		if math.Abs(float64(v[0])) > 0.03 || math.Abs(float64(v[2])) > 0.03 {
+			return
+		}
+	}
+	if w.Self.HeldSlot != s.slot {
+		equipHotbarSlot(ctx, w, s.slot)
+		return
+	}
+	if s.aimed < 1 {
+		s.aimed++
+		return
+	}
+	c := s.clickPos()
+	if injectClickBlock(w, p, protocol.BlockPos{c.X, c.Y, c.Z}, s.slot, w.Inventory[s.slot]) {
+		s.wait = 1
+		m.lastProgressTick = m.tickCount
+	}
+}
+
+func (m *AutoTunnel) waitUnloadedOrHalt(ctx Ctx, w *World, reason string) {
+	m.walking = false
+	if !m.chunkWaiting {
+		m.chunkWaiting = true
+		m.chunkWaitSince = m.tickCount
+	}
+	m.statusNote = "waiting for chunks ahead"
+	if m.tickCount-m.chunkWaitSince >= tunnelChunkWaitTicks {
+		m.halt(ctx, w, reason, false)
+	}
+}
+
+func (m *AutoTunnel) planNextStep(ctx Ctx, w *World, cur miner.Pos) {
+	if m.debrisMode {
+		if goals := m.coveredDebrisGoals(w, cur); len(goals) > 0 {
+			if route, ok := m.planTunnelRoute(w, cur, goals); ok {
+				m.chunkWaiting = false
+				m.route = route
+				return
+			}
+		}
+	}
+	next := tunnelAdd(cur, m.dir)
+
+	// Centerline check includes full forward lookahead out to lava_margin.
+	reason := m.inspectTunnelStep(w, cur, next, m.dir, true)
+	if reason == "" {
+		m.chunkWaiting = false
+		floorName, _ := w.Block(next.X, next.Y-1, next.Z)
+		m.route = []tunnelStep{{
+			Feet:   next,
+			Dir:    m.dir,
+			Bridge: !tunnelSupports(miner.Classify(floorName)),
+		}}
+		return
+	}
+	if isUnloadedReason(reason) && !m.detour.Value {
+		m.waitUnloadedOrHalt(ctx, w, reason)
+		return
+	}
+	if !m.detour.Value {
+		m.halt(ctx, w, reason, true)
+		return
+	}
+
+	route, ok := m.planTunnelRoute(w, cur, nil)
+	if !ok {
+		if isUnloadedReason(reason) {
+			m.waitUnloadedOrHalt(ctx, w, reason)
+			return
+		}
+		m.halt(ctx, w, fmt.Sprintf("%s — no safe detour within ±%d blocks", reason, m.detourRange.Value), true)
+		return
+	}
+	m.chunkWaiting = false
+	m.lavaAvoided++
+	m.route = route
+	m.statusNote = fmt.Sprintf("detouring around %s (%d steps)", reason, len(route))
+	if ctx != nil {
+		_ = ctx.Say(fmt.Sprintf("§eAutoTunnel:§r detouring around %s (%d steps)", reason, len(route)))
+	}
+}
+
+func isUnloadedReason(reason string) bool {
+	return strings.Contains(reason, "unloaded")
+}
+
+// planDetour finds the lowest-cost safe horizontal detour at cur.Y staying within ±detour_range
+// laterally of the tunnel centerline, reaching forward progress past the hazard (preferring
+// return to centerline lat==0).
+func (m *AutoTunnel) planTunnelRoute(w *World, cur miner.Pos, debrisGoals map[miner.Pos]bool) ([]tunnelStep, bool) {
+	curFwd := m.forwardOffset(cur)
+	minFwd := curFwd - 1
+	maxFwd := curFwd + m.detourRange.Value + 4
+	maxLat := m.detourRange.Value
+
+	type dNode struct {
+		pos    miner.Pos
+		dir    miner.Pos
+		cost   int
+		parent int
+		bridge bool
+	}
+	nodes := []dNode{{pos: cur, dir: m.dir, parent: -1}}
+	bestCost := map[miner.Pos]int{cur: 0}
+	queue := []int{0}
+
+	goalIdx := -1
+	goalScore := math.MaxInt
+
+	// Target at least 2 forward blocks past cur (or 1 if length stops sooner), preferring lat==0.
+	wantFwd := curFwd + 2
+	if m.length.Value > 0 && curFwd+1 >= m.length.Value {
+		wantFwd = m.length.Value
+	}
+
+	latDir := miner.Pos{X: -m.dir.Z, Z: m.dir.X}
+	// Candidate move order: forward first, then lateral left/right, then backward.
+	dirs := [4]miner.Pos{m.dir, latDir, {X: -latDir.X, Z: -latDir.Z}, {X: -m.dir.X, Z: -m.dir.Z}}
+
+	for headIdx := 0; headIdx < len(queue) && len(nodes) < tunnelMaxDetourNodes; headIdx++ {
+		idx := queue[headIdx]
+		n := nodes[idx]
+		if n.cost > bestCost[n.pos] {
+			continue
+		}
+
+		fwd := m.forwardOffset(n.pos)
+		lat := m.lateralOffset(n.pos)
+		if debrisGoals != nil {
+			if debrisGoals[n.pos] && n.cost < goalScore {
+				goalIdx, goalScore = idx, n.cost
+			}
+			if n.cost >= goalScore {
+				continue
+			}
+		} else if idx != 0 && fwd >= wantFwd {
+			// Prefer returning to centerline, then lower cost, provided the next straight step is also safe
+			// (or we just reached wantFwd safely).
+			nextClear := m.inspectTunnelStep(w, n.pos, tunnelAdd(n.pos, m.dir), m.dir, true) == ""
+			score := n.cost
+			if lat != 0 {
+				score += 40 + absInt(lat)*12
+			}
+			if !nextClear {
+				score += 200
+			}
+			if score < goalScore {
+				goalScore = score
+				goalIdx = idx
+			}
+			if lat == 0 && nextClear {
+				break
+			}
+		}
+
+		for _, d := range dirs {
+			np := tunnelAdd(n.pos, d)
+			if debrisGoals != nil && abs32(np.X-cur.X)+abs32(np.Z-cur.Z) > coveredDebrisRadius+2 {
+				continue
+			}
+			nf := m.forwardOffset(np)
+			nl := m.lateralOffset(np)
+			if nf < minFwd || nf > maxFwd || absInt(nl) > maxLat {
+				continue
+			}
+			if m.inspectTunnelStep(w, n.pos, np, d, false) != "" {
+				continue
+			}
+			stepCost, bridge, ok := m.stepEstimateCost(w, np)
+			if !ok {
+				continue
+			}
+			if d != n.dir {
+				stepCost += 4
+			}
+			nc := n.cost + stepCost
+			if prev, seen := bestCost[np]; seen && prev <= nc {
+				continue
+			}
+			bestCost[np] = nc
+			childIdx := len(nodes)
+			nodes = append(nodes, dNode{pos: np, dir: d, cost: nc, parent: idx, bridge: bridge})
+			queue = append(queue, childIdx)
+		}
+	}
+
+	if goalIdx < 0 {
+		return nil, false
+	}
+	var rev []tunnelStep
+	for id := goalIdx; id > 0; id = nodes[id].parent {
+		n := nodes[id]
+		rev = append(rev, tunnelStep{Feet: n.pos, Dir: n.dir, Bridge: n.bridge})
+	}
+	for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
+		rev[i], rev[j] = rev[j], rev[i]
+	}
+	return rev, len(rev) > 0
+}
+
+func (m *AutoTunnel) stepEstimateCost(w *World, p miner.Pos) (cost int, bridge bool, ok bool) {
+	cost = 5 // base walk ticks
+	floorName, fOk := w.Block(p.X, p.Y-1, p.Z)
+	if !fOk {
+		return 0, false, false
+	}
+	if !tunnelSupports(miner.Classify(floorName)) {
+		bridge = true
+		cost += 25 // prefer solid-ground detours over bridging gaps
+	}
+	for _, cell := range [2]miner.Pos{tunnelAbove(p, 1), p} {
+		name, okB := w.Block(cell.X, cell.Y, cell.Z)
+		if !okB {
+			return 0, false, false
+		}
+		if tunnelClear(miner.Classify(name)) {
+			continue
+		}
+		slot, status := tunnelToolFor(w, name, m.pickReserve.Value)
+		if status != "" || slot < 0 || slot >= len(w.Inventory) {
+			return 0, false, false
+		}
+		ticks, known := breakTicksFor(w, name, w.Inventory[slot])
+		if !known {
+			return 0, false, false
+		}
+		cost += ticks
+	}
+	return cost, bridge, true
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// checkDigSafety verifies a single block can be broken safely right now (not unloaded/avoid/unbreakable,
+// no fluid neighbors, no unknown neighbors, no falling block immediately overhead).
+func (m *AutoTunnel) checkDigSafety(w *World, pos miner.Pos) string {
+	name, ok := w.Block(pos.X, pos.Y, pos.Z)
+	if !ok {
+		return fmt.Sprintf("unloaded block at (%d,%d,%d)", pos.X, pos.Y, pos.Z)
+	}
+	cls := miner.Classify(name)
+	if tunnelClear(cls) {
+		return ""
+	}
+	if cls == miner.Lava {
+		return fmt.Sprintf("lava at (%d,%d,%d)", pos.X, pos.Y, pos.Z)
+	}
+	if cls == miner.Water {
+		return fmt.Sprintf("water at (%d,%d,%d)", pos.X, pos.Y, pos.Z)
+	}
+	if cls == miner.Avoid {
+		return fmt.Sprintf("hazard %s at (%d,%d,%d)", strings.TrimPrefix(name, "minecraft:"), pos.X, pos.Y, pos.Z)
+	}
+	if cls == miner.Unbreakable {
+		return fmt.Sprintf("unbreakable %s ahead", strings.TrimPrefix(name, "minecraft:"))
+	}
+	if !tunnelBreakable(cls) {
+		return fmt.Sprintf("blocked by %s", strings.TrimPrefix(name, "minecraft:"))
+	}
+	if upName, upOk := w.Block(pos.X, pos.Y+1, pos.Z); !upOk {
+		return fmt.Sprintf("unloaded block above (%d,%d,%d)", pos.X, pos.Y, pos.Z)
+	} else if miner.Classify(upName) == miner.Falling {
+		return fmt.Sprintf("falling %s above (%d,%d,%d)", strings.TrimPrefix(upName, "minecraft:"), pos.X, pos.Y+1, pos.Z)
+	}
+	for _, d := range [6]miner.Pos{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}, {Y: 1}, {Y: -1}} {
+		nb := tunnelAdd(pos, d)
+		nbName, nbOk := w.Block(nb.X, nb.Y, nb.Z)
+		if !nbOk {
+			return fmt.Sprintf("unloaded chunk next to (%d,%d,%d)", pos.X, pos.Y, pos.Z)
+		}
+		switch miner.Classify(nbName) {
+		case miner.Lava:
+			return fmt.Sprintf("lava next to (%d,%d,%d)", nb.X, nb.Y, nb.Z)
+		case miner.Water:
+			return fmt.Sprintf("water next to (%d,%d,%d)", nb.X, nb.Y, nb.Z)
+		}
+	}
+	return ""
+}
+
+// inspectTunnelStep evaluates whether moving from cur -> next in stepDir is safe for Nether tunneling.
+// When checkAheadBuffer is true, it also inspects extra lookahead blocks along stepDir out to lavaMargin.
+func (m *AutoTunnel) inspectTunnelStep(w *World, cur, next, stepDir miner.Pos, checkAheadBuffer bool) string {
+	if m.debrisMode {
+		if reason := coveredTunnelShell(w, next, cur); reason != "" {
+			return reason
+		}
+	}
+	// 1. Validate body (feet & head) cells and all 6 immediate neighbors of each.
+	for _, cell := range [2]miner.Pos{next, tunnelAbove(next, 1)} {
+		name, ok := w.Block(cell.X, cell.Y, cell.Z)
+		if !ok {
+			return fmt.Sprintf("unloaded block at (%d,%d,%d)", cell.X, cell.Y, cell.Z)
+		}
+		cls := miner.Classify(name)
+		switch cls {
+		case miner.Lava:
+			return fmt.Sprintf("lava at (%d,%d,%d)", cell.X, cell.Y, cell.Z)
+		case miner.Water:
+			return fmt.Sprintf("water at (%d,%d,%d)", cell.X, cell.Y, cell.Z)
+		case miner.Avoid:
+			return fmt.Sprintf("%s hazard at (%d,%d,%d)", strings.TrimPrefix(name, "minecraft:"), cell.X, cell.Y, cell.Z)
+		case miner.Unbreakable:
+			return fmt.Sprintf("%s ahead", strings.TrimPrefix(name, "minecraft:"))
+		}
+		if !tunnelClear(cls) {
+			if reason := m.checkDigSafety(w, cell); reason != "" {
+				return reason
+			}
+			if _, status := tunnelToolFor(w, name, m.pickReserve.Value); status != "" {
+				return status
+			}
+		}
+		// Even for already-open air cells, ensure no adjacent lava, water, fire, or unloaded chunks.
+		for _, d := range [6]miner.Pos{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}, {Y: 1}, {Y: -1}} {
+			nb := tunnelAdd(cell, d)
+			nbName, nbOk := w.Block(nb.X, nb.Y, nb.Z)
+			if !nbOk {
+				return fmt.Sprintf("unloaded chunk next to (%d,%d,%d)", nb.X, nb.Y, nb.Z)
+			}
+			nbCls := miner.Classify(nbName)
+			if nbCls == miner.Lava {
+				return fmt.Sprintf("lava next to tunnel at (%d,%d,%d)", nb.X, nb.Y, nb.Z)
+			}
+			if nbCls == miner.Water {
+				return fmt.Sprintf("water next to tunnel at (%d,%d,%d)", nb.X, nb.Y, nb.Z)
+			}
+			if nbCls == miner.Avoid && (strings.Contains(nbName, "fire") || strings.Contains(nbName, "tnt")) {
+				return fmt.Sprintf("%s next to tunnel at (%d,%d,%d)", strings.TrimPrefix(nbName, "minecraft:"), nb.X, nb.Y, nb.Z)
+			}
+		}
+	}
+
+	// 2. Floor support or safe bridge check.
+	floor := tunnelAbove(next, -1)
+	fName, fOk := w.Block(floor.X, floor.Y, floor.Z)
+	if !fOk {
+		return fmt.Sprintf("unloaded floor at (%d,%d,%d)", floor.X, floor.Y, floor.Z)
+	}
+	fCls := miner.Classify(fName)
+	switch {
+	case fCls == miner.Lava:
+		return fmt.Sprintf("lava floor at (%d,%d,%d)", floor.X, floor.Y, floor.Z)
+	case fCls == miner.Avoid:
+		return fmt.Sprintf("unsafe floor %s at (%d,%d,%d)", strings.TrimPrefix(fName, "minecraft:"), floor.X, floor.Y, floor.Z)
+	case fCls == miner.Falling:
+		// Standing on gravel over a void or lava drops the player; avoid.
+		return fmt.Sprintf("unstable floor %s at (%d,%d,%d)", strings.TrimPrefix(fName, "minecraft:"), floor.X, floor.Y, floor.Z)
+	case !tunnelSupports(fCls):
+		if !m.bridgeGaps.Value || !tunnelClear(fCls) || !m.canBridgeFrom(w, cur, floor) {
+			return fmt.Sprintf("gap in floor at (%d,%d,%d)", floor.X, floor.Y, floor.Z)
+		}
+	}
+
+	// 3. Ceiling lava / overhead falling gravel scan out to lavaMargin blocks above head.
+	margin := max(1, m.lavaMargin.Value)
+	if up1Name, ok := w.Block(next.X, next.Y+2, next.Z); !ok {
+		return fmt.Sprintf("unloaded ceiling at (%d,%d,%d)", next.X, next.Y+2, next.Z)
+	} else if c := miner.Classify(up1Name); c == miner.Lava || c == miner.Water || c == miner.Falling ||
+		(c == miner.Avoid && strings.Contains(up1Name, "fire")) {
+		return fmt.Sprintf("ceiling %s at (%d,%d,%d)", strings.TrimPrefix(up1Name, "minecraft:"), next.X, next.Y+2, next.Z)
+	}
+	for dy := int32(2); dy <= int32(margin)+1; dy++ {
+		cPos := tunnelAbove(next, dy)
+		if cName, ok := w.Block(cPos.X, cPos.Y, cPos.Z); ok && miner.Classify(cName) == miner.Lava {
+			return fmt.Sprintf("ceiling lava at (%d,%d,%d)", cPos.X, cPos.Y, cPos.Z)
+		}
+	}
+
+	// 4. Lateral cushion when lavaMargin >= 3 (keeps lava at least margin-1 blocks from side walls).
+	if margin >= 3 {
+		lat := miner.Pos{X: -stepDir.Z, Z: stepDir.X}
+		for dist := int32(2); dist <= int32(margin)-1; dist++ {
+			for _, sign := range [2]int32{-1, 1} {
+				for _, yy := range [2]int32{next.Y, next.Y + 1} {
+					sp := miner.Pos{X: next.X + lat.X*dist*sign, Y: yy, Z: next.Z + lat.Z*dist*sign}
+					if sName, ok := w.Block(sp.X, sp.Y, sp.Z); ok && miner.Classify(sName) == miner.Lava {
+						return fmt.Sprintf("sidewall lava within margin at (%d,%d,%d)", sp.X, sp.Y, sp.Z)
+					}
+				}
+			}
+		}
+	}
+
+	// 5. Lookahead along stepDir out to lavaMargin blocks past next so higher margin reacts earlier.
+	if checkAheadBuffer {
+		for ahead := int32(1); ahead <= int32(margin); ahead++ {
+			ap := miner.Pos{X: next.X + stepDir.X*ahead, Y: next.Y, Z: next.Z + stepDir.Z*ahead}
+			for _, yy := range [4]int32{ap.Y - 1, ap.Y, ap.Y + 1, ap.Y + 2} {
+				if aName, ok := w.Block(ap.X, yy, ap.Z); ok {
+					ac := miner.Classify(aName)
+					if ac == miner.Lava || (ac == miner.Avoid && strings.Contains(aName, "fire")) {
+						return fmt.Sprintf("%s %d blocks ahead at (%d,%d,%d)",
+							strings.TrimPrefix(aName, "minecraft:"), ahead+1, ap.X, yy, ap.Z)
+					}
+				}
+			}
+		}
+	}
+
+	return ""
+}
+
+func (m *AutoTunnel) canBridgeFrom(w *World, from, targetFloor miner.Pos) bool {
+	if tunnelBridgeSlot(w) < 0 {
+		return false
+	}
+	fromFloor, ok := w.Block(from.X, from.Y-1, from.Z)
+	if !ok || !tunnelSupports(miner.Classify(fromFloor)) {
+		return false
+	}
+	// Never bridge right next to a fluid at floor height either.
+	for _, d := range [4]miner.Pos{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}} {
+		nb := tunnelAdd(targetFloor, d)
+		if nbName, nbOk := w.Block(nb.X, nb.Y, nb.Z); nbOk && miner.Classify(nbName) == miner.Lava {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *AutoTunnel) scanDebris(ctx Ctx, w *World, feet miner.Pos) bool {
+	if w == nil {
+		return false
+	}
+	for dx := int32(-tunnelDebrisRadius); dx <= tunnelDebrisRadius; dx++ {
+		for dy := int32(-1); dy <= 3; dy++ {
+			for dz := int32(-tunnelDebrisRadius); dz <= tunnelDebrisRadius; dz++ {
+				p := miner.Pos{X: feet.X + dx, Y: feet.Y + dy, Z: feet.Z + dz}
+				if m.debrisSeen[p] {
+					continue
+				}
+				name, ok := w.Block(p.X, p.Y, p.Z)
+				if !ok || strings.TrimPrefix(name, "minecraft:") != "ancient_debris" {
+					continue
+				}
+				m.debrisSeen[p] = true
+				if ctx != nil {
+					_ = ctx.Say(fmt.Sprintf("§dAutoTunnel:§r Ancient Debris spotted at (%d, %d, %d)!", p.X, p.Y, p.Z))
+					_ = ctx.SendToClient(&packet.SetTitle{
+						ActionType:      packet.TitleActionSetActionBar,
+						Text:            fmt.Sprintf("§d✦ Ancient Debris at (%d, %d, %d)", p.X, p.Y, p.Z),
+						FadeInDuration:  0,
+						RemainDuration:  40,
+						FadeOutDuration: 10,
+					})
+					_ = ctx.SendToClient(&packet.PlaySound{
+						SoundName:                "random.orb",
+						Position:                 w.Self.Pos,
+						Volume:                   1.0,
+						Pitch:                    1.2,
+						BypassListenerRangeCheck: true,
+					})
+				}
+				if m.stopOnDebris.Value {
+					m.halt(ctx, w, fmt.Sprintf("Ancient Debris found at (%d, %d, %d)", p.X, p.Y, p.Z), false)
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (m *AutoTunnel) nearbyHostile(w *World) (*Entity, bool) {
+	if !m.avoidMobs.Value || w == nil {
+		return nil, false
+	}
+	eye := w.Self.Pos
+	for _, e := range w.Entities {
+		if e.RuntimeID == w.Self.RuntimeID || !e.IsHostile() {
+			continue
+		}
+		rule := minerMobRuleFor(e.Type)
+		d := w.DistanceToBox(e)
+		if d > rule.dist {
+			continue
+		}
+		if d <= minerMobTouchDist || minerSees(w, eye, minerMobEye(e)) {
+			return e, true
+		}
+	}
+	return nil, false
+}
+
+// tunnelFluidHazard checks the player's body and immediate horizontal/overhead cells for lava or fire.
+func tunnelFluidHazard(w *World, feet miner.Pos) string {
+	if w == nil {
+		return ""
+	}
+	head := tunnelAbove(feet, 1)
+	cells := []miner.Pos{feet, head, tunnelAbove(head, 1)}
+	for _, c := range []miner.Pos{feet, head} {
+		for _, d := range [4]miner.Pos{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}} {
+			cells = append(cells, tunnelAdd(c, d))
+		}
+	}
+	for _, c := range cells {
+		name, ok := w.Block(c.X, c.Y, c.Z)
+		if !ok {
+			continue
+		}
+		b := strings.TrimPrefix(name, "minecraft:")
+		if xray.IsLavaName(name) {
+			return fmt.Sprintf("lava at (%d,%d,%d)", c.X, c.Y, c.Z)
+		}
+		if b == "fire" || b == "soul_fire" {
+			return fmt.Sprintf("%s at (%d,%d,%d)", b, c.X, c.Y, c.Z)
+		}
+	}
+	return ""
+}
+
+func tunnelBridgeSlot(w *World) int {
+	if w == nil {
+		return -1
+	}
+	best, bestCount := -1, 0
+	for i := 0; i < min(9, len(w.Inventory)); i++ {
+		it := w.Inventory[i]
+		if it.Stack.Count <= 0 {
+			continue
+		}
+		b := strings.TrimPrefix(w.ItemName(it), "minecraft:")
+		if tunnelPlaceBlocks[b] && int(it.Stack.Count) > bestCount {
+			best, bestCount = i, int(it.Stack.Count)
+		}
+	}
+	return best
+}
+
+// tunnelToolFor picks the fastest usable hotbar tool for blockName while honoring pickReserve on
+// pickaxes (plus minPickaxeTier so diamond/ancient debris are never broken with too-weak picks).
+func tunnelToolFor(w *World, blockName string, pickReserve int) (slot int, failReason string) {
+	if w == nil {
+		return -1, "world unavailable"
+	}
+	b := strings.TrimPrefix(blockName, "minecraft:")
+	if _, known := blockHardness[b]; !known {
+		return -1, fmt.Sprintf("unknown hardness for %s", b)
+	}
+	preferred := preferredTools(blockName)
+	minTier := 0
+	needPick := len(preferred) > 0 && preferred[0] == "pickaxe"
+	if needPick {
+		minTier = minPickaxeTier(b)
+	}
+
+	limit := min(9, len(w.Inventory))
+	bestSlot := -1
+	bestTicks := math.MaxInt
+	sawPickaxe := false
+	sawLowDurabilityPick := false
+	sawInsufficientTier := false
+
+	for i := 0; i < limit; i++ {
+		it := w.Inventory[i]
+		name := w.ItemName(it)
+		if needPick {
+			tier := toolRank(name, "pickaxe")
+			if tier <= 0 {
+				continue
+			}
+			sawPickaxe = true
+			if left, _, hasDur := itemDurabilityLeft(w, it); hasDur && left < pickReserve {
+				sawLowDurabilityPick = true
+				continue
+			}
+			if tier < minTier {
+				sawInsufficientTier = true
+				continue
+			}
+		} else if len(preferred) > 0 {
+			matched := false
+			for _, kind := range preferred {
+				if toolRank(name, kind) > 0 {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
+		ticks, known := breakTicksFor(w, blockName, it)
+		if !known {
+			continue
+		}
+		if bestSlot < 0 || ticks < bestTicks || (ticks == bestTicks && i == w.Self.HeldSlot) {
+			bestSlot = i
+			bestTicks = ticks
+		}
+	}
+
+	if bestSlot >= 0 {
+		return bestSlot, ""
+	}
+	if needPick {
+		switch {
+		case sawInsufficientTier:
+			return -1, fmt.Sprintf("need better pickaxe tier for %s", b)
+		case sawLowDurabilityPick:
+			return -1, fmt.Sprintf("pickaxe durability below reserve (%d)", pickReserve)
+		case !sawPickaxe:
+			return -1, "no pickaxe on hotbar"
+		}
+		return -1, fmt.Sprintf("no usable pickaxe for %s", b)
+	}
+	// Shovel/axe/hoe/shears preferred: hand/any item still harvests dirt/soul_sand/glowstone/wart safely.
+	slot = w.Self.HeldSlot
+	if slot < 0 || slot >= 9 {
+		slot = 0
+	}
+	return slot, ""
+}
+
+func tunnelAdd(a, b miner.Pos) miner.Pos          { return miner.Pos{X: a.X + b.X, Y: a.Y + b.Y, Z: a.Z + b.Z} }
+func tunnelAbove(p miner.Pos, dy int32) miner.Pos { return miner.Pos{X: p.X, Y: p.Y + dy, Z: p.Z} }
+
+func tunnelClear(c miner.Class) bool { return c == miner.Air || c == miner.Passable }
+func tunnelBreakable(c miner.Class) bool {
+	return c == miner.Solid || c == miner.Ore || c == miner.Falling
+}
+func tunnelSupports(c miner.Class) bool {
+	return c == miner.Solid || c == miner.Ore || c == miner.Unbreakable
+}

@@ -1,0 +1,24 @@
+# secrets and local config
+config.json
+token.json
+token.json.tmp*
+*.pem
+.claude/settings.local.json
+
+# build outputs
+*.exe
+*.exe~
+*.tmp
+mumu-relay
+mumu-relay.prev
+
+# runtime output and downloads
+*.log
+*.err
+logs/
+bds/
+bds-dl/
+node_modules/
+graphify-out/
+.unslop-anything/
+.backup/

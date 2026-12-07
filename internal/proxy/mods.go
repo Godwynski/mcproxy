@@ -1,0 +1,711 @@
+package proxy
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	"mcproxy/internal/config"
+	"mcproxy/internal/nav"
+	"mcproxy/internal/xray"
+
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+)
+
+type modMenuState struct {
+	formSequence  uint32
+	upstreamForms map[uint32]uint32
+	menuID        uint32
+	menuActions   []func() error
+	activeMenu    func(retries int) error
+	retries       int
+
+	worldCoordinates protocol.GameRule
+	coordinates      *bool
+}
+
+type formButton struct {
+	Text string `json:"text"`
+}
+
+type actionForm struct {
+	Type    string       `json:"type"`
+	Title   string       `json:"title"`
+	Content string       `json:"content"`
+	Buttons []formButton `json:"buttons"`
+}
+
+func onOffLabel(enabled bool) string {
+	if enabled {
+		return "On"
+	}
+	return "Off"
+}
+
+func (s *session) sendMenuLocked(title, content string, buttons []formButton, actions []func() error, reopen func(retries int) error, retries int) error {
+	form := actionForm{
+		Type:    "form",
+		Title:   title,
+		Content: content,
+		Buttons: buttons,
+	}
+	data, err := json.Marshal(form)
+	if err != nil {
+		return err
+	}
+	m := &s.mods
+	m.formSequence++
+	m.menuID = m.formSequence
+	m.menuActions = actions
+	m.activeMenu = reopen
+	m.retries = retries
+	return s.client.WritePacket(&packet.ModalFormRequest{FormID: m.menuID, FormData: data})
+}
+
+func (s *session) activeSummaryLocked() string {
+	var active []string
+	if s.xray {
+		active = append(active, "X-ray ("+presetLabel(s.currentFilter().Config().Preset)+")")
+	}
+	if s.visuals != nil {
+		if s.visuals.Daylight() {
+			active = append(active, "Daylight")
+		}
+		if s.visuals.ClearWeather() {
+			active = append(active, "Clear Weather")
+		}
+		if s.visuals.NightVision() {
+			active = append(active, "Night Vision")
+		}
+	}
+	if s.mods.coordinates != nil {
+		active = append(active, "Coords: "+onOffLabel(*s.mods.coordinates))
+	}
+	if s.hudEnabled {
+		active = append(active, "HUD")
+	}
+	if s.selectedWP != nil {
+		active = append(active, "WP: "+s.selectedWP.Name)
+	}
+	if len(active) == 0 {
+		return "Active: none"
+	}
+	return "Active: " + strings.Join(active, ", ")
+}
+
+func (s *session) openModsLocked(retries int) error {
+	var buttons []formButton
+	var actions []func() error
+	add := func(label string, fn func() error) {
+		buttons = append(buttons, formButton{Text: label})
+		actions = append(actions, fn)
+	}
+
+	content := s.activeSummaryLocked()
+	if s.target.Name != "" {
+		content = "Target: " + s.target.Name + "\n" + content
+	}
+	if !s.privateAllowed {
+		content += "\nPrivate modules disabled: " + s.privateReason
+		add("Realm Add-on · Survival Info", func() error { return s.openAddonMenuLocked(0) })
+		add("Panic · Restore Local Overrides", s.panicLocked)
+		return s.sendMenuLocked("World Mods", content, buttons, actions, s.openModsLocked, retries)
+	}
+
+	// Quick favorite toggles on root menu if configured.
+	for _, fav := range s.favorites {
+		switch fav {
+		case "xray":
+			if s.hashed {
+				add("★ X-ray · "+onOffLabel(s.xray)+" ("+presetLabel(s.currentFilter().Config().Preset)+")", s.toggleXrayLocked)
+			}
+		case "hud":
+			add("★ HUD · "+onOffLabel(s.hudEnabled), func() error { return s.setHUDLocked(!s.hudEnabled) })
+		case "daylight":
+			if s.visuals != nil {
+				add("★ Daylight · "+onOffLabel(s.visuals.Daylight()), s.toggleDaylightLocked)
+			}
+		case "clear_weather":
+			if s.visuals != nil {
+				add("★ Clear Weather · "+onOffLabel(s.visuals.ClearWeather()), s.toggleClearWeatherLocked)
+			}
+		}
+	}
+
+	if s.hacks != nil {
+		add("Hacks · ClickGUI", func() error { return s.hacks.OpenGUI(0) })
+	}
+	add("Visibility · X-ray, Daylight, Weather", func() error { return s.openVisibilityMenuLocked(0) })
+	add("Navigation & HUD · Coords, Waypoints", func() error { return s.openNavigationMenuLocked(0) })
+	add("Profiles · Per-World Preferences", func() error { return s.openProfilesMenuLocked(0) })
+	add("Realm Add-on · Survival Abilities", func() error { return s.openAddonMenuLocked(0) })
+	add("Panic · Restore Local Overrides", s.panicLocked)
+
+	return s.sendMenuLocked("World Mods", content, buttons, actions, s.openModsLocked, retries)
+}
+
+func xrayModeLabel(throughWalls bool) string {
+	if throughWalls {
+		return "Through Walls"
+	}
+	return "Terrain Only"
+}
+
+func xrayStyleLabel(style string) string {
+	switch style {
+	case xray.StyleOutline:
+		return "Wireframe Outlines"
+	case xray.StyleGlass:
+		return "Glass Only"
+	default:
+		return "Outlines + Glass"
+	}
+}
+
+func nextXrayStyle(string) string { return xray.StyleOutline } // glass X-ray was removed
+
+func (s *session) openVisibilityMenuLocked(retries int) error {
+	var buttons []formButton
+	var actions []func() error
+	add := func(label string, fn func() error) {
+		buttons = append(buttons, formButton{Text: label})
+		actions = append(actions, fn)
+	}
+
+	content := "Visibility controls for this session."
+	if s.hashed {
+		cfg := s.currentFilter().Config()
+		style := s.currentXrayStyleLocked()
+		content += "\n" + xray.MiningLimitationNote
+		add("X-ray · "+onOffLabel(s.xray)+" ("+presetLabel(cfg.Preset)+")", s.toggleXrayLocked)
+		add("X-ray Style · "+xrayStyleLabel(style), func() error {
+			return s.setXrayStyleLocked(nextXrayStyle(style))
+		})
+		add("X-ray Mode · "+xrayModeLabel(cfg.ThroughWalls), func() error {
+			return s.setXrayThroughWallsLocked(!cfg.ThroughWalls)
+		})
+		add("X-ray Presets · "+presetLabel(cfg.Preset), func() error { return s.openXrayPresetsMenuLocked(0) })
+	} else {
+		content += "\nX-ray is unavailable: server does not use block network ID hashes."
+	}
+
+	if s.visuals != nil {
+		add("Local Daylight · "+onOffLabel(s.visuals.Daylight()), s.toggleDaylightLocked)
+		add("Clear Weather · "+onOffLabel(s.visuals.ClearWeather()), s.toggleClearWeatherLocked)
+		nvLabel := onOffLabel(s.visuals.NightVision())
+		if s.visuals.HasGenuineNightVision() {
+			nvLabel += " (Potion active)"
+		}
+		add("Night Vision (Exp) · "+nvLabel, s.toggleNightVisionLocked)
+	}
+	add("← Back", func() error { return s.openModsLocked(0) })
+
+	return s.sendMenuLocked("World Mods · Visibility", content, buttons, actions, s.openVisibilityMenuLocked, retries)
+}
+
+func (s *session) openXrayPresetsMenuLocked(retries int) error {
+	var buttons []formButton
+	var actions []func() error
+	add := func(label string, fn func() error) {
+		buttons = append(buttons, formButton{Text: label})
+		actions = append(actions, fn)
+	}
+	cur := s.currentFilter().Config().Preset
+	content := "Choose an ore preset or customize individual ores.\n" + xray.MiningLimitationNote
+	for _, p := range xray.Presets() {
+		id := p.ID
+		mark := ""
+		if cur == id {
+			mark = " ✓"
+		}
+		add(p.Label+mark, func() error { return s.setXrayPresetLocked(id) })
+	}
+	add("Storage Only (chests, barrels, shulkers)", func() error { return s.handleXrayCommandLocked([]string{"storage"}) })
+	add("Custom Ore Toggles", func() error { return s.openXrayOresMenuLocked(0) })
+	add("← Back", func() error { return s.openVisibilityMenuLocked(0) })
+	return s.sendMenuLocked("World Mods · X-ray Presets", content, buttons, actions, s.openXrayPresetsMenuLocked, retries)
+}
+
+func (s *session) openXrayOresMenuLocked(retries int) error {
+	var buttons []formButton
+	var actions []func() error
+	add := func(label string, fn func() error) {
+		buttons = append(buttons, formButton{Text: label})
+		actions = append(actions, fn)
+	}
+	selected := s.currentFilter().SelectedOres()
+	for _, group := range xray.Catalog() {
+		id := group.ID
+		label := group.Label
+		on := selected[id]
+		add(label+" · "+onOffLabel(on), func() error {
+			cur := s.currentFilter()
+			next := cur.SelectedOres()
+			next[id] = !on
+			f, err := xray.NewFilter(xray.Config{
+				Preset:       xray.PresetCustom,
+				SelectedOres: next,
+				ThroughWalls: cur.Config().ThroughWalls,
+			})
+			if err != nil {
+				return s.say("Ore filter error: " + err.Error())
+			}
+			s.xrayFilter = f
+			if s.xray {
+				if s.usesGlassLocked() {
+					if err := s.redrawChunksLocked(); err != nil {
+						return err
+					}
+				}
+				if s.usesOutlinesLocked() {
+					if err := s.syncOutlinesLocked(true); err != nil {
+						return err
+					}
+				}
+			}
+			return s.openXrayOresMenuLocked(0)
+		})
+	}
+	add("← Back", func() error { return s.openXrayPresetsMenuLocked(0) })
+	return s.sendMenuLocked("World Mods · Select Ores", "Toggle individual ores. Unselected ores become glass while X-ray is on.", buttons, actions, s.openXrayOresMenuLocked, retries)
+}
+
+func (s *session) openNavigationMenuLocked(retries int) error {
+	var buttons []formButton
+	var actions []func() error
+	add := func(label string, fn func() error) {
+		buttons = append(buttons, formButton{Text: label})
+		actions = append(actions, fn)
+	}
+
+	var lines []string
+	if s.nav != nil {
+		snap := s.nav.Snapshot()
+		if snap.HasPosition {
+			lines = append(lines, fmt.Sprintf("Position: %d, %d, %d (%s · %s)",
+				int(math.Floor(float64(snap.X))), int(math.Floor(float64(snap.Y))), int(math.Floor(float64(snap.Z))),
+				nav.DimensionTag(snap.Dimension), snap.Heading))
+			if s.entities != nil {
+				cnt, nearest := s.entities.NearbyHostiles(snap.X, snap.Y, snap.Z, 32)
+				if cnt > 0 && nearest != nil {
+					lines = append(lines, fmt.Sprintf("Nearby hostiles (32m): %d (closest %.0fm)", cnt, nearest.Distance))
+				} else {
+					lines = append(lines, "Nearby hostiles (32m): 0")
+				}
+			}
+		}
+		if snap.LastDeath.Valid {
+			lines = append(lines, fmt.Sprintf("Last death: %d, %d, %d (%s)",
+				int(math.Floor(float64(snap.LastDeath.X))), int(math.Floor(float64(snap.LastDeath.Y))), int(math.Floor(float64(snap.LastDeath.Z))),
+				nav.DimensionTag(snap.LastDeath.Dimension)))
+		}
+	}
+	if s.selectedWP != nil {
+		lines = append(lines, "Active waypoint: "+s.selectedWP.Name+" ("+nav.DimensionTag(s.selectedWP.Dimension)+")")
+	}
+	content := strings.Join(lines, "\n")
+	if content == "" {
+		content = "Navigation and HUD controls for this session."
+	}
+
+	shown, _ := s.mods.worldCoordinates.Value.(bool)
+	coordinatesLabel := "World default (" + onOffLabel(shown) + ")"
+	if s.mods.coordinates != nil {
+		shown = *s.mods.coordinates
+		coordinatesLabel = onOffLabel(shown)
+	}
+	add("Coordinates · "+coordinatesLabel, func() error {
+		next := !shown
+		return s.setCoordinatesLocked(&next)
+	})
+	if s.mods.coordinates != nil {
+		add("Coordinates · Use world default", func() error { return s.setCoordinatesLocked(nil) })
+	}
+	add("Actionbar HUD · "+onOffLabel(s.hudEnabled), func() error { return s.setHUDLocked(!s.hudEnabled) })
+	if s.waypoints != nil && s.target.ID != "" {
+		add("Waypoints · Select / Manage", func() error { return s.openWaypointsMenuLocked(0) })
+	}
+	add("Print Position & Converted Coords", s.reportPositionLocked)
+	add("← Back", func() error { return s.openModsLocked(0) })
+
+	return s.sendMenuLocked("World Mods · Navigation", content, buttons, actions, s.openNavigationMenuLocked, retries)
+}
+
+func (s *session) openWaypointsMenuLocked(retries int) error {
+	var buttons []formButton
+	var actions []func() error
+	add := func(label string, fn func() error) {
+		buttons = append(buttons, formButton{Text: label})
+		actions = append(actions, fn)
+	}
+	wps := s.waypoints.List(s.target.ID)
+	content := fmt.Sprintf("Saved waypoints for this world (%d/%d). Use .wp add <name> to save a named location.", len(wps), nav.MaxWaypointsPerTarget)
+	if s.selectedWP != nil {
+		add("Clear Active Waypoint ("+s.selectedWP.Name+")", func() error {
+			s.selectedWP = nil
+			return s.say("Cleared active waypoint.")
+		})
+	}
+	for _, wp := range wps {
+		w := wp
+		label := fmt.Sprintf("%s · %d, %d, %d (%s)", w.Name, int(math.Floor(float64(w.X))), int(math.Floor(float64(w.Y))), int(math.Floor(float64(w.Z))), nav.DimensionTag(w.Dimension))
+		add(label, func() error {
+			s.selectedWP = &w
+			return s.say(fmt.Sprintf("Selected waypoint %q (%s).", w.Name, nav.DimensionTag(w.Dimension)))
+		})
+	}
+	add("← Back", func() error { return s.openNavigationMenuLocked(0) })
+	return s.sendMenuLocked("World Mods · Waypoints", content, buttons, actions, s.openWaypointsMenuLocked, retries)
+}
+
+func (s *session) openProfilesMenuLocked(retries int) error {
+	var buttons []formButton
+	var actions []func() error
+	add := func(label string, fn func() error) {
+		buttons = append(buttons, formButton{Text: label})
+		actions = append(actions, fn)
+	}
+	content := "Profile scope: " + s.target.ID + "\nSession toggles stay separate from saved preferences until saved."
+	if s.profiles == nil {
+		content += "\nProfile persistence is not configured."
+	} else {
+		if s.profiles.Has(s.target.ID) {
+			content += "\nSaved profile exists for this world."
+		} else {
+			content += "\nNo saved profile yet for this world."
+		}
+		add("Save Session to World Profile", s.saveProfileLocked)
+		if s.profiles.Has(s.target.ID) {
+			add("Apply Saved Profile to Session", s.applyProfileLocked)
+		}
+	}
+	add("Reset Session Overrides", s.panicLocked)
+	add("← Back", func() error { return s.openModsLocked(0) })
+	return s.sendMenuLocked("World Mods · Profiles", content, buttons, actions, s.openProfilesMenuLocked, retries)
+}
+
+func (s *session) openAddonMenuLocked(retries int) error {
+	var buttons []formButton
+	var actions []func() error
+	add := func(label string, fn func() error) {
+		buttons = append(buttons, formButton{Text: label})
+		actions = append(actions, fn)
+	}
+	content := "Survival gameplay abilities (NoFall, Hostile Aura, Bounded Glide) are managed by the Example Survival behavior pack, not the proxy.\n\n" +
+		"• Open pack menu: /example:menu (or /scriptevent example:menu)\n" +
+		"• Reset Abilities: /example:reset (or /scriptevent example:reset)\n\n" +
+		"Proxy .panic only restores local visual/HUD overrides."
+	add("Remind Me of Add-on Commands in Chat", func() error {
+		return s.say("Survival Add-on: /example:menu to toggle NoFall/Hostile Aura/Glide · /example:reset to Reset Abilities.")
+	})
+	add("← Back", func() error { return s.openModsLocked(0) })
+	return s.sendMenuLocked("World Mods · Realm Add-on", content, buttons, actions, s.openAddonMenuLocked, retries)
+}
+
+func (s *session) toggleDaylightLocked() error {
+	if s.visuals == nil {
+		return nil
+	}
+	next := !s.visuals.Daylight()
+	for _, pk := range s.visuals.SetDaylight(next) {
+		if err := s.client.WritePacket(pk); err != nil {
+			return err
+		}
+	}
+	return s.say("Local Daylight " + onOffLabel(next))
+}
+
+func (s *session) toggleClearWeatherLocked() error {
+	if s.visuals == nil {
+		return nil
+	}
+	next := !s.visuals.ClearWeather()
+	for _, pk := range s.visuals.SetClearWeather(next) {
+		if err := s.client.WritePacket(pk); err != nil {
+			return err
+		}
+	}
+	return s.say("Clear Weather " + onOffLabel(next))
+}
+
+func (s *session) toggleNightVisionLocked() error {
+	if s.visuals == nil {
+		return nil
+	}
+	s.xrayAutoNV = false
+	next := !s.visuals.NightVision()
+	for _, pk := range s.visuals.SetNightVision(next, s.entityID) {
+		if err := s.client.WritePacket(pk); err != nil {
+			return err
+		}
+	}
+	return s.say("Night Vision (client-only) " + onOffLabel(next))
+}
+
+func (s *session) saveProfileLocked() error {
+	if s.profiles == nil || s.target.ID == "" {
+		return s.say("Profile store unavailable.")
+	}
+	cfg := s.currentFilter().Config()
+	throughWalls := cfg.ThroughWalls
+	prof := config.WorldProfile{
+		XrayPreset:       cfg.Preset,
+		XrayOres:         cfg.SelectedOres,
+		XrayStyle:        s.currentXrayStyleLocked(),
+		XrayThroughWalls: &throughWalls,
+		Coordinates:      s.mods.coordinates,
+		HUD:              s.hudEnabled,
+		Favorites:        s.favorites,
+	}
+	if s.visuals != nil {
+		prof.Daylight = s.visuals.Daylight()
+		prof.ClearWeather = s.visuals.ClearWeather()
+		prof.NightVision = s.visuals.NightVision() && !s.xrayAutoNV
+	}
+	if err := s.profiles.Save(s.target.ID, prof); err != nil {
+		return s.say("Could not save profile: " + err.Error())
+	}
+	return s.say("Saved preferences for " + s.target.ID + ".")
+}
+
+func (s *session) applyProfileLocked() error {
+	if s.profiles == nil || s.target.ID == "" {
+		return s.say("Profile store unavailable.")
+	}
+	prof := s.profiles.Get(s.target.ID)
+	prevGlass := s.usesGlassLocked()
+	s.xrayStyle = prof.XrayStyleOrDefault()
+	if f, err := xray.NewFilter(xray.Config{
+		Preset:       prof.XrayPreset,
+		SelectedOres: prof.XrayOres,
+		ThroughWalls: prof.ThroughWallsEnabled(),
+	}); err == nil {
+		s.xrayFilter = f
+		if s.xray {
+			if s.usesGlassLocked() || prevGlass {
+				if err := s.redrawChunksLocked(); err != nil {
+					return err
+				}
+			}
+			if s.usesOutlinesLocked() {
+				if err := s.syncOutlinesLocked(true); err != nil {
+					return err
+				}
+			} else {
+				if err := s.clearOutlinesLocked(); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	s.favorites = append([]string(nil), prof.Favorites...)
+	if err := s.setCoordinatesLocked(prof.Coordinates); err != nil {
+		return err
+	}
+	if s.visuals != nil {
+		for _, pk := range s.visuals.SetDaylight(prof.Daylight) {
+			if err := s.client.WritePacket(pk); err != nil {
+				return err
+			}
+		}
+		for _, pk := range s.visuals.SetClearWeather(prof.ClearWeather) {
+			if err := s.client.WritePacket(pk); err != nil {
+				return err
+			}
+		}
+		if prof.NightVision {
+			s.xrayAutoNV = false
+			for _, pk := range s.visuals.SetNightVision(true, s.entityID) {
+				if err := s.client.WritePacket(pk); err != nil {
+					return err
+				}
+			}
+		} else if !s.xray || !s.usesGlassLocked() {
+			s.xrayAutoNV = false
+			for _, pk := range s.visuals.SetNightVision(false, s.entityID) {
+				if err := s.client.WritePacket(pk); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if prof.HUD != s.hudEnabled {
+		if err := s.setHUDLocked(prof.HUD); err != nil {
+			return err
+		}
+	}
+	return s.say("Applied saved profile for " + s.target.ID + ".")
+}
+
+func (s *session) moduleCatalog() []ModuleInfo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fav := func(id string) bool { return slices.Contains(s.favorites, id) }
+	shown, _ := s.mods.worldCoordinates.Value.(bool)
+	coordState := "World default (" + onOffLabel(shown) + ")"
+	if s.mods.coordinates != nil {
+		coordState = onOffLabel(*s.mods.coordinates)
+	}
+	xrayAvail := s.privateAllowed && s.hashed
+	xrayReason := s.privateReason
+	if s.privateAllowed && !s.hashed {
+		xrayReason = "Server does not use block network ID hashes."
+	}
+	daylightOn, weatherOn, nvOn := false, false, false
+	if s.visuals != nil {
+		daylightOn = s.visuals.Daylight()
+		weatherOn = s.visuals.ClearWeather()
+		nvOn = s.visuals.NightVision()
+	}
+	xrayCfg := s.currentFilter().Config()
+	items := []ModuleInfo{
+		{
+			ID: "xray", Name: "X-ray", Category: "Visibility",
+			Description: "Draws color-coded 3D wireframe outlines + through-wall vein labels around ores & chests, plus optional glass walls. " + xray.MiningLimitationNote,
+			State:       onOffLabel(s.xray) + " (" + presetLabel(xrayCfg.Preset) + ", " + xrayStyleLabel(s.currentXrayStyleLocked()) + ")",
+			Available:   xrayAvail, Reason: xrayReason, Favorite: fav("xray"), ProxyControlled: true, Command: ".xray",
+		},
+		{
+			ID: "daylight", Name: "Local Daylight", Category: "Visibility",
+			Description: "Locks your client view to noon while preserving the Realm's real time.",
+			State:       onOffLabel(daylightOn), Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("daylight"), ProxyControlled: true, Command: ".mods",
+		},
+		{
+			ID: "clear_weather", Name: "Clear Weather", Category: "Visibility",
+			Description: "Hides rain and thunderstorms locally and restores upstream weather when off.",
+			State:       onOffLabel(weatherOn), Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("clear_weather"), ProxyControlled: true, Command: ".mods",
+		},
+		{
+			ID: "night_vision", Name: "Night Vision (Experimental)", Category: "Visibility",
+			Description: "Reversible client-only Night Vision that coexists with genuine potion effects.",
+			State:       onOffLabel(nvOn), Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("night_vision"), ProxyControlled: true, Command: ".mods",
+		},
+		{
+			ID: "coordinates", Name: "Coordinates", Category: "Navigation & HUD",
+			Description: "Client-side coordinate HUD toggle with Use world default restoration.",
+			State:       coordState, Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("coordinates"), ProxyControlled: true, Command: ".mods",
+		},
+		{
+			ID: "hud", Name: "Actionbar HUD", Category: "Navigation & HUD",
+			Description: "Shows XYZ, heading, dimension, speed, measured latency, and active waypoint guidance.",
+			State:       onOffLabel(s.hudEnabled), Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("hud"), ProxyControlled: true, Command: ".hud",
+		},
+		{
+			ID: "waypoints", Name: "Waypoints & Death Log", Category: "Navigation & HUD",
+			Description: "Per-world saved waypoints with bearing/distance and ephemeral last-death tracking.",
+			State: func() string {
+				if s.selectedWP != nil {
+					return "Active: " + s.selectedWP.Name
+				}
+				return "Ready"
+			}(),
+			Available: s.privateAllowed && s.waypoints != nil, Reason: s.privateReason, Favorite: fav("waypoints"), ProxyControlled: true, Command: ".wp",
+		},
+		{
+			ID: "addon_nofall", Name: "NoFall (Survival Add-on)", Category: "Realm Add-on",
+			Description: "Opt-in fall-only immunity managed by the Example Survival behavior pack.",
+			State:       "Pack controlled", Available: false, Reason: "Managed inside the world via /example:menu and /example:reset.", ProxyControlled: false, Command: "/example:menu",
+		},
+		{
+			ID: "addon_killaura", Name: "Hostile Aura (Survival Add-on)", Category: "Realm Add-on",
+			Description: "Opt-in hostile-mob-only aura managed by the Example Survival behavior pack.",
+			State:       "Pack controlled", Available: false, Reason: "Managed inside the world via /example:menu and /example:reset.", ProxyControlled: false, Command: "/example:menu",
+		},
+		{
+			ID: "addon_glide", Name: "Bounded Glide (Survival Add-on)", Category: "Realm Add-on",
+			Description: "Opt-in Survival flight alternative (16b AGL cap, Sneak cancel). Native Survival hover is unsupported on retail Realms.",
+			State:       "Pack controlled", Available: false, Reason: "Managed inside the world via /example:menu and /example:reset.", ProxyControlled: false, Command: "/example:menu",
+		},
+	}
+	if s.hacks != nil {
+		items = append(items, hackModuleInfos(s.hacks.Infos(), true)...)
+	}
+	return items
+}
+
+func (s *session) formResponse(p *packet.ModalFormResponse) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := &s.mods
+	if id, ok := m.upstreamForms[p.FormID]; ok {
+		delete(m.upstreamForms, p.FormID)
+		p.FormID = id
+		return s.server.WritePacket(p)
+	}
+	if p.FormID != m.menuID || len(m.menuActions) == 0 {
+		return nil // Consumed or unsolicited response.
+	}
+	actions := m.menuActions
+	reopen := m.activeMenu
+	m.menuActions = nil
+	if reason, cancelled := p.CancelReason.Value(); cancelled {
+		if reason == packet.ModalFormCancelReasonUserBusy && m.retries > 0 && reopen != nil {
+			// Bedrock can report busy while the player is still closing chat.
+			formID := m.menuID
+			time.AfterFunc(500*time.Millisecond, func() {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if m.menuID == formID && s.client.Context().Err() == nil {
+					if err := reopen(m.retries - 1); err != nil {
+						_ = s.client.Close()
+					}
+				}
+			})
+		}
+		return nil
+	}
+	if raw, ok := p.ResponseData.Value(); ok {
+		var index *int
+		if err := json.Unmarshal(raw, &index); err == nil && index != nil && *index >= 0 && *index < len(actions) {
+			return actions[*index]()
+		}
+	}
+	return nil
+}
+
+func (s *session) clientView(pk packet.Packet) (packet.Packet, bool) {
+	m := &s.mods
+	switch p := pk.(type) {
+	case *packet.ModalFormRequest:
+		// Use one ID sequence for both sources so even equal server and local IDs stay distinct.
+		m.formSequence++
+		if m.upstreamForms == nil {
+			m.upstreamForms = make(map[uint32]uint32)
+		}
+		m.upstreamForms[m.formSequence] = p.FormID
+		p.FormID = m.formSequence
+		return p, false
+	case *packet.GameRulesChanged:
+		if i := m.trackCoordinates(p.GameRules); i >= 0 && m.coordinates != nil {
+			p.GameRules[i].Value = *m.coordinates
+		}
+		return p, false
+	}
+	if s.visuals != nil {
+		return s.visuals.FilterServerPacket(pk)
+	}
+	return pk, false
+}
+
+func (m *modMenuState) trackCoordinates(rules []protocol.GameRule) int {
+	for i, r := range rules {
+		if _, ok := r.Value.(bool); ok && strings.EqualFold(r.Name, "showcoordinates") {
+			m.worldCoordinates = r
+			return i
+		}
+	}
+	return -1
+}
+
+func (s *session) setCoordinatesLocked(value *bool) error {
+	s.mods.coordinates = value
+	rule := s.mods.worldCoordinates
+	if value != nil {
+		rule.Value = *value
+	}
+	return s.client.WritePacket(&packet.GameRulesChanged{GameRules: []protocol.GameRule{rule}})
+}

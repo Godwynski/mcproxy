@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges">
+  <!-- Direction 3: Monogram -->
+  <g fill="#1f2a1f">
+    <rect x="3" y="2" width="4" height="1"/>
+    <rect x="9" y="2" width="4" height="1"/>
+    <rect x="2" y="3" width="12" height="1"/>
+    <rect x="2" y="4" width="2" height="3"/>
+    <rect x="12" y="4" width="2" height="3"/>
+    <rect x="2" y="9" width="2" height="5"/>
+    <rect x="12" y="9" width="2" height="5"/>
+  </g>
+  <g fill="#4f6b4d">
+    <rect x="7" y="4" width="2" height="3"/>
+    <rect x="7" y="9" width="2" height="5"/>
+  </g>
+  <g fill="#84a282">
+    <rect x="6" y="7" width="4" height="2"/>
+  </g>
+</svg>

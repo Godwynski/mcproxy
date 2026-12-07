@@ -1,0 +1,988 @@
+// Pure, side-effect-free UI helpers shared across World Launcher views and Node tests.
+
+const RISK = {
+  experimental: new Set(["fly", "nofall", "velocity"]),
+  unitTested: new Set([
+    "killaura", "dragonaura", "triggerbot", "fly", "nofall", "autototem", "autoeat",
+    "autoweapon", "autoarmor", "autofish", "autoleave", "antiblind",
+    "dangeralert", "itemesp", "durability", "replenish", "breadcrumbs",
+    "autotool", "safewalk", "cheststealer", "chestindex", "autopotion",
+    "autofarm", "veinminer", "autotorch",
+  ]),
+  rubberBand: new Set(["fly", "nofall", "velocity", "safewalk"]),
+  liveVerified: new Set(["esp", "tracers", "nametags", "fullbright", "radar"]),
+};
+
+function riskBadges(hackId) {
+  const id = String(hackId || "").toLowerCase();
+  if (!id) return [];
+  const badges = [];
+  if (RISK.experimental.has(id)) {
+    badges.push({ id: "experimental", label: "Experimental" });
+  }
+  if (RISK.unitTested.has(id) && !RISK.liveVerified.has(id)) {
+    badges.push({ id: "unit-tested", label: "Unit-tested only" });
+  }
+  if (RISK.rubberBand.has(id)) {
+    badges.push({ id: "rubber-band", label: "May rubber-band" });
+  }
+  return badges;
+}
+
+const CATEGORY_ICONS = {
+  combat: "/img/combat.png",
+  movement: "/img/movement.png",
+  player: "/img/player.png",
+  render: "/img/render.png",
+  world: "/img/world.png",
+  other: "/img/other.png",
+  visibility: "/img/visibility.png",
+};
+
+function categoryOf(mod) {
+  return String((mod && mod.category) || "").replace(/^Hacks · /, "") || "Other";
+}
+
+function categoryIcon(cat) {
+  const key = String(cat || "").trim().toLowerCase();
+  return CATEGORY_ICONS[key] || "/img/other.png";
+}
+
+function moduleMatches(mod, query) {
+  const q = String(query || "").trim().toLowerCase();
+  if (!q) return true;
+  const parts = [
+    mod.name,
+    mod.hack_id,
+    mod.id,
+    categoryOf(mod),
+    mod.description,
+    mod.command,
+  ];
+  if (Array.isArray(mod.controls)) {
+    for (const c of mod.controls) {
+      if (c && c.id) parts.push(c.id);
+      if (c && c.name) parts.push(c.name);
+    }
+  }
+  const haystack = parts.filter(Boolean).join(" ").toLowerCase();
+  return haystack.includes(q);
+}
+
+function categoryCounts(hacks) {
+  const counts = {};
+  for (const m of hacks || []) {
+    const cat = categoryOf(m);
+    if (!counts[cat]) counts[cat] = { on: 0, total: 0 };
+    counts[cat].total += 1;
+    if (m.state === "On") counts[cat].on += 1;
+  }
+  return counts;
+}
+
+function presetDiff(summary, hacks) {
+  const enabledSet = new Set((summary && Array.isArray(summary.enabled) ? summary.enabled : []).map((s) => s.toLowerCase()));
+  const turnOn = [];
+  const turnOff = [];
+  for (const m of hacks || []) {
+    const id = String(m.hack_id || "").toLowerCase();
+    const isOn = m.state === "On";
+    const wantOn = enabledSet.has(id);
+    if (wantOn && !isOn) turnOn.push(m.name || m.hack_id);
+    if (!wantOn && isOn) turnOff.push(m.name || m.hack_id);
+  }
+  return { turnOn, turnOff };
+}
+
+function bindConflict(keys, combo, action) {
+  const wantKey = String(combo || "").trim().toLowerCase();
+  const wantAction = String(action || "").trim().toLowerCase();
+  if (!wantKey) return null;
+  for (const [k, boundAction] of Object.entries(keys || {})) {
+    if (k.toLowerCase() === wantKey && String(boundAction).toLowerCase() !== wantAction) {
+      return boundAction;
+    }
+  }
+  return null;
+}
+
+function groupBinds(keys, hacks) {
+  const modNames = new Map();
+  for (const m of hacks || []) {
+    if (m.hack_id) modNames.set(m.hack_id.toLowerCase(), m.name || m.hack_id);
+  }
+  const byAction = new Map();
+  for (const [k, action] of Object.entries(keys || {})) {
+    const norm = String(action);
+    if (!byAction.has(norm)) {
+      const lower = norm.toLowerCase();
+      const isModule = !norm.startsWith(".") && modNames.has(lower);
+      byAction.set(norm, {
+        action: norm,
+        label: isModule ? modNames.get(lower) : norm,
+        isModule,
+        keys: [],
+      });
+    }
+    byAction.get(norm).keys.push(k);
+  }
+  const list = [...byAction.values()];
+  for (const g of list) {
+    g.keys.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  }
+  list.sort((a, b) => {
+    if (a.isModule !== b.isModule) return a.isModule ? -1 : 1;
+    return a.label.localeCompare(b.label);
+  });
+  return list;
+}
+
+const COMMANDS = [
+  { cmd: ".gui", args: "", hint: "Open hacks menu (close chat first)" },
+  { cmd: ".mods", args: "", hint: "Open World Mods menu" },
+  { cmd: ".hacks", args: "", hint: "List hacks in chat" },
+  { cmd: ".help", args: "", hint: "Show command list in chat" },
+  { cmd: ".t", args: "<module>", hint: "Toggle a hack module" },
+  { cmd: ".info", args: "<module>", hint: "Show module settings" },
+  { cmd: ".set", args: "<module> <setting> <value>", hint: "Change a module setting" },
+  { cmd: ".preset", args: "<save|load|list> [name]", hint: "Manage presets" },
+  { cmd: ".friend", args: "<add|del|list> [player]", hint: "Manage combat friends" },
+  { cmd: ".xray", args: "[on|off|outline|storage|search|all|overworld|nether]", hint: "X-ray mode or block search" },
+  { cmd: ".hud", args: "", hint: "Toggle coordinates & HUD" },
+  { cmd: ".pos", args: "", hint: "Show current coordinates" },
+  { cmd: ".ping", args: "", hint: "Measure upstream latency" },
+  { cmd: ".death", args: "", hint: "Show last death position" },
+  { cmd: ".wp", args: "<add|list|del|select|near|beacons> [name]", hint: "Waypoints & beacons" },
+  { cmd: ".find", args: "<item>", hint: "Search indexed chests" },
+  { cmd: ".macro", args: "<list|run|stop|reload> [name]", hint: "Control macros" },
+  { cmd: ".players", args: "", hint: "List online players" },
+  { cmd: ".seen", args: "<player>", hint: "Check when player was last seen" },
+  { cmd: ".mute", args: "<player>", hint: "Hide a player's chat" },
+  { cmd: ".panic", args: "", hint: "Turn everything off & undo local changes" },
+  { cmd: ".cut", args: "[0-5000|now|off]", hint: "Arm packet cut / disconnect" },
+  { cmd: ".dropcut", args: "", hint: "Drop-cut helper" },
+  { cmd: ".autotunnel", args: "<start|stop|status> [debris] [dir] [len]", hint: "Nether tunneling and covered Ancient Debris mining" },
+];
+
+const SUBCOMMANDS = {
+  ".xray": [
+    { sub: "on", hint: "Enable X-ray frames" },
+    { sub: "off", hint: "Disable X-ray" },
+    { sub: "outline", hint: "Frames around ores and chests" },
+    { sub: "storage", hint: "Storage chests only" },
+    { sub: "search", hint: "Search for block name" },
+    { sub: "all", hint: "Show all ores" },
+    { sub: "overworld", hint: "Overworld ore set" },
+    { sub: "nether", hint: "Nether ore set" },
+  ],
+  ".wp": [
+    { sub: "add", hint: "Save a waypoint at current position" },
+    { sub: "list", hint: "List saved waypoints" },
+    { sub: "del", hint: "Delete a waypoint" },
+    { sub: "select", hint: "Point HUD at waypoint" },
+    { sub: "near", hint: "List nearby waypoints" },
+    { sub: "beacons", hint: "Toggle waypoint beacons (on|off)" },
+  ],
+  ".preset": [
+    { sub: "save", hint: "Save current hacks as preset" },
+    { sub: "load", hint: "Load saved preset" },
+    { sub: "list", hint: "List saved presets" },
+    { sub: "delete", hint: "Delete saved preset" },
+  ],
+  ".macro": [
+    { sub: "list", hint: "List macros" },
+    { sub: "run", hint: "Start macro by name" },
+    { sub: "stop", hint: "Stop macro" },
+    { sub: "reload", hint: "Reload macros.json" },
+  ],
+  ".friend": [
+    { sub: "add", hint: "Add player to friends" },
+    { sub: "del", hint: "Remove player from friends" },
+    { sub: "list", hint: "List friends" },
+  ],
+  ".autotunnel": [
+    { sub: "start", hint: "Start tunneling ([debris] [facing|north|south|east|west] [length])" },
+    { sub: "stop", hint: "Stop auto-tunneling" },
+    { sub: "status", hint: "Show tunnel status" },
+  ],
+};
+
+function suggest(input, hacks) {
+  const raw = String(input || "");
+  const trimmedStart = raw.replace(/^\s+/, "");
+  const limit = 8;
+
+  if (!trimmedStart || !trimmedStart.includes(" ")) {
+    const q = trimmedStart.toLowerCase();
+    const out = [];
+    for (const c of COMMANDS) {
+      if (!q || c.cmd.startsWith(q)) {
+        out.push({
+          insert: c.args ? c.cmd + " " : c.cmd,
+          label: c.args ? c.cmd + " " + c.args : c.cmd,
+          hint: c.hint,
+        });
+      }
+    }
+    for (const m of hacks || []) {
+      const cmd = "." + m.hack_id;
+      if (q && cmd.startsWith(q)) {
+        out.push({
+          insert: cmd + " ",
+          label: cmd,
+          hint: m.name + " settings",
+        });
+      }
+    }
+    return out.slice(0, limit);
+  }
+
+  const spaceIdx = trimmedStart.indexOf(" ");
+  const head = trimmedStart.slice(0, spaceIdx).toLowerCase();
+  const rest = trimmedStart.slice(spaceIdx + 1).toLowerCase();
+
+  if (head === ".set") {
+    const [id, ...args] = rest.split(/\s+/);
+    if (!rest.includes(" ")) {
+      return suggest(".info " + id, hacks).map((item) => ({
+        ...item, insert: item.insert.replace(".info", ".set") + " ", label: item.label.replace(".info", ".set"),
+      }));
+    }
+    if (!(hacks || []).some((mod) => mod.hack_id === id)) return [];
+    return suggest("." + id + " " + args.join(" "), hacks).map((item) => ({
+      ...item, insert: ".set " + item.insert.slice(1),
+    }));
+  }
+
+  if (head === ".t" || head === ".info") {
+    return (hacks || [])
+      .filter((m) => !rest || m.hack_id.toLowerCase().includes(rest) || (m.name || "").toLowerCase().includes(rest))
+      .slice(0, limit)
+      .map((m) => ({
+        insert: head + " " + m.hack_id,
+        label: head + " " + m.hack_id,
+        hint: m.name + (m.state ? " (" + m.state + ")" : ""),
+      }));
+  }
+
+  if (SUBCOMMANDS[head]) {
+    return SUBCOMMANDS[head]
+      .filter((s) => !rest || s.sub.startsWith(rest))
+      .slice(0, limit)
+      .map((s) => ({
+        insert: head + " " + s.sub + " ",
+        label: head + " " + s.sub,
+        hint: s.hint,
+      }));
+  }
+
+  const modId = head.startsWith(".") ? head.slice(1) : "";
+  const mod = (hacks || []).find((m) => m.hack_id && m.hack_id.toLowerCase() === modId);
+  if (mod && Array.isArray(mod.controls)) {
+    return mod.controls
+      .filter((c) => !rest || c.id.toLowerCase().includes(rest) || (c.name || "").toLowerCase().includes(rest))
+      .slice(0, limit)
+      .map((c) => {
+        const rangeHint = typeof c.min === "number" && typeof c.max === "number" && c.max > c.min
+          ? `${c.type} ${c.min}–${c.max}`
+          : (Array.isArray(c.options) && c.options.length ? c.options.join("|") : c.type);
+        return {
+          insert: "." + mod.hack_id + " " + c.id + " ",
+          label: c.id,
+          hint: `${c.name} (${rangeHint}, now ${c.value})`,
+        };
+      });
+  }
+
+  return [];
+}
+
+function paletteMatches(query, items, limit = 24) {
+  const list = Array.isArray(items) ? items : [];
+  const q = String(query || "").trim().toLowerCase();
+  if (!q) return list.slice(0, limit);
+
+  const scored = [];
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    const label = String(item.label || "").toLowerCase();
+    const extra = String(item.keywords || "").toLowerCase();
+    let rank = 99;
+    if (label.startsWith(q)) rank = 0;
+    else if (label.split(/[\s._-]+/).some((w) => w.startsWith(q))) rank = 1;
+    else if (label.includes(q)) rank = 2;
+    else if (extra.includes(q)) rank = 3;
+    if (rank < 99) scored.push({ item, rank, idx: i });
+  }
+  scored.sort((a, b) => a.rank - b.rank || a.idx - b.idx);
+  return scored.slice(0, limit).map((s) => s.item);
+}
+
+function paletteCommand(input) {
+  const line = String(input || "").trim();
+  if (!/^\.[\w-]+(?:\s|$)/.test(line) || /<[^>]*>/.test(line)) return "";
+  const [head, ...args] = line.split(/\s+/);
+  if (!args.length && COMMANDS.some((c) => c.cmd === head.toLowerCase() && c.args.startsWith("<"))) return "";
+  return line;
+}
+
+function numericSetting(control, raw) {
+  const value = Number(raw);
+  if (!String(raw).trim() || !Number.isFinite(value)) return { error: "Enter a number." };
+  if (control.type === "int" && !Number.isInteger(value)) return { error: "Enter a whole number." };
+  const { min, max } = control;
+  if (typeof min === "number" && max > min && (value < min || value > max)) {
+    return { error: `Range ${min}–${max}` };
+  }
+  return { value: String(value) };
+}
+
+function settingWriter(initial, send) {
+  let value = String(initial);
+  let tail = Promise.resolve();
+  return {
+    value: () => value,
+    save(next) {
+      const result = tail.then(async () => {
+        await send(next);
+        value = next;
+        return value;
+      });
+      tail = result.catch(() => {});
+      return result;
+    },
+  };
+}
+
+const LOG_RANKS = { DEBUG: 1, INFO: 2, WARN: 3, ERROR: 4 };
+
+function levelClass(level) {
+  const lvl = String(level || "INFO").toUpperCase();
+  return "log-lvl-" + (LOG_RANKS[lvl] ? lvl : "INFO");
+}
+
+function shortTimestamp(iso) {
+  if (!iso) return "";
+  const idx = iso.indexOf("T");
+  if (idx === -1) return iso;
+  return iso.slice(idx + 1, idx + 9);
+}
+
+function formatLogLine(e) {
+  const ts = shortTimestamp(e && e.time);
+  const lvl = String((e && e.level) || "INFO").toUpperCase();
+  const msg = (e && e.message) || "";
+  const attrs = e && e.attrs
+    ? Object.entries(e.attrs).map(([k, v]) => `${k}=${v}`).join(" ")
+    : "";
+  return `${ts ? `[${ts}] ` : ""}${lvl} ${msg}${attrs ? " " + attrs : ""}`;
+}
+
+function filterLogs(entries, minLevel, text) {
+  const minRank = LOG_RANKS[String(minLevel || "ALL").toUpperCase()] || 0;
+  const q = String(text || "").trim().toLowerCase();
+  return (entries || []).filter((e) => {
+    const lvl = String((e && e.level) || "INFO").toUpperCase();
+    const rank = LOG_RANKS[lvl] || 2;
+    if (minRank && rank < minRank) return false;
+    if (!q) return true;
+    return formatLogLine(e).toLowerCase().includes(q);
+  });
+}
+
+function lastLines(entries, count = 200) {
+  const list = Array.isArray(entries) ? entries : [];
+  const slice = count > 0 && list.length > count ? list.slice(list.length - count) : list;
+  return slice.map(formatLogLine).join("\n");
+}
+
+function formatUptime(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n) => (n < 10 ? "0" + n : String(n));
+  if (h > 0) return `${h}:${pad(m)}:${pad(s)}`;
+  return `${m}:${pad(s)}`;
+}
+
+function sessionReadout(health) {
+  const count = Number(health?.active_sessions ?? health?.sessions ?? 0);
+  const player = health?.player || health?.connected_player || health?.player_name;
+  const live = count > 0 || Boolean(player);
+  const hasMetric = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0;
+  return {
+    player: player || (count > 0 ? count + " active" : "Offline"),
+    state: health ? (live ? "ok" : "unknown") : "err",
+    ping: live && hasMetric(health.ping_ms) ? health.ping_ms + " ms" : "—",
+    uptime: live && hasMetric(health.session_seconds) ? formatUptime(health.session_seconds) : "—",
+  };
+}
+
+function reconnectSummary(health) {
+  if (!health || !health.recent_reconnects || health.recent_reconnects <= 0) return "";
+  const limit = health.reconnect_limit > 0 ? health.reconnect_limit : 3;
+  const mins = health.reconnect_window_seconds > 0
+    ? Math.max(1, Math.round(health.reconnect_window_seconds / 60))
+    : 2;
+  return `Reconnect attempts ${health.recent_reconnects}/${limit} in ${mins} min`;
+}
+
+function mapCheckState(state) {
+  if (state === "ready") return "ok";
+  if (state === "problem") return "err";
+  if (state === "disabled") return "off";
+  return "warn";
+}
+
+function sampleBreadcrumbs(trail, meta, limit = 300) {
+  const p = meta?.player;
+  if (!p?.has_position) return null;
+  if (!trail || trail.target !== meta.target_id || trail.dimension !== p.dimension) {
+    trail = { target: meta.target_id, dimension: p.dimension, points: [] };
+  }
+  const prev = trail.points.at(-1);
+  if (!prev || Math.hypot(p.x - prev.x, p.z - prev.z) >= 2) {
+    trail.points.push({ x: p.x, z: p.z });
+    if (trail.points.length > limit) trail.points.shift();
+  }
+  return trail;
+}
+
+function worstPipelineState(states) {
+  if (states.includes("err")) return "err";
+  if (states.includes("warn")) return "warn";
+  if (states.includes("off")) return "off";
+  return "ok";
+}
+
+function fallbackChecksFromStatus(health) {
+  const b = health.bridge && typeof health.bridge === "object" ? health.bridge : {};
+  const status = b.status || (typeof health.bridge === "string" ? health.bridge : "unknown");
+  const sessions = Number(health.active_sessions || 0);
+  const upstream = health.upstream_state || (sessions > 0 ? "connected" : "idle");
+  return [
+    { id: "proxy", label: "Windows proxy", state: upstream === "stopping" ? "problem" : "ready", detail: "Local launcher responding." },
+    { id: "adb", label: "MuMu device", state: status === "disabled" ? "disabled" : status === "offline" ? "problem" : b.adb_connected || status === "healthy" ? "ready" : "unknown", detail: b.detail || "MuMu ADB check." },
+    { id: "tcp", label: "TCP signaling", state: status === "disabled" ? "disabled" : b.tcp_reverse || status === "healthy" ? "ready" : status === "degraded" ? "problem" : "unknown", detail: b.detail || "Signaling port forward." },
+    { id: "udp", label: "UDP gameplay", state: status === "disabled" ? "disabled" : b.udp_relay || status === "healthy" ? "ready" : status === "degraded" ? "problem" : "unknown", detail: b.detail || "MuMu UDP relay." },
+    { id: "signin", label: "Microsoft sign-in", state: upstream === "connected" ? "ready" : "unknown", detail: "Verified on join." },
+    { id: "upstream", label: "Realm connection", state: upstream === "connected" ? "ready" : upstream === "connecting" || upstream === "reconnecting" ? "checking" : upstream === "error" ? "problem" : "unknown", detail: b.detail || "Upstream Realm link." },
+  ];
+}
+
+function pipelineSteps(health) {
+  if (!health) {
+    return [
+      { id: "mumu", label: "MuMu", state: "err", detail: "Proxy unreachable", checks: [] },
+      { id: "bridge", label: "Bridge", state: "err", detail: "Proxy unreachable", checks: [] },
+      { id: "proxy", label: "Proxy", state: "err", detail: "Proxy unreachable", checks: [] },
+      { id: "realm", label: "Realm", state: "err", detail: "Proxy unreachable", checks: [] },
+    ];
+  }
+  const rawChecks = Array.isArray(health.checks) && health.checks.length
+    ? health.checks
+    : fallbackChecksFromStatus(health);
+  const byId = new Map(rawChecks.map((c) => [c.id, c]));
+  const pick = (...ids) => ids.map((id) => byId.get(id)).filter(Boolean);
+
+  const build = (id, label, checkIds) => {
+    const checks = pick(...checkIds);
+    const states = checks.map((c) => mapCheckState(c.state));
+    const state = states.length ? worstPipelineState(states) : "warn";
+    const problem = checks.find((c) => c.state === "problem") || checks[0];
+    return {
+      id,
+      label,
+      state,
+      detail: problem ? problem.detail : "",
+      checks,
+    };
+  };
+
+  return [
+    build("mumu", "MuMu", ["adb"]),
+    build("bridge", "Bridge", ["tcp", "udp"]),
+    build("proxy", "Proxy", ["proxy", "signin"]),
+    build("realm", "Realm", ["upstream"]),
+  ];
+}
+
+function quickPlayRealm({ items = [], active_id } = {}) {
+  const playable = (realm) => realm.id > 0 && !realm.expired && realm.state !== "CLOSED";
+  return items.find((realm) => realm.id === active_id && playable(realm)) || items.find(playable);
+}
+
+function playButtonState({ health, realm, busy, action } = {}) {
+  const checks = health && Array.isArray(health.checks) ? health.checks : [];
+  const proxyCheck = checks.find((c) => c.id === "proxy");
+  const upstreamCheck = checks.find((c) => c.id === "upstream");
+  const bridge = (health && health.bridge && typeof health.bridge === "object") ? health.bridge : {};
+  const bridgeStatus = bridge.status || (typeof (health && health.bridge) === "string" ? health.bridge : "unknown");
+  const upstreamState = (health && health.upstream_state) || "";
+  const sessions = Number(health?.active_sessions ?? health?.sessions ?? 0);
+
+  if (!health || upstreamState === "stopping" || (proxyCheck && proxyCheck.state === "problem")) {
+    return { label: "Proxy offline", action: "none", disabled: true, pulse: false };
+  }
+  if (busy && action === "repair") {
+    return {
+      label: bridgeStatus === "offline" ? "Starting MuMu…" : "Repairing bridge…",
+      action: "none",
+      disabled: true,
+      pulse: true,
+    };
+  }
+  if (busy && action === "open") {
+    return { label: "Opening Minecraft…", action: "none", disabled: true, pulse: true };
+  }
+  if (busy && action === "play") {
+    const healthy = bridgeStatus === "healthy" || bridgeStatus === "ok";
+    return {
+      label: healthy ? "Joining…" : "Starting MuMu…",
+      action: "none",
+      disabled: true,
+      pulse: true,
+    };
+  }
+  if (sessions > 0 && (upstreamState === "connected" || (upstreamCheck && upstreamCheck.state === "ready"))) {
+    return { label: "In game", action: "open-hacks", disabled: false, pulse: false };
+  }
+  if (upstreamState === "connecting" || upstreamState === "reconnecting") {
+    return { label: "Joining…", action: "none", disabled: true, pulse: true };
+  }
+  if (bridgeStatus === "degraded" || bridgeStatus === "offline") {
+    return { label: "Fix bridge first", action: "repair", disabled: sessions > 0, pulse: false };
+  }
+  if (!realm) {
+    return { label: "Choose a Realm", action: "none", disabled: true, pulse: false };
+  }
+  if (realm.expired || realm.state === "CLOSED") {
+    return { label: "Realm closed", action: "none", disabled: true, pulse: false };
+  }
+  return { label: "Play " + realm.name, action: "play", disabled: false, pulse: false };
+}
+
+function worldToScreen(wx, wz, center, scale, size) {
+  return {
+    px: size / 2 + (wx - center.x) * scale,
+    py: size / 2 + (wz - center.z) * scale,
+  };
+}
+
+function screenToWorld(px, py, center, scale, size) {
+  return {
+    wx: center.x + (px - size / 2) / scale,
+    wz: center.z + (py - size / 2) / scale,
+  };
+}
+
+function toNether(x, z) {
+  return { x: Math.floor(x / 8), z: Math.floor(z / 8) };
+}
+
+function toOverworld(x, z) {
+  return { x: Math.floor(x * 8), z: Math.floor(z * 8) };
+}
+
+function displayCoords(x, z, nativeDim, frame) {
+  if (frame === "nether" && nativeDim === 0) return toNether(x, z);
+  if (frame === "overworld" && nativeDim === 1) return toOverworld(x, z);
+  return { x: Math.floor(x), z: Math.floor(z) };
+}
+
+function facingVector(yaw) {
+  const rad = (Number(yaw) || 0) * (Math.PI / 180);
+  return { dx: -Math.sin(rad), dz: Math.cos(rad) };
+}
+
+function hitTest(points, px, py, r) {
+  const maxD2 = r * r;
+  let best = null;
+  let bestD2 = maxD2;
+  for (const pt of points || []) {
+    const dx = pt.px - px;
+    const dy = pt.py - py;
+    const d2 = dx * dx + dy * dy;
+    if (d2 <= bestD2) {
+      bestD2 = d2;
+      best = pt;
+    }
+  }
+  return best;
+}
+
+function clampMarkerToEdge(px, py, size, margin = 22) {
+  const pad = 14;
+  if (px >= pad && px <= size - pad && py >= pad && py <= size - pad) {
+    return { clamped: false, px, py, angle: 0, edge: null };
+  }
+  const half = size / 2;
+  const dx = px - half;
+  const dy = py - half;
+  const limit = Math.max(1, half - margin);
+  const tx = dx !== 0 ? limit / Math.abs(dx) : Infinity;
+  const ty = dy !== 0 ? limit / Math.abs(dy) : Infinity;
+  const t = Math.min(tx, ty);
+  const ex = half + dx * t;
+  const ey = half + dy * t;
+  const edge = Math.abs(dx) >= Math.abs(dy)
+    ? (dx > 0 ? "right" : "left")
+    : (dy > 0 ? "bottom" : "top");
+  return { clamped: true, px: ex, py: ey, angle: Math.atan2(dy, dx), edge };
+}
+
+function formatMapDistance(wx, wz, refX, refZ) {
+  const d = Math.hypot((Number(wx) || 0) - (Number(refX) || 0), (Number(wz) || 0) - (Number(refZ) || 0));
+  if (d >= 1000) return `${(d / 1000).toFixed(1)}km`;
+  return `${Math.round(d)}m`;
+}
+
+const DEFAULT_STARTER_PINS = [
+  "lavaguard",
+  "autotunnel",
+  "blockesp",
+  "storageesp",
+  "fullbright",
+  "killaura",
+  "autoeat",
+  "autototem",
+];
+
+function pinnedModules(hacks, pinIds) {
+  const list = Array.isArray(hacks) ? hacks : [];
+  const byId = new Map();
+  for (const m of list) {
+    if (m && m.hack_id) byId.set(String(m.hack_id).toLowerCase(), m);
+  }
+  const seen = new Set();
+  const out = [];
+  for (const rawId of pinIds || []) {
+    const key = String(rawId || "").trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const mod = byId.get(key);
+    if (mod) out.push(mod);
+  }
+  return out;
+}
+
+function activeModules(hacks) {
+  return (Array.isArray(hacks) ? hacks : []).filter((m) => m && m.state === "On");
+}
+
+function dimensionBadge(dim) {
+  const s = typeof dim === "string" ? dim.trim().toLowerCase() : "";
+  if (dim === 1 || s === "1" || s === "nether") {
+    return { id: "nether", label: "Nether", tone: "err", color: "#ff665e" };
+  }
+  if (dim === 2 || s === "2" || s === "end") {
+    return { id: "end", label: "End", tone: "purple", color: "#be9aff" };
+  }
+  return { id: "overworld", label: "Overworld", tone: "ok", color: "#3ddc5c" };
+}
+
+const CHUNKBASE_SEED_MAP = "https://www.chunkbase.com/apps/seed-map";
+
+function parseChunkbaseLink(value) {
+  try {
+    const url = new URL(value);
+    if (url.origin + url.pathname !== CHUNKBASE_SEED_MAP || url.username || url.password) return null;
+    const params = new URLSearchParams(url.hash.slice(1));
+    const seed = params.get("seed") || "";
+    const platform = params.get("platform") || "";
+    const zoom = params.get("zoom") || "";
+    // Minecraft seeds are signed 64-bit integers. Keep the original string for the URL.
+    if (!/^-?\d{1,19}$/.test(seed) || BigInt.asIntN(64, BigInt(seed)) !== BigInt(seed)) return null;
+    if (!/^bedrock_[a-z0-9_]+$/.test(platform)) return null;
+    return { seed, platform, zoom: Number.isFinite(Number(zoom)) && Number(zoom) > 0 ? zoom : "0.25" };
+  } catch {
+    return null;
+  }
+}
+
+function chunkbaseURL(settings, player) {
+  const dimension = ["overworld", "nether", "end"][player?.dimension];
+  if (!settings || !player?.has_position || !dimension || !Number.isInteger(player.dimension) ||
+      !Number.isFinite(player.x) || !Number.isFinite(player.z)) return null;
+  const { seed, platform, zoom } = settings;
+  const hash = new URLSearchParams({
+    seed, platform, zoom, dimension, x: Math.floor(player.x), z: Math.floor(player.z),
+  });
+  return CHUNKBASE_SEED_MAP + "#" + hash;
+}
+
+function parseWaypointCoords(value) {
+  const parts = value?.trim().split(/\s*,\s*|\s+/);
+  if (!parts || (parts.length !== 2 && parts.length !== 3) || !parts.every((part) => /^[+-]?\d+$/.test(part))) return null;
+  const blocks = parts.map(Number);
+  if (blocks.some((block) => Math.abs(block) > 30_000_000)) return null;
+  const [x, second, third] = blocks;
+  return third === undefined ? { x, z: second } : { x, y: second, z: third };
+}
+
+function starterPins(hacks, preferredIds = DEFAULT_STARTER_PINS) {
+  const ids = Array.isArray(preferredIds) || (preferredIds && typeof preferredIds[Symbol.iterator] === "function")
+    ? preferredIds
+    : DEFAULT_STARTER_PINS;
+  return pinnedModules(hacks, ids);
+}
+
+// ---- Usefulness-first UI helpers (2026-11-26 refactor) ----
+
+// Checks that need the user's attention. Disabled checks are a choice, not a fault.
+function failingChecks(health) {
+  const checks = Array.isArray(health?.checks) ? health.checks : [];
+  return checks.filter((c) => c && c.state !== "ready" && c.state !== "disabled");
+}
+
+function inGameFromHealth(health) {
+  if (!health) return false;
+  const sessions = Number(health.active_sessions ?? health.sessions ?? 0);
+  return sessions > 0 && (health.upstream_state === "connected" || health.upstream_state === undefined);
+}
+
+// One line for the top bar: dark when healthy, loud when not.
+function connSummary(health, opts = {}) {
+  if (!health) return { state: "err", text: "Proxy offline" };
+  if (opts.stale) return { state: "err", text: "No response from proxy" };
+  const upstream = health.upstream_state || "";
+  if (upstream === "reconnecting" || upstream === "connecting") {
+    return { state: "warn", text: upstream === "connecting" ? "Joining…" : "Reconnecting…" };
+  }
+  const failing = failingChecks(health).filter((c) => c.id !== "signin" && c.id !== "upstream");
+  if (inGameFromHealth(health)) {
+    const r = sessionReadout(health);
+    const parts = [r.player];
+    if (r.ping !== "—") parts.push(r.ping);
+    if (r.uptime !== "—") parts.push(r.uptime);
+    return { state: failing.length ? "warn" : "ok", text: parts.join(" · ") };
+  }
+  if (failing.length) {
+    const worst = failing.find((c) => c.state === "problem") || failing[0];
+    return { state: worst.state === "problem" ? "err" : "warn", text: worst.label + ": " + (worst.state === "problem" ? "problem" : "checking") };
+  }
+  return { state: "ok", text: "Ready · not in game" };
+}
+
+// One compact risk marker per module instead of a pile of badges.
+function riskLevel(hackId) {
+  const badges = riskBadges(hackId);
+  if (!badges.length) return null;
+  const ids = badges.map((b) => b.id);
+  const title = badges.map((b) => b.label).join(" · ");
+  if (ids.includes("experimental") || ids.includes("rubber-band")) {
+    return { level: "risk", label: ids.includes("experimental") ? "Experimental" : "Rubber-band", title };
+  }
+  return { level: "untested", label: "Untested live", title };
+}
+
+// X-ray module state text ("Off (All ores, …)", "On (Storage, …)") -> segment id.
+function xrayMode(state) {
+  const s = String(state || "").toLowerCase();
+  if (!s || s.startsWith("off")) return "off";
+  if (s.includes("storage")) return "storage";
+  return "ores";
+}
+
+// Bedrock yaw: 0 = south (+Z), 90 = west, ±180 = north, -90 = east.
+function compass(yaw) {
+  const y = ((Number(yaw) % 360) + 360) % 360;
+  if (!Number.isFinite(y)) return "";
+  const names = ["S", "SW", "W", "NW", "N", "NE", "E", "SE"];
+  return names[Math.round(y / 45) % 8];
+}
+
+// Proxy feed lines are chat text; flag the ones a player must not miss.
+function feedLevel(text) {
+  const t = String(text || "").toLowerCase();
+  if (/\b(error|failed|failure|kicked|died|death|disconnect(ed)?|refus|cannot|can't|denied)\b/.test(t)) return "err";
+  if (/\b(low|warning|warn|danger|stuck|retreat|hungry|lava|threat|heal up|leaves)\b/.test(t)) return "warn";
+  return "";
+}
+
+function vitalLevel(value) {
+  const v = Number(value);
+  if (!Number.isFinite(v)) return "";
+  if (v <= 6) return "low";
+  if (v <= 12) return "mid";
+  return "";
+}
+
+// Enter in the Mods search toggles the module only when exactly one toggleable module matches.
+function singleMatch(mods, query) {
+  if (!String(query || "").trim()) return null;
+  const hits = (mods || []).filter((m) => m && m.hack_id && (m.state === "On" || m.state === "Off") && moduleMatches(m, query));
+  return hits.length === 1 ? hits[0] : null;
+}
+
+// Quick strip = modules that are on, then pinned ones that are off; stable order, no duplicates.
+function quickChips(hacks, pinIds) {
+  const list = Array.isArray(hacks) ? hacks : [];
+  const seen = new Set();
+  const out = [];
+  for (const m of list) {
+    if (m && m.hack_id && m.state === "On" && !seen.has(m.hack_id)) { seen.add(m.hack_id); out.push(m); }
+  }
+  for (const m of pinnedModules(list, pinIds)) {
+    if (!seen.has(m.hack_id)) { seen.add(m.hack_id); out.push(m); }
+  }
+  return out;
+}
+
+function itemLabel(name) {
+  return String(name || "").replace(/^minecraft:/, "").replace(/_/g, " ");
+}
+
+// ---------- More view sub-tabs ----------
+// groups: one array of section ids per tab, first id names the tab. Returns the ids to show for `id`
+// (the whole group that contains it), falling back to the first tab.
+function moreSectionsFor(groups, id) {
+  const list = Array.isArray(groups) ? groups.filter((g) => Array.isArray(g) && g.length) : [];
+  return list.find((g) => g.includes(id)) || list[0] || [];
+}
+
+// ---------- workspace panes ----------
+// Up to three side-by-side panes; every slot always holds a distinct view, so picking a view
+// that another slot holds swaps the two instead of showing it twice.
+const PANE_VIEWS = ["map", "play", "mods", "autobuild", "more"];
+const PANE_MAX = 3;
+const PANE_NARROW = 900; // below this width only the focused pane is shown
+const DEFAULT_LAYOUT = { count: 2, views: ["map", "mods", "play"], sizes: [1, 1, 1], focus: 1 };
+
+function normalizeLayout(saved) {
+  const s = saved && typeof saved === "object" ? saved : {};
+  const count = [1, 2, 3].includes(s.count) ? s.count : DEFAULT_LAYOUT.count;
+  const views = [];
+  for (const v of Array.isArray(s.views) ? s.views : DEFAULT_LAYOUT.views) {
+    if (PANE_VIEWS.includes(v) && !views.includes(v) && views.length < PANE_MAX) views.push(v);
+  }
+  for (const v of [...DEFAULT_LAYOUT.views, ...PANE_VIEWS]) {
+    if (views.length >= PANE_MAX) break;
+    if (!views.includes(v)) views.push(v);
+  }
+  const sizes = [0, 1, 2].map((i) => {
+    const n = Number(Array.isArray(s.sizes) ? s.sizes[i] : NaN);
+    return Number.isFinite(n) && n > 0 ? Math.min(5, Math.max(0.2, n)) : 1;
+  });
+  const focus = Number.isInteger(s.focus) && s.focus >= 0 && s.focus < count ? s.focus : Math.min(DEFAULT_LAYOUT.focus, count - 1);
+  return { count, views, sizes, focus };
+}
+
+// Slots on screen: all `count` slots when wide, only the focused one when narrow.
+function visibleSlots(layout, width) {
+  if (width < PANE_NARROW) return [layout.focus];
+  return Array.from({ length: layout.count }, (_, i) => i);
+}
+
+// Put `view` in `slot`; if another slot holds it, the two swap. Focus moves to `slot`.
+function placeView(layout, slot, view) {
+  const next = normalizeLayout(layout);
+  if (!PANE_VIEWS.includes(view) || slot < 0 || slot >= PANE_MAX) return next;
+  const from = next.views.indexOf(view);
+  if (from === -1) next.views[slot] = view;
+  else [next.views[from], next.views[slot]] = [next.views[slot], next.views[from]];
+  next.focus = Math.min(slot, next.count - 1);
+  return next;
+}
+
+// Open a view from a link, URL or shortcut: focus it if it is already on screen,
+// otherwise load it into the focused pane.
+function openView(layout, view, width) {
+  const next = normalizeLayout(layout);
+  if (!PANE_VIEWS.includes(view)) return next;
+  const shown = visibleSlots(next, width).find((i) => next.views[i] === view);
+  if (shown !== undefined) { next.focus = shown; return next; }
+  return placeView(next, next.focus, view);
+}
+
+function setPaneCount(layout, count) {
+  const next = normalizeLayout(layout);
+  if (![1, 2, 3].includes(count)) return next;
+  next.count = count;
+  if (next.focus >= count) next.focus = count - 1;
+  return next;
+}
+
+// Drag the divider after `slot` by `delta` (in the same units as sizes); both panes keep >= 20%
+// of their combined size.
+function dragSizes(sizes, slot, delta) {
+  const out = sizes.slice();
+  const pair = out[slot] + out[slot + 1];
+  if (!Number.isFinite(pair) || !Number.isFinite(delta)) return out;
+  const min = pair * 0.2;
+  const left = Math.min(pair - min, Math.max(min, out[slot] + delta));
+  out[slot] = left;
+  out[slot + 1] = pair - left;
+  return out;
+}
+
+if (typeof globalThis !== "undefined") {
+  Object.assign(globalThis, {
+    moreSectionsFor,
+    PANE_VIEWS,
+    PANE_NARROW,
+    DEFAULT_LAYOUT,
+    normalizeLayout,
+    visibleSlots,
+    placeView,
+    openView,
+    setPaneCount,
+    dragSizes,
+    failingChecks,
+    inGameFromHealth,
+    connSummary,
+    riskLevel,
+    xrayMode,
+    compass,
+    feedLevel,
+    vitalLevel,
+    singleMatch,
+    quickChips,
+    itemLabel,
+    RISK,
+    riskBadges,
+    categoryOf,
+    categoryIcon,
+    moduleMatches,
+    categoryCounts,
+    presetDiff,
+    bindConflict,
+    groupBinds,
+    COMMANDS,
+    SUBCOMMANDS,
+    suggest,
+    paletteMatches,
+    paletteCommand,
+    numericSetting,
+    settingWriter,
+    levelClass,
+    filterLogs,
+    formatLogLine,
+    lastLines,
+    formatUptime,
+    sessionReadout,
+    reconnectSummary,
+    pipelineSteps,
+    quickPlayRealm,
+    playButtonState,
+    sampleBreadcrumbs,
+    worldToScreen,
+    screenToWorld,
+    toNether,
+    toOverworld,
+    displayCoords,
+    facingVector,
+    hitTest,
+    clampMarkerToEdge,
+    formatMapDistance,
+    DEFAULT_STARTER_PINS,
+    pinnedModules,
+    activeModules,
+    dimensionBadge,
+    parseChunkbaseLink,
+    chunkbaseURL,
+    parseWaypointCoords,
+    starterPins,
+  });
+}

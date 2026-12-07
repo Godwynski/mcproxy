@@ -1,0 +1,52 @@
+---
+type: object
+cluster: modules
+universe: live
+status: verified
+verified_date: 2026-12-08
+entity: internal/hack/manager.go
+description: Cheat/survival module registry, 20 Hz tick loop, packet dispatch, ClickGUI forms, and hacks.json presets
+---
+
+# Hack Manager (`hack.Manager`, `hack.Module`, `hack.Base`)
+
+`hack.Manager` owns a session's registered `hack.Module` instances (50+ survival/combat/movement/render/world modules), runs the 20 Hz `OnTick` loop, dispatches packet hooks, handles `.t`/`.set`/`.preset` commands and Bedrock ClickGUI forms, and persists toggles/settings/presets to `%APPDATA%/mcproxy/hacks.json`.
+
+## Why this shape
+
+Modules self-register via `init()` calling `hack.Register`, so adding a new module requires zero wiring in `proxy` or `launcher`. `Manager` tracks `tickGID` + `postTick` queue so a module toggling another module inside `OnTick` never deadlocks on `m.mu`, and `FormIDBase = 0x7E000000` avoids colliding with session form IDs.
+
+## Shape
+
+- `Module` interface: `OnEnable`, `OnDisable`, `OnClientPacket`, `OnServerPacket`, `OnTick` (every `50ms`), plus optional `Commander` for custom dot-commands.
+- Passive hooks for disabled modules: `passiveServerObserver` (read-only server packets) and `passiveClientObserver` (read-only client packets; DiamondMiner's area corner taps).
+- `Base` struct: embeds boilerplate (`ID`, `Name`, `Category`, `Settings` via `Bool`/`Float`/`Int`/`Enum` helpers).
+- Categories (display order): `Combat`, `Movement`, `Render`, `Player`, `World`, `Other`.
+- Persistence: atomic JSON (`fsutil`) at `%APPDATA%/mcproxy/hacks.json`; offline edits when no session is live go through `internal/hack/offline.go`.
+
+Citations: `internal/hack/module.go:18-99`, `internal/hack/manager.go:26-46`, `internal/hack/manager.go:80-120`, `internal/hack/manager.go:307-474`, `internal/hack/manager.go:553`, `internal/hack/manager.go:719`, `internal/hack/presets.go:201-234`.
+
+## Connected to
+
+- **owns:** [hack-world.md](hack-world.md), [diamond-miner.md](diamond-miner.md), [autobuilder.md](autobuilder.md), all `internal/hack/mod_*.go` instances
+- **owned-by:** [../relay/session.md](../relay/session.md) (nil when private modules are disabled)
+- **joins:** [../surfaces/module-catalog.md](../surfaces/module-catalog.md) (`DefaultInfos` / `Infos`), [../surfaces/world-launcher.md](../surfaces/world-launcher.md) (`/api/hacks/*`, `/api/presets/*`), [input-automation.md](input-automation.md) (`mod_macro.go`)
+- **looks-like-but-is-not:** `xray.Preset*` in [../world-view/xray.md](../world-view/xray.md) (ore filter presets, not `hack.Manager` module presets)
+
+## If you change this
+
+- **Hits:** `internal/proxy/session.go` (`HandleClient`/`HandleServer`/`HandleForm`), `internal/proxy/access.go` (`hackModuleInfos`), `internal/launcher/presets_api.go`, `internal/launcher/server.go` (`toggleHack`/`setHack`/`moduleDefaults`), `internal/hack/offline.go`
+- **Does not hit:** `internal/config/config.go` (except `auto_presets` target->preset name mapping), `cmd/mumu-relay`
+
+## Surfaces
+
+| Surface | Role |
+|---|---|
+| In-game chat (`.t`, `.set`, `.preset`, `.hacks`, `.panic`) | reads/writes toggles, settings, presets |
+| Bedrock ClickGUI (`ModalFormRequest` `>= 0x7E000000`) | toggles and configures modules in-game |
+| World Launcher (`/mods`, `/api/hacks/*`, `/api/presets/*`) | reads catalog/defaults; writes toggles/settings/presets (live or offline) |
+| `%APPDATA%/mcproxy/hacks.json` | persisted toggles, settings, and named presets |
+
+## See
+
+- Source: `internal/hack/manager.go`, `internal/hack/module.go`, `internal/hack/presets.go`, `internal/hack/offline.go`, `internal/hack/livestate.go`

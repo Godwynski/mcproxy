@@ -1,0 +1,23 @@
+{
+  "listen_addr": "127.0.0.1:19132",
+  "token_cache": "token.json",
+  "hot_reload": true,
+  "targets": [
+    {
+      "name": "main",
+      "remote_addr": "play.example.net:19132",
+      "default": true
+    },
+    {
+      "name": "realm",
+      "realm": "Example Realm"
+    }
+  ],
+  "aliases": {
+    "x": ".xray",
+    "night": ".preset load night"
+  },
+  "auto_presets": {
+    "server:play.example.net:19132": "mining"
+  }
+}

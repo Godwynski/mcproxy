@@ -1,0 +1,74 @@
+package hack
+
+// LiveItem is one non-empty inventory slot, for the web UI.
+type LiveItem struct {
+	Slot  int    `json:"slot"`
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// LiveState is a read-only copy of the local player's state for the web UI.
+type LiveState struct {
+	Name      string     `json:"name"`
+	X         float32    `json:"x"` // feet position
+	Y         float32    `json:"y"`
+	Z         float32    `json:"z"`
+	Yaw       float32    `json:"yaw"`
+	Pitch     float32    `json:"pitch"`
+	Health    float32    `json:"health"`
+	Hunger    float32    `json:"hunger"`
+	GameMode  int32      `json:"game_mode"`
+	Dimension int32      `json:"dimension"`
+	HeldSlot  int        `json:"held_slot"`
+	OnGround  bool       `json:"on_ground"`
+	MoveSpeed float32    `json:"move_speed"` // server movement attribute; 0.1 = normal walking
+	Dead      bool       `json:"dead"`
+	Items     []LiveItem `json:"items"`
+	Miner     string     `json:"miner,omitempty"`
+	Tunnel    string     `json:"tunnel,omitempty"`
+	Moving    string     `json:"moving,omitempty"`
+}
+
+// LiveState copies the player state under the manager lock.
+func (m *Manager) LiveState() LiveState {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.liveStateLocked()
+}
+
+func (m *Manager) liveStateLocked() LiveState {
+	w := m.world
+	s := LiveState{
+		Name: w.Self.Name, X: w.Self.Pos.X(), Y: w.Self.Pos.Y() - EyeHeight, Z: w.Self.Pos.Z(),
+		Yaw: w.Self.Yaw, Pitch: w.Self.Pitch, Health: w.Self.Health, Hunger: w.Self.Hunger,
+		GameMode: w.Self.GameMode, Dimension: w.Self.Dimension, HeldSlot: w.Self.HeldSlot,
+		OnGround: w.Self.OnGround, MoveSpeed: w.Self.MoveSpeed, Dead: w.Self.Dead, Items: []LiveItem{},
+	}
+	for i, it := range w.Inventory {
+		if n := w.ItemName(it); n != "" {
+			s.Items = append(s.Items, LiveItem{Slot: i, Name: n, Count: int(it.Stack.Count)})
+		}
+	}
+	if mod, ok := m.byID["diamondminer"]; ok {
+		if dm, ok := mod.(*DiamondMiner); ok && dm.Enabled() {
+			s.Miner = dm.statusLine(w)
+			if dm.pup != nil && dm.pup.engaged {
+				s.Moving = "miner " + dm.pup.liveStatus()
+			}
+		}
+	}
+	if mod, ok := m.byID["autotunnel"]; ok {
+		if at, ok := mod.(*AutoTunnel); ok && at.Enabled() {
+			s.Tunnel = at.statusLine(w)
+			if s.Moving == "" && at.pup != nil && at.pup.engaged {
+				s.Moving = "autotunnel " + at.pup.liveStatus()
+			}
+		}
+	}
+	if mod, ok := m.byID["packetmove"]; ok && s.Moving == "" {
+		if pm, ok := mod.(*PacketMove); ok {
+			s.Moving = pm.liveStatus()
+		}
+	}
+	return s
+}
