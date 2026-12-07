@@ -1,0 +1,69 @@
+{
+  "macros": [
+    {
+      "name": "afk_fish",
+      "description": "AFK fishing loop that keeps autofish and antiafk active while holding a fishing rod",
+      "trigger": {
+        "type": "manual"
+      },
+      "steps": [
+        { "type": "enable", "module": "autofish" },
+        { "type": "enable", "module": "antiafk" },
+        {
+          "type": "repeat",
+          "until_stopped": true,
+          "steps": [
+            { "type": "wait", "ms": 30000 },
+            {
+              "type": "if",
+              "condition": { "type": "module_off", "module": "autofish" },
+              "steps": [
+                { "type": "enable", "module": "autofish" }
+              ]
+            },
+            {
+              "type": "if",
+              "condition": { "type": "module_off", "module": "antiafk" },
+              "steps": [
+                { "type": "enable", "module": "antiafk" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "low_health_retreat",
+      "description": "Emergency eat and retreat warning when health drops below 8",
+      "trigger": {
+        "type": "on_health_below",
+        "value": 8
+      },
+      "steps": [
+        {
+          "type": "if",
+          "condition": { "type": "has_item", "item": "cooked_beef" },
+          "steps": [
+            { "type": "enable", "module": "autoeat" }
+          ]
+        },
+        { "type": "disable", "module": "killaura" },
+        { "type": "enable", "module": "autosprint" },
+        { "type": "chat", "message": "Low HP, falling back!" },
+        { "type": "wait", "ms": 3000 }
+      ]
+    },
+    {
+      "name": "night_preset",
+      "description": "Switches to the night preset when chat announces nightfall",
+      "trigger": {
+        "type": "on_chat_match",
+        "pattern": "(?i)(night falls|time set to night|dusk)"
+      },
+      "steps": [
+        { "type": "cmd", "cmd": ".preset load night" },
+        { "type": "enable", "module": "fullbright" }
+      ]
+    }
+  ]
+}

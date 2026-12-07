@@ -1,0 +1,16 @@
+{"run":"1206-194228-ce16","ok":true,"via":"agy:claude-sonnet-5-5@medium","tier":2,"attempts":1,"tok":{"in":35311,"cached":86363,"out":5629}}
+I made the six logos, the preview page and the notes. All six SVGs parse as well-formed XML. I didn't render the page in a browser, and I judged 16 px legibility by eye from the geometry, not from a rendered 16 px test.
+
+- **Logos:** `logo-1.svg` to `logo-6.svg` are on a 16x16 grid with `crispEdges`, using at most 3 palette colors each. They are:
+  1. Relay block
+  2. Interceptor
+  3. Monogram
+  4. Lens over a block
+  5. Splice
+  6. Slipped halves (my own idea: a block sliced in two, halves offset, with a sage line through the slit)
+- **Preview:** `preview.html` shows each logo at 16, 22, 64 and 128 px on `#fefaf3`, next to a monospace "mcproxy" and the direction name.
+- **Notes:** `NOTES.md` has the idea and the 16 px reading for each logo, plus my ranking. I ranked Interceptor first and Relay block second.
+- **Open issues:** I made no PNG previews. The Monogram's thin legs and the Lens's subtle meaning are the weakest points at 16 px.
+
+All files are in `D:\Documents\Projects\minecraft\docs\logo-candidates`, and I didn't touch anything outside it.
+

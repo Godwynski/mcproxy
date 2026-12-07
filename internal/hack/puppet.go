@@ -1,0 +1,558 @@
+package hack
+
+import (
+	"fmt"
+	"log/slog"
+	"math"
+
+	"mcproxy/internal/miner"
+
+	"github.com/go-gl/mathgl/mgl32"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+)
+
+// Packet movement ("puppet"): while a bot walks, the proxy owns the player's server-side position.
+// Every outgoing PlayerAuthInput is rewritten with a position computed by a small Bedrock walk
+// simulation plus the matching inputs (yaw, move vector, jump/collision flags), so the server's own
+// simulation agrees with it. The client is only a viewer: it is pulled to the puppet position each
+// tick while its camera stays wherever the user points it. Touching the mouse, keys or screen can no
+// longer steer the bot. Designed with Codex and Gemini Neon (docs/rd/packet-movement.md).
+
+const (
+	puppetHalfWidth   = 0.3
+	puppetHeight      = 1.8
+	puppetGravity     = 0.08
+	puppetDrag        = 0.98
+	puppetJumpVel     = 0.42
+	puppetSlip        = 0.6
+	puppetGroundFric  = puppetSlip * 0.91 // 0.546
+	puppetAirFric     = 0.91
+	puppetAirAccel    = 0.02
+	puppetWalkSpeed   = 0.1 // minecraft:movement attribute
+	puppetMinVel      = 0.003
+	puppetArriveDist  = 0.04 // centred on a cell when this close
+	puppetHistory     = 96   // ticks of commands kept to replay after a server correction
+	puppetCorrWindow  = 80   // ticks
+	puppetCorrLimit   = 4    // distinct correction incidents inside the window before giving up
+	puppetKnockGrace  = 15   // ticks after knockback whose corrections don't count as failures
+	puppetSyncEpsilon = 0.02 // don't re-sync the client when it is already this close
+)
+
+// puppetGroundAccel is Bedrock's ground acceleration: speed * 0.16277136 / friction³ (= speed on stone).
+func puppetGroundAccel(speed float32) float32 {
+	f := float32(puppetGroundFric)
+	return speed * 0.16277136 / (f * f * f)
+}
+
+// puppetBody is the simulated player: feet position, velocity (blocks/tick), ground contact.
+type puppetBody struct {
+	feet     mgl32.Vec3
+	vel      mgl32.Vec3
+	onGround bool
+	blocked  bool // hit a wall horizontally last tick
+}
+
+// puppetInput is one tick of movement input in world space.
+type puppetInput struct {
+	accel mgl32.Vec2 // requested horizontal acceleration (x, z), clamped to the available accel
+	jump  bool
+}
+
+type solidFunc func(x, y, z int32) bool
+
+// step advances the body one tick (vanilla order: jump, accelerate, collide-move, gravity/friction)
+// and reports horizontal collision and whether it jumped.
+func (b *puppetBody) step(in puppetInput, speed float32, solid solidFunc) (horizColl, jumped bool) {
+	if in.jump && b.onGround {
+		b.vel[1] = puppetJumpVel
+		jumped = true
+	}
+	maxA := float32(puppetAirAccel)
+	if b.onGround {
+		maxA = puppetGroundAccel(speed)
+	}
+	a := in.accel
+	if l := a.Len(); l > maxA {
+		a = a.Mul(maxA / l)
+	}
+	b.vel[0] += a[0]
+	b.vel[2] += a[1]
+
+	want := b.vel
+	got := moveAABB(b.feet, want, solid)
+	b.feet = b.feet.Add(got)
+	yColl := got[1] != want[1]
+	b.onGround = yColl && want[1] < 0
+	if yColl {
+		b.vel[1] = 0
+	}
+	if got[0] != want[0] {
+		b.vel[0], horizColl = 0, true
+	}
+	if got[2] != want[2] {
+		b.vel[2], horizColl = 0, true
+	}
+
+	fric := float32(puppetAirFric)
+	if b.onGround {
+		fric = puppetGroundFric
+	}
+	b.vel[0] *= fric
+	b.vel[2] *= fric
+	b.vel[1] = (b.vel[1] - puppetGravity) * puppetDrag
+	for i := 0; i < 3; i += 2 {
+		if b.vel[i] > -puppetMinVel && b.vel[i] < puppetMinVel {
+			b.vel[i] = 0
+		}
+	}
+	b.blocked = horizColl
+	return horizColl, jumped
+}
+
+// knock applies server-set motion; an upward push leaves the ground (no ground friction that tick).
+func (b *puppetBody) knock(v mgl32.Vec3) {
+	b.vel = v
+	if v[1] > 0 {
+		b.onGround = false
+	}
+}
+
+// moveAABB moves the player box at feet by d against full-cube solids, resolving Y, then X, then Z.
+func moveAABB(feet, d mgl32.Vec3, solid solidFunc) mgl32.Vec3 {
+	minB := mgl32.Vec3{feet[0] - puppetHalfWidth, feet[1], feet[2] - puppetHalfWidth}
+	maxB := mgl32.Vec3{feet[0] + puppetHalfWidth, feet[1] + puppetHeight, feet[2] + puppetHalfWidth}
+	var out mgl32.Vec3
+	for _, axis := range [3]int{1, 0, 2} {
+		v := clipAxis(minB, maxB, axis, d[axis], solid)
+		out[axis] = v
+		minB[axis] += v
+		maxB[axis] += v
+	}
+	return out
+}
+
+const aabbEps = 1e-4
+
+// clipAxis returns how far the box can move along axis (signed) before touching a solid cube.
+func clipAxis(minB, maxB mgl32.Vec3, axis int, d float32, solid solidFunc) float32 {
+	if d == 0 {
+		return 0
+	}
+	lo := [3]int32{}
+	hi := [3]int32{}
+	for i := 0; i < 3; i++ {
+		lo[i] = int32(math.Floor(float64(minB[i] + aabbEps)))
+		hi[i] = int32(math.Floor(float64(maxB[i] - aabbEps)))
+	}
+	if d > 0 {
+		start := int32(math.Floor(float64(maxB[axis]-aabbEps))) + 1
+		end := int32(math.Floor(float64(maxB[axis] + d - aabbEps)))
+		for c := start; c <= end; c++ {
+			if layerSolid(lo, hi, axis, c, solid) {
+				return float32(c) - maxB[axis]
+			}
+		}
+		return d
+	}
+	start := int32(math.Floor(float64(minB[axis]+aabbEps))) - 1
+	end := int32(math.Floor(float64(minB[axis] + d + aabbEps)))
+	for c := start; c >= end; c-- {
+		if layerSolid(lo, hi, axis, c, solid) {
+			return float32(c+1) - minB[axis]
+		}
+	}
+	return d
+}
+
+func layerSolid(lo, hi [3]int32, axis int, c int32, solid solidFunc) bool {
+	l, h := lo, hi
+	l[axis], h[axis] = c, c
+	for x := l[0]; x <= h[0]; x++ {
+		for y := l[1]; y <= h[1]; y++ {
+			for z := l[2]; z <= h[2]; z++ {
+				if solid(x, y, z) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// worldSolid treats anything but air, plants, water and lava as a full cube; unknown blocks are solid.
+func worldSolid(w *World) solidFunc {
+	return func(x, y, z int32) bool {
+		name, ok := w.Block(x, y, z)
+		if !ok {
+			return true
+		}
+		switch miner.Classify(name) {
+		case miner.Air, miner.Passable, miner.Water, miner.Lava:
+			return false
+		}
+		return true
+	}
+}
+
+// puppetGoal is what the controller drives toward this tick.
+type puppetGoal struct {
+	active bool
+	target mgl32.Vec2 // world x, z to reach
+	stop   bool       // arrive and stop at target (else keep cruising through it)
+	jump   bool       // jump when blocked / at the ledge (Up steps)
+	look   protocol.Optional[mgl32.Vec3]
+}
+
+// steer turns a goal into world acceleration: aim for a velocity toward the target that can still
+// brake in time, and request exactly the change needed (clamped by the body to what physics allows).
+func (b *puppetBody) steer(g puppetGoal, speed float32) puppetInput {
+	if !g.active {
+		return puppetInput{accel: mgl32.Vec2{-b.vel[0], -b.vel[2]}}
+	}
+	pos := mgl32.Vec2{b.feet[0], b.feet[2]}
+	to := g.target.Sub(pos)
+	dist := to.Len()
+	// desired is this tick's displacement (vel+accel); vanilla cruise is accel/(1-friction), ≈0.22 at walk speed.
+	vmax := puppetGroundAccel(speed) / (1 - puppetGroundFric)
+	desired := float32(0)
+	if dist > puppetArriveDist || !g.stop {
+		desired = vmax
+		if g.stop {
+			// Braking with no input loses (1-f) of the speed per tick, covering v*f/(1-f).
+			if lim := dist * (1 - puppetGroundFric) / puppetGroundFric; lim < desired {
+				desired = lim
+			}
+		}
+	}
+	var dv mgl32.Vec2
+	if dist > 1e-6 {
+		dv = to.Mul(desired / dist)
+	}
+	// Displacement this tick is vel+accel; ask for the difference.
+	need := dv.Sub(mgl32.Vec2{b.vel[0], b.vel[2]})
+	if dist <= puppetArriveDist && g.stop {
+		need = mgl32.Vec2{-b.vel[0], -b.vel[2]}
+	}
+	// Step-ups: walk into the block, then jump (vanilla; the server simulates the same collision).
+	return puppetInput{accel: need, jump: g.jump && b.blocked}
+}
+
+// puppetCmd is one simulated tick, kept so the puppet can replay after a server correction.
+type puppetCmd struct {
+	tick   uint64
+	in     puppetInput
+	speed  float32
+	setVel bool // server knockback (SetActorMotion) applied before this tick
+	vel    mgl32.Vec3
+}
+
+// puppet owns the server-side position while engaged.
+type puppet struct {
+	engaged   bool
+	body      puppetBody
+	speed     float32
+	sync      string // "correct" (CorrectPlayerMovePrediction), "reset" (MovePlayer) or "none"
+	history   []puppetCmd
+	corrs     []uint64 // ticks of recent counted correction incidents
+	corrTotal int      // every correction received, for diagnostics
+	// With latency, one mismatch draws a correction for every input already in flight. Only a
+	// correction for an input sent after the last counted one has been applied is a new incident.
+	lastSent   uint64 // tick of the last input sent
+	corrFence  uint64 // lastSent when the last incident was counted
+	impulse    mgl32.Vec3
+	hasImpulse bool
+	graceUntil uint64
+	failed     string // set when the server keeps correcting us: callers fall back
+	yaw        float32
+	lastErr    float32 // last distance between client and puppet, for status
+	walked     float32 // total horizontal distance simulated
+	status     string
+	flags      protocol.InputFlags // input flags last sent to the server
+}
+
+func newPuppet() *puppet { return &puppet{speed: puppetWalkSpeed, sync: "correct"} }
+
+// restingBody is a body at eye position with no motion; a grounded one carries vanilla's resting fall
+// velocity so the next tick registers ground contact.
+func restingBody(eye mgl32.Vec3, onGround bool) puppetBody {
+	b := puppetBody{feet: eye.Sub(mgl32.Vec3{0, EyeHeight, 0}), onGround: onGround}
+	if onGround {
+		b.vel[1] = -puppetGravity * puppetDrag
+	}
+	return b
+}
+
+func (pp *puppet) eye() mgl32.Vec3 { return pp.body.feet.Add(mgl32.Vec3{0, EyeHeight, 0}) }
+
+// engage takes ownership starting at the client's current position. Ground contact comes from the
+// blocks under it, not from the client's flags (the user may be mid-jump).
+func (pp *puppet) engage(w *World, clientEye mgl32.Vec3, yaw float32) {
+	pp.engaged = true
+	feet := clientEye.Sub(mgl32.Vec3{0, EyeHeight, 0})
+	probe := mgl32.Vec3{0, -0.05, 0}
+	pp.body = restingBody(clientEye, moveAABB(feet, probe, worldSolid(w)) != probe)
+	pp.history = pp.history[:0]
+	pp.corrs = pp.corrs[:0]
+	pp.failed = ""
+	pp.corrFence, pp.hasImpulse, pp.graceUntil = 0, false, 0
+	pp.yaw = yaw
+	pp.flags = protocol.NewInputFlags(packet.InputFlagCount)
+	slog.Debug("puppet engage", "feet", pp.body.feet)
+}
+
+// release hands movement back to the client, leaving it where the puppet stopped.
+func (pp *puppet) release(ctx Ctx, w *World, clientYaw, clientPitch float32) {
+	if !pp.engaged {
+		return
+	}
+	pp.engaged = false
+	if ctx != nil && pp.sync != "none" {
+		_ = ctx.SendToClient(&packet.MovePlayer{
+			EntityRuntimeID: w.Self.RuntimeID, Position: pp.eye(), Pitch: clientPitch, Yaw: clientYaw, HeadYaw: clientYaw,
+			Mode: packet.MoveModeReset, OnGround: pp.body.onGround, Tick: w.Self.Tick,
+		})
+	}
+	w.Self.Pos = pp.eye()
+	slog.Debug("puppet release", "feet", pp.body.feet)
+}
+
+// keptFlags are client input flags forwarded unchanged; all movement flags come from the puppet.
+var keptFlags = []int{
+	packet.InputFlagPerformBlockActions, packet.InputFlagPerformItemInteraction,
+	packet.InputFlagPerformItemStackRequest, packet.InputFlagStartUsingItem,
+	packet.InputFlagBlockBreakingDelayEnabled, packet.InputFlagClientAckServerData,
+	packet.InputFlagHandledTeleport, packet.InputFlagMissedSwing, packet.InputFlagIsHotbarTouchOnly,
+	packet.InputFlagCameraRelativeMovementEnabled,
+}
+
+// apply simulates one tick toward g and rewrites p (a copy is returned) to match.
+func (pp *puppet) apply(ctx Ctx, w *World, p *packet.PlayerAuthInput, g puppetGoal) *packet.PlayerAuthInput {
+	clientEye, clientYaw, clientPitch := p.Position, p.Yaw, p.Pitch
+	prev := pp.body.feet
+	if s := w.Self.MoveSpeed; s > 0.001 && s < 2 {
+		pp.speed = s // the server's movement attribute: Speed/Slowness change it
+	}
+	cmd := puppetCmd{tick: p.Tick, speed: pp.speed}
+	if pp.hasImpulse {
+		cmd.setVel, cmd.vel, pp.hasImpulse = true, pp.impulse, false
+		pp.body.knock(pp.impulse)
+	}
+	cmd.in = pp.body.steer(g, pp.speed)
+	in := cmd.in
+	horiz, jumped := pp.body.step(in, pp.speed, worldSolid(w))
+	pp.history = append(pp.history, cmd)
+	pp.lastSent = p.Tick
+	if len(pp.history) > puppetHistory {
+		pp.history = pp.history[len(pp.history)-puppetHistory:]
+	}
+	moved := pp.body.feet.Sub(prev)
+	pp.walked += mgl32.Vec2{moved[0], moved[2]}.Len()
+
+	// Face where we walk (or the block being mined); the user's camera is untouched.
+	yaw, pitch := pp.yaw, float32(0)
+	if look, ok := g.look.Value(); ok {
+		yaw, pitch = lookAngles(pp.eye(), look)
+	} else if h := (mgl32.Vec2{in.accel[0], in.accel[1]}); g.active && h.Len() > 1e-4 && !g.stop {
+		yaw = float32(math.Atan2(float64(-h[0]), float64(h[1])) * 180 / math.Pi)
+	} else if g.active {
+		to := g.target.Sub(mgl32.Vec2{prev[0], prev[2]})
+		if to.Len() > 0.1 {
+			yaw = float32(math.Atan2(float64(-to[0]), float64(to[1])) * 180 / math.Pi)
+		}
+	}
+	pp.yaw = yaw
+
+	out := *p
+	out.Position = pp.eye()
+	out.Delta = pp.body.vel
+	out.Yaw, out.HeadYaw, out.Pitch = yaw, yaw, pitch
+	out.InteractYaw, out.InteractPitch = yaw, pitch
+	out.CameraOrientation = lookVector(yaw, pitch)
+	mv := localMove(in.accel, yaw, pp.body.onGround || in.jump, pp.speed)
+	out.MoveVector, out.AnalogueMoveVector, out.RawMoveVector = mv, mv, mv
+	flags := protocol.NewInputFlags(packet.InputFlagCount)
+	if p.InputData.Present() {
+		for _, f := range keptFlags {
+			if f < p.InputData.Len() && p.InputData.Load(f) {
+				flags.Set(f)
+			}
+		}
+	}
+	if mv[1] > 0.1 {
+		flags.Set(packet.InputFlagUp)
+	} else if mv[1] < -0.1 {
+		flags.Set(packet.InputFlagDown)
+	}
+	if mv[0] > 0.1 {
+		flags.Set(packet.InputFlagLeft)
+	} else if mv[0] < -0.1 {
+		flags.Set(packet.InputFlagRight)
+	}
+	if jumped {
+		flags.Set(packet.InputFlagStartJumping)
+		flags.Set(packet.InputFlagJumping)
+		flags.Set(packet.InputFlagWantUp)
+		flags.Set(packet.InputFlagJumpDown)
+	}
+	if pp.body.onGround {
+		flags.Set(packet.InputFlagVerticalCollision)
+	}
+	if horiz {
+		flags.Set(packet.InputFlagHorizontalCollision)
+	}
+	out.InputData = flags
+	pp.flags = flags
+
+	w.Self.Pos = out.Position
+	w.Self.InputData = flags
+	w.Self.OnGround = pp.body.onGround
+	pp.lastErr = clientEye.Sub(out.Position).Len()
+	pp.syncClient(ctx, w, p.Tick, clientYaw, clientPitch)
+	return &out
+}
+
+// syncClient pulls the client's view to the puppet without touching its camera.
+func (pp *puppet) syncClient(ctx Ctx, w *World, tick uint64, clientYaw, clientPitch float32) {
+	if ctx == nil || pp.lastErr < puppetSyncEpsilon {
+		return
+	}
+	switch pp.sync {
+	case "correct":
+		_ = ctx.SendToClient(&packet.CorrectPlayerMovePrediction{
+			PredictionType: packet.PredictionTypePlayer,
+			Position:       pp.eye(), Delta: pp.body.vel, Rotation: mgl32.Vec2{clientPitch, clientYaw},
+			OnGround: pp.body.onGround, Tick: tick,
+		})
+	case "reset":
+		_ = ctx.SendToClient(&packet.MovePlayer{
+			EntityRuntimeID: w.Self.RuntimeID, Position: pp.eye(), Pitch: clientPitch, Yaw: clientYaw, HeadYaw: clientYaw,
+			Mode: packet.MoveModeReset, OnGround: pp.body.onGround, Tick: tick,
+		})
+	}
+}
+
+// onServer adopts authoritative server movement. It returns drop=true for corrections it has applied
+// (the client is re-synced from the puppet instead).
+func (pp *puppet) onServer(w *World, pk packet.Packet) (drop bool) {
+	if !pp.engaged {
+		return false
+	}
+	switch p := pk.(type) {
+	case *packet.CorrectPlayerMovePrediction:
+		if p.PredictionType != packet.PredictionTypePlayer {
+			return false
+		}
+		pp.correct(w, p.Position, p.Delta, p.OnGround, p.Tick)
+		return true
+	case *packet.MovePlayer:
+		if p.EntityRuntimeID == w.Self.RuntimeID {
+			pp.body = restingBody(p.Position, p.OnGround)
+			pp.history = pp.history[:0]
+			pp.hasImpulse = false
+			slog.Debug("puppet server move", "feet", pp.body.feet, "mode", p.Mode)
+		}
+	case *packet.SetActorMotion:
+		if p.EntityRuntimeID == w.Self.RuntimeID {
+			// Knockback: applied before the next simulated tick and replayed after corrections.
+			pp.impulse, pp.hasImpulse = p.Velocity, true
+			pp.graceUntil = pp.lastSent + puppetKnockGrace
+		}
+	}
+	return false
+}
+
+// correct rewinds to the server's state at tick and replays the commands sent since.
+func (pp *puppet) correct(w *World, eye, vel mgl32.Vec3, onGround bool, tick uint64) {
+	before := pp.body.feet
+	pp.body = puppetBody{feet: eye.Sub(mgl32.Vec3{0, EyeHeight, 0}), vel: vel, onGround: onGround}
+	solid := worldSolid(w)
+	if len(pp.history) > 0 && tick+1 < pp.history[0].tick && pp.failed == "" {
+		// Inputs between tick and the oldest kept one are gone: the replay would be wrong.
+		pp.failed = fmt.Sprintf("server correction for tick %d is older than the replay history", tick)
+	}
+	for _, c := range pp.history {
+		if c.tick > tick {
+			if c.setVel {
+				pp.body.knock(c.vel)
+			}
+			pp.body.step(c.in, c.speed, solid)
+		}
+	}
+	pp.corrTotal++
+	if tick > pp.corrFence && tick > pp.graceUntil {
+		pp.corrs = append(pp.corrs, tick)
+		pp.corrFence = pp.lastSent
+	}
+	for len(pp.corrs) > 0 && pp.corrs[0]+puppetCorrWindow < tick {
+		pp.corrs = pp.corrs[1:]
+	}
+	if len(pp.corrs) >= puppetCorrLimit && pp.failed == "" {
+		pp.failed = fmt.Sprintf("server corrected the puppet %d times in %d ticks", len(pp.corrs), puppetCorrWindow)
+	}
+	slog.Debug("puppet corrected", "tick", tick, "off", before.Sub(pp.body.feet).Len(), "feet", pp.body.feet, "recent", len(pp.corrs))
+}
+
+// localMove converts world acceleration into the move vector the server simulates at this yaw
+// (Bedrock: X = left, Y = forward; yaw 0 faces +Z, so left is +X).
+func localMove(accel mgl32.Vec2, yaw float32, ground bool, speed float32) mgl32.Vec2 {
+	maxA := float32(puppetAirAccel)
+	if ground {
+		maxA = puppetGroundAccel(speed)
+	}
+	r := float64(yaw) * math.Pi / 180
+	fwd := mgl32.Vec2{float32(-math.Sin(r)), float32(math.Cos(r))}
+	left := mgl32.Vec2{float32(math.Cos(r)), float32(math.Sin(r))}
+	mv := mgl32.Vec2{accel.Dot(left) / maxA, accel.Dot(fwd) / maxA}
+	if l := mv.Len(); l > 1 {
+		mv = mv.Mul(1 / l)
+	}
+	return mv
+}
+
+func lookVector(yaw, pitch float32) mgl32.Vec3 {
+	y, p := float64(yaw)*math.Pi/180, float64(pitch)*math.Pi/180
+	return mgl32.Vec3{float32(-math.Sin(y) * math.Cos(p)), float32(-math.Sin(p)), float32(math.Cos(y) * math.Cos(p))}
+}
+
+// lookAngles returns the yaw/pitch from eye toward a point.
+func lookAngles(eye, at mgl32.Vec3) (yaw, pitch float32) {
+	d := at.Sub(eye)
+	yaw = float32(math.Atan2(float64(-d[0]), float64(d[2])) * 180 / math.Pi)
+	h := math.Hypot(float64(d[0]), float64(d[2]))
+	pitch = float32(-math.Atan2(float64(d[1]), h) * 180 / math.Pi)
+	return yaw, pitch
+}
+
+func (pp *puppet) liveStatus() string {
+	if !pp.engaged {
+		return pp.status
+	}
+	return fmt.Sprintf("packet-walking at (%.1f, %.1f, %.1f), client %.2f away, %d corrections",
+		pp.body.feet[0], pp.body.feet[1], pp.body.feet[2], pp.lastErr, len(pp.corrs))
+}
+
+const puppetLateralTol = 0.1 // blocks off the corridor centre line before walking on
+
+// routeGoal steers toward a planned step: first onto the step corridor's centre line (so the 0.6-wide
+// box never clips a corner), then along it. It brakes to the cell centre when the route turns or ends
+// after this step, and jumps into Up steps.
+func routeGoal(feet mgl32.Vec3, step miner.Step, next *miner.Step) puppetGoal {
+	cx, cz := float32(step.Feet.X)+0.5, float32(step.Feet.Z)+0.5
+	g := puppetGoal{active: true, target: mgl32.Vec2{cx, cz}, jump: step.Kind == miner.Up}
+	g.stop = next == nil || next.Dir != step.Dir
+	if step.Dir == (miner.Pos{}) {
+		g.stop = true
+		return g
+	}
+	if lat := keyLateralOffset(feet[0], feet[2], step); lat > puppetLateralTol || lat < -puppetLateralTol {
+		// Slide sideways onto the centre line inside the current (already open) cell first.
+		if step.Dir.X != 0 {
+			g.target = mgl32.Vec2{feet[0], cz}
+		} else {
+			g.target = mgl32.Vec2{cx, feet[2]}
+		}
+		g.stop, g.jump = true, false
+	}
+	return g
+}

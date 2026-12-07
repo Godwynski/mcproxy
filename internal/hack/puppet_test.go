@@ -1,0 +1,402 @@
+package hack
+
+import (
+	"math"
+	"testing"
+
+	"mcproxy/internal/miner"
+
+	"github.com/go-gl/mathgl/mgl32"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+)
+
+// blockSet is a test world: listed cells are stone, everything else air.
+type blockSet map[miner.Pos]bool
+
+func (b blockSet) solid(x, y, z int32) bool { return b[miner.Pos{X: x, Y: y, Z: z}] }
+
+// floor lays stone at y over [x0,x1]x[z0,z1].
+func (b blockSet) floor(y, x0, x1, z0, z1 int32) blockSet {
+	for x := x0; x <= x1; x++ {
+		for z := z0; z <= z1; z++ {
+			b[miner.Pos{X: x, Y: y, Z: z}] = true
+		}
+	}
+	return b
+}
+
+func (b blockSet) world() *World {
+	w := testWorld()
+	w.BlockAt = func(x, y, z int32) (string, bool) {
+		if b.solid(x, y, z) {
+			return "minecraft:stone", true
+		}
+		return "minecraft:air", true
+	}
+	return w
+}
+
+func near(a, b, tol float32) bool { return float32(math.Abs(float64(a-b))) <= tol }
+
+func TestPuppetWalkReachesVanillaWalkSpeedOnFlatGround(t *testing.T) {
+	blocks := blockSet{}.floor(-1, -5, 60, -2, 2)
+	b := puppetBody{feet: mgl32.Vec3{0.5, 0, 0.5}, onGround: true}
+	for i := 0; i < 40; i++ {
+		b.step(puppetInput{accel: mgl32.Vec2{1, 0}}, puppetWalkSpeed, blocks.solid)
+	}
+	if !b.onGround || b.feet[1] != 0 {
+		t.Fatalf("left the ground: %+v", b)
+	}
+	// Terminal displacement per tick is accel/(1-friction) = 0.1/0.454 ≈ 0.2203 blocks (≈4.4 blocks/s).
+	before := b.feet[0]
+	b.step(puppetInput{accel: mgl32.Vec2{1, 0}}, puppetWalkSpeed, blocks.solid)
+	if d := b.feet[0] - before; !near(d, 0.2203, 0.002) {
+		t.Fatalf("cruise displacement %.4f/tick, want ≈0.2203", d)
+	}
+	if !near(b.vel[1], -puppetGravity*puppetDrag, 1e-5) {
+		t.Fatalf("grounded vy = %v, want %v (vanilla resting fall velocity)", b.vel[1], -puppetGravity*puppetDrag)
+	}
+}
+
+func TestPuppetStopsFlushAgainstAWall(t *testing.T) {
+	blocks := blockSet{}.floor(-1, -5, 10, -2, 2)
+	blocks[miner.Pos{X: 3, Y: 0, Z: 0}] = true
+	b := puppetBody{feet: mgl32.Vec3{0.5, 0, 0.5}, onGround: true}
+	hit := false
+	for i := 0; i < 30; i++ {
+		if h, _ := b.step(puppetInput{accel: mgl32.Vec2{1, 0}}, puppetWalkSpeed, blocks.solid); h {
+			hit = true
+		}
+	}
+	if !hit || !near(b.feet[0], 3-puppetHalfWidth, 1e-3) || b.vel[0] != 0 {
+		t.Fatalf("feet.x=%.4f vel=%v hit=%v, want flush at %.1f", b.feet[0], b.vel, hit, 3-puppetHalfWidth)
+	}
+}
+
+func TestPuppetStepsUpByJumpingWhenBlocked(t *testing.T) {
+	blocks := blockSet{}.floor(-1, -5, 10, -2, 2).floor(0, 2, 10, -2, 2)
+	b := puppetBody{feet: mgl32.Vec3{0.5, 0, 0.5}, onGround: true}
+	g := puppetGoal{active: true, target: mgl32.Vec2{2.5, 0.5}, stop: true, jump: true}
+	jumps := 0
+	for i := 0; i < 60; i++ {
+		if _, j := b.step(b.steer(g, puppetWalkSpeed), puppetWalkSpeed, blocks.solid); j {
+			jumps++
+		}
+	}
+	if jumps != 1 {
+		t.Fatalf("jumped %d times, want 1", jumps)
+	}
+	if !b.onGround || b.feet[1] != 1 || !near(b.feet[0], 2.5, 0.06) {
+		t.Fatalf("ended at %v ground=%v, want on top at x≈2.5", b.feet, b.onGround)
+	}
+}
+
+func TestPuppetWalksOffALedgeAndLands(t *testing.T) {
+	blocks := blockSet{}.floor(-1, -5, 1, -2, 2).floor(-2, 2, 10, -2, 2)
+	b := puppetBody{feet: mgl32.Vec3{0.5, 0, 0.5}, onGround: true}
+	g := puppetGoal{active: true, target: mgl32.Vec2{2.5, 0.5}, stop: true}
+	for i := 0; i < 60; i++ {
+		b.step(b.steer(g, puppetWalkSpeed), puppetWalkSpeed, blocks.solid)
+	}
+	if !b.onGround || b.feet[1] != -1 || !near(b.feet[0], 2.5, 0.06) {
+		t.Fatalf("ended at %v ground=%v, want landed at y=-1, x≈2.5", b.feet, b.onGround)
+	}
+}
+
+func TestPuppetSteerArrivesWithoutOvershoot(t *testing.T) {
+	blocks := blockSet{}.floor(-1, -5, 20, -2, 2)
+	b := puppetBody{feet: mgl32.Vec3{0.5, 0, 0.5}, onGround: true}
+	g := puppetGoal{active: true, target: mgl32.Vec2{6.5, 0.5}, stop: true}
+	maxX := float32(0)
+	for i := 0; i < 80; i++ {
+		b.step(b.steer(g, puppetWalkSpeed), puppetWalkSpeed, blocks.solid)
+		if b.feet[0] > maxX {
+			maxX = b.feet[0]
+		}
+	}
+	if maxX > 6.5+puppetArriveDist || !near(b.feet[0], 6.5, puppetArriveDist) || b.vel[0] != 0 {
+		t.Fatalf("feet.x=%.3f max=%.3f vel=%v, want stopped at 6.5 without overshoot", b.feet[0], maxX, b.vel)
+	}
+}
+
+func TestRouteGoalCentresBeforeTurningAndJumpsOnUpSteps(t *testing.T) {
+	east := miner.Step{Feet: miner.Pos{X: 5, Y: 0, Z: 0}, Dir: miner.Pos{X: 1}}
+	north := miner.Step{Feet: miner.Pos{X: 5, Y: 0, Z: -1}, Dir: miner.Pos{Z: -1}}
+	g := routeGoal(mgl32.Vec3{4.5, 0, 0.5}, east, &north)
+	if !g.stop || g.target != (mgl32.Vec2{5.5, 0.5}) {
+		t.Fatalf("corner ahead: %+v, want stop at the cell centre", g)
+	}
+	straight := miner.Step{Feet: miner.Pos{X: 6, Y: 0, Z: 0}, Dir: miner.Pos{X: 1}}
+	if g := routeGoal(mgl32.Vec3{4.5, 0, 0.5}, east, &straight); g.stop {
+		t.Fatalf("straight corridor should cruise: %+v", g)
+	}
+	// Just entered the corner cell at its west edge: slide onto the north corridor's centre line first.
+	g = routeGoal(mgl32.Vec3{5.05, 0, 0.5}, north, nil)
+	if g.target != (mgl32.Vec2{5.5, 0.5}) || !g.stop {
+		t.Fatalf("off centre line: %+v, want lateral move to x=5.5", g)
+	}
+	up := miner.Step{Feet: miner.Pos{X: 6, Y: 1, Z: 0}, Dir: miner.Pos{X: 1}, Kind: miner.Up}
+	if g := routeGoal(mgl32.Vec3{5.5, 0, 0.5}, up, nil); !g.jump {
+		t.Fatalf("up step must jump: %+v", g)
+	}
+}
+
+func TestLocalMoveMatchesBedrockAxes(t *testing.T) {
+	a := puppetGroundAccel(puppetWalkSpeed)
+	for _, tc := range []struct {
+		name  string
+		accel mgl32.Vec2
+		yaw   float32
+		want  mgl32.Vec2
+	}{
+		{"forward at yaw 0 is +Z", mgl32.Vec2{0, a}, 0, mgl32.Vec2{0, 1}},
+		{"+X at yaw 0 is left (A key)", mgl32.Vec2{a, 0}, 0, mgl32.Vec2{1, 0}},
+		{"+X at yaw -90 is forward", mgl32.Vec2{a, 0}, -90, mgl32.Vec2{0, 1}},
+		{"half accel backward", mgl32.Vec2{0, -a / 2}, 0, mgl32.Vec2{0, -0.5}},
+		{"clamped to unit length", mgl32.Vec2{0, 5 * a}, 0, mgl32.Vec2{0, 1}},
+	} {
+		got := localMove(tc.accel, tc.yaw, true, puppetWalkSpeed)
+		if !near(got[0], tc.want[0], 1e-4) || !near(got[1], tc.want[1], 1e-4) {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestPuppetApplyRewritesInputAndSyncsClientCamera(t *testing.T) {
+	blocks := blockSet{}.floor(-1, -5, 20, -2, 2)
+	w := blocks.world()
+	ctx := &fakeCtx{}
+	pp := newPuppet()
+	pp.engage(w, mgl32.Vec3{0.5, EyeHeight, 0.5}, 0)
+
+	userFlags := protocol.NewInputFlags(packet.InputFlagCount)
+	userFlags.Set(packet.InputFlagSneaking)            // user fiddling: must not reach the server
+	userFlags.Set(packet.InputFlagUp)                  // user holding W
+	userFlags.Set(packet.InputFlagPerformBlockActions) // miner's break: must be kept
+	in := &packet.PlayerAuthInput{Position: mgl32.Vec3{9, 9, 9}, Yaw: 137, Pitch: 12, Tick: 50,
+		MoveVector: mgl32.Vec2{0.7, -0.7}, InputData: userFlags}
+	g := puppetGoal{active: true, target: mgl32.Vec2{5.5, 0.5}}
+	out := pp.apply(ctx, w, in, g)
+
+	if out.Position == in.Position || !near(out.Position[1], EyeHeight, 1e-5) || out.Position[0] <= 0.5 {
+		t.Fatalf("position %v: want the puppet's, moved east from 0.5", out.Position)
+	}
+	if !near(out.Yaw, -90, 0.5) {
+		t.Fatalf("server yaw %v, want ≈-90 (facing +X)", out.Yaw)
+	}
+	if out.InputData.Load(packet.InputFlagSneaking) || !out.InputData.Load(packet.InputFlagPerformBlockActions) ||
+		!out.InputData.Load(packet.InputFlagUp) || !out.InputData.Load(packet.InputFlagVerticalCollision) {
+		t.Fatalf("flags wrong: sneak=%v blockActions=%v up=%v vcoll=%v", out.InputData.Load(packet.InputFlagSneaking),
+			out.InputData.Load(packet.InputFlagPerformBlockActions), out.InputData.Load(packet.InputFlagUp),
+			out.InputData.Load(packet.InputFlagVerticalCollision))
+	}
+	if out.MoveVector[1] <= 0 {
+		t.Fatalf("move vector %v, want forward", out.MoveVector)
+	}
+	if in.Position != (mgl32.Vec3{9, 9, 9}) {
+		t.Fatalf("input packet mutated")
+	}
+	if w.Self.Pos != out.Position {
+		t.Fatalf("world self pos %v, want puppet %v", w.Self.Pos, out.Position)
+	}
+	corr := sentTo[*packet.CorrectPlayerMovePrediction](ctx.toClient)
+	if len(corr) != 1 || corr[0].Position != out.Position || corr[0].Rotation != (mgl32.Vec2{12, 137}) || corr[0].Tick != 50 {
+		t.Fatalf("client sync = %+v, want puppet position with the client's own camera rotation", corr)
+	}
+}
+
+func TestPuppetReplaysCommandsAfterServerCorrection(t *testing.T) {
+	blocks := blockSet{}.floor(-1, -5, 40, -2, 2)
+	w := blocks.world()
+	pp := newPuppet()
+	pp.engage(w, mgl32.Vec3{0.5, EyeHeight, 0.5}, 0)
+	g := puppetGoal{active: true, target: mgl32.Vec2{30.5, 0.5}}
+	for tick := uint64(1); tick <= 10; tick++ {
+		pp.apply(nil, w, &packet.PlayerAuthInput{Tick: tick}, g)
+	}
+	// Server says that at tick 5 we were 0.3 blocks behind; replaying ticks 6-10 keeps that offset.
+	ref := puppetBody{feet: mgl32.Vec3{0.5, 0, 0.5}, onGround: true}
+	var at5 puppetBody
+	for i := 1; i <= 10; i++ {
+		ref.step(pp.history[i-1].in, puppetWalkSpeed, blocks.solid)
+		if i == 5 {
+			at5 = ref
+		}
+	}
+	corrected := at5.feet.Sub(mgl32.Vec3{0.3, 0, 0})
+	drop := pp.onServer(w, &packet.CorrectPlayerMovePrediction{PredictionType: packet.PredictionTypePlayer,
+		Position: corrected.Add(mgl32.Vec3{0, EyeHeight, 0}), Delta: at5.vel, OnGround: true, Tick: 5})
+	if !drop {
+		t.Fatalf("correction must be absorbed by the puppet")
+	}
+	if !near(pp.body.feet[0], ref.feet[0]-0.3, 0.02) {
+		t.Fatalf("after replay feet.x=%.3f, want ≈%.3f", pp.body.feet[0], ref.feet[0]-0.3)
+	}
+	if pp.failed != "" {
+		t.Fatalf("one correction must not fail the puppet: %s", pp.failed)
+	}
+	// Each new input drawing its own correction is a separate incident.
+	for i := 0; i < puppetCorrLimit; i++ {
+		tick := uint64(11 + i)
+		pp.apply(nil, w, &packet.PlayerAuthInput{Tick: tick}, g)
+		pp.onServer(w, &packet.CorrectPlayerMovePrediction{PredictionType: packet.PredictionTypePlayer,
+			Position: corrected.Add(mgl32.Vec3{0, EyeHeight, 0}), OnGround: true, Tick: tick})
+	}
+	if pp.failed == "" {
+		t.Fatalf("repeated corrections must mark the puppet failed")
+	}
+}
+
+func correctAt(pp *puppet, w *World, feet mgl32.Vec3, tick uint64) {
+	pp.onServer(w, &packet.CorrectPlayerMovePrediction{PredictionType: packet.PredictionTypePlayer,
+		Position: feet.Add(mgl32.Vec3{0, EyeHeight, 0}), OnGround: true, Tick: tick})
+}
+
+// At 250 ms ping, one mismatch draws a correction for every input already in flight (5+). That is one
+// incident; it must not trip the failure limit the way 5 separate mismatches would.
+func TestPuppetCountsInFlightCorrectionsAsOneIncident(t *testing.T) {
+	blocks := blockSet{}.floor(-1, -5, 60, -2, 2)
+	w := blocks.world()
+	pp := newPuppet()
+	pp.engage(w, mgl32.Vec3{0.5, EyeHeight, 0.5}, 0)
+	g := puppetGoal{active: true, target: mgl32.Vec2{50.5, 0.5}}
+	tick := uint64(0)
+	send := func(n int) {
+		for i := 0; i < n; i++ {
+			tick++
+			pp.apply(nil, w, &packet.PlayerAuthInput{Tick: tick}, g)
+		}
+	}
+	send(10)
+	for k := uint64(4); k <= 10; k++ { // corrections for ticks 4..10 arrive after all were sent
+		correctAt(pp, w, mgl32.Vec3{2, 0, 0.5}, k)
+	}
+	if len(pp.corrs) != 1 || pp.failed != "" {
+		t.Fatalf("7 in-flight corrections counted as %d incidents (failed=%q), want 1", len(pp.corrs), pp.failed)
+	}
+	send(5) // later inputs, then two more separate incidents with their in-flight tails
+	correctAt(pp, w, mgl32.Vec3{3, 0, 0.5}, 12)
+	correctAt(pp, w, mgl32.Vec3{3, 0, 0.5}, 13)
+	send(5)
+	correctAt(pp, w, mgl32.Vec3{4, 0, 0.5}, 17)
+	if len(pp.corrs) != 3 || pp.failed != "" {
+		t.Fatalf("got %d incidents (failed=%q), want 3", len(pp.corrs), pp.failed)
+	}
+	send(2)
+	correctAt(pp, w, mgl32.Vec3{5, 0, 0.5}, tick)
+	if pp.failed == "" {
+		t.Fatalf("%d separate incidents in %d ticks must fail the puppet", puppetCorrLimit, puppetCorrWindow)
+	}
+}
+
+// Knockback (SetActorMotion) lifts the player off the ground, is replayed when an older correction
+// rewinds past it, and its follow-up corrections don't count as failures.
+func TestPuppetTakesKnockbackAndReplaysIt(t *testing.T) {
+	blocks := blockSet{}.floor(-1, -5, 60, -5, 5)
+	w := blocks.world()
+	pp := newPuppet()
+	pp.engage(w, mgl32.Vec3{0.5, EyeHeight, 0.5}, 0)
+	g := puppetGoal{active: true, target: mgl32.Vec2{0.5, 0.5}} // standing still
+	for tick := uint64(1); tick <= 5; tick++ {
+		pp.apply(nil, w, &packet.PlayerAuthInput{Tick: tick}, g)
+	}
+	push := mgl32.Vec3{0, 0.36, -0.4} // a zombie hit from +Z
+	pp.onServer(w, &packet.SetActorMotion{EntityRuntimeID: w.Self.RuntimeID, Velocity: push})
+	pp.apply(nil, w, &packet.PlayerAuthInput{Tick: 6}, g)
+	if pp.body.onGround || pp.body.feet[1] <= 0 || pp.body.feet[2] >= 0.5 {
+		t.Fatalf("after knockback feet=%v onGround=%v, want airborne and pushed toward -Z", pp.body.feet, pp.body.onGround)
+	}
+	for tick := uint64(7); tick <= 9; tick++ {
+		pp.apply(nil, w, &packet.PlayerAuthInput{Tick: tick}, g)
+	}
+	want := pp.body.feet
+	// The server confirms tick 4 (before the hit): replaying 5..9 must include the knockback.
+	correctAt(pp, w, mgl32.Vec3{0.5, 0, 0.5}, 4)
+	if pp.body.feet.Sub(want).Len() > 0.01 {
+		t.Fatalf("replay ignored the knockback: feet %v, want %v", pp.body.feet, want)
+	}
+	for tick := uint64(10); tick <= 12; tick++ {
+		pp.apply(nil, w, &packet.PlayerAuthInput{Tick: tick}, g)
+		correctAt(pp, w, pp.body.feet, tick) // the server settling the landing
+	}
+	if len(pp.corrs) != 0 {
+		t.Fatalf("corrections right after knockback counted as %d failures", len(pp.corrs))
+	}
+}
+
+func TestPuppetFailsWhenACorrectionIsOlderThanItsHistory(t *testing.T) {
+	blocks := blockSet{}.floor(-1, -5, 200, -2, 2)
+	w := blocks.world()
+	pp := newPuppet()
+	pp.engage(w, mgl32.Vec3{0.5, EyeHeight, 0.5}, 0)
+	g := puppetGoal{active: true, target: mgl32.Vec2{150.5, 0.5}}
+	for tick := uint64(1); tick <= puppetHistory+20; tick++ {
+		pp.apply(nil, w, &packet.PlayerAuthInput{Tick: tick}, g)
+	}
+	correctAt(pp, w, mgl32.Vec3{0.5, 0, 0.5}, 2)
+	if pp.failed == "" {
+		t.Fatalf("a correction %d ticks old replayed over a %d-tick history without failing", puppetHistory+18, puppetHistory)
+	}
+}
+
+func TestPuppetIgnoresServerPacketsWhenReleased(t *testing.T) {
+	w := blockSet{}.world()
+	pp := newPuppet()
+	if pp.onServer(w, &packet.CorrectPlayerMovePrediction{PredictionType: packet.PredictionTypePlayer}) {
+		t.Fatalf("released puppet must forward corrections to the client")
+	}
+	ctx := &fakeCtx{}
+	pp.engage(w, mgl32.Vec3{3.5, 1 + EyeHeight, 3.5}, 0)
+	pp.release(ctx, w, 45, 10)
+	moves := sentTo[*packet.MovePlayer](ctx.toClient)
+	if len(moves) != 1 || moves[0].Yaw != 45 || moves[0].Pitch != 10 || moves[0].Position != (mgl32.Vec3{3.5, 1 + EyeHeight, 3.5}) {
+		t.Fatalf("release sync = %+v, want one Reset at the puppet with the client's camera", moves)
+	}
+	if pp.engaged {
+		t.Fatalf("still engaged after release")
+	}
+}
+
+// Speed and Slowness change the server's minecraft:movement attribute; the puppet must walk at it, and
+// replay each tick at the speed it was simulated with.
+func TestPuppetWalksAtTheServerMovementAttribute(t *testing.T) {
+	cruise := func(speed float32) float32 {
+		blocks := blockSet{}.floor(-1, -5, 80, -2, 2)
+		w := blocks.world()
+		w.Self.MoveSpeed = speed
+		pp := newPuppet()
+		pp.engage(w, mgl32.Vec3{0.5, EyeHeight, 0.5}, 0)
+		g := puppetGoal{active: true, target: mgl32.Vec2{70.5, 0.5}}
+		var last, prev float32
+		for i := 0; i < 40; i++ {
+			prev = pp.body.feet[0]
+			pp.apply(&fakeCtx{}, w, &packet.PlayerAuthInput{Tick: uint64(i + 1)}, g)
+			last = pp.body.feet[0] - prev
+		}
+		return last
+	}
+	walk, slow := cruise(0.1), cruise(0.05)
+	if !near(walk, 0.2203, 0.003) || !near(slow, walk/2, 0.003) {
+		t.Fatalf("cruise %.4f at 0.1 and %.4f at 0.05, want ≈0.2203 and half", walk, slow)
+	}
+
+	blocks := blockSet{}.floor(-1, -5, 80, -2, 2)
+	w := blocks.world()
+	pp := newPuppet()
+	pp.engage(w, mgl32.Vec3{0.5, EyeHeight, 0.5}, 0)
+	g := puppetGoal{active: true, target: mgl32.Vec2{70.5, 0.5}}
+	for i := 1; i <= 20; i++ {
+		w.Self.MoveSpeed = 0.1
+		if i > 10 {
+			w.Self.MoveSpeed = 0.05
+		}
+		pp.apply(&fakeCtx{}, w, &packet.PlayerAuthInput{Tick: uint64(i)}, g)
+	}
+	want := pp.body
+	// A correction to the exact state at tick 0 must replay to the same place.
+	pp.correct(w, mgl32.Vec3{0.5, EyeHeight, 0.5}, mgl32.Vec3{0, -puppetGravity * puppetDrag, 0}, true, 0)
+	if d := pp.body.feet.Sub(want.feet).Len(); d > 1e-4 {
+		t.Fatalf("replay ended %v from the simulated position (mixed speeds not replayed)", d)
+	}
+}

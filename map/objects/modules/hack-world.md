@@ -1,0 +1,50 @@
+---
+type: object
+cluster: modules
+universe: live
+status: verified
+verified_date: 2026-12-06
+entity: internal/hack/world.go
+description: Live packet-tracked mirror of player state, entities, inventory, containers, and cooperative slot/break locks
+---
+
+# Hack World (`hack.World`, `hack.Self`, `hack.Entity`)
+
+`hack.World` is the in-memory game-state mirror maintained from client and server packets for all hack modules: local player pose/vitals/hotbar (`Self`), tracked mobs/players/items (`Entity`), inventory/containers, block reader hooks, and cooperative bitmask locks (`slotBorrows`, `activeBreaks`, `toolJobs`).
+
+## Why this shape
+
+Every module needs consistent player coordinates, health, entity positions, and inventory without duplicating packet parsers. Storing `Self.Pos` as Bedrock's raw `PlayerAuthInput.Position` (eye position = feet + `EyeHeight` `1.62`) avoids drift across movement and combat modules, while bitmask flags (`slotBorrow`, `breakOwner`, `toolJob`) prevent modules like `AutoEat`, `AutoTorch`, `AutoTool`, `DiamondMiner`, and `AutoBuilder` from fighting over the held hotbar slot or breaking actions.
+
+## Shape
+
+- `Self`: `Pos` (eye pos), `Yaw`/`Pitch`, `Tick`, `Health`, `Hunger`, `MoveSpeed`, `Dimension`, `HeldSlot`, `OnGround`, `Dead`, plus cooperative bitmasks `slotBorrows`, `activeBreaks`, `toolJobs`.
+- `Entity`: `RuntimeID`, `UniqueID`, `Type`, `Name`, `Pos`, `Health`, `Width`/`Height`/`Scale`, `IsPlayer`, `IsHostile()`, `IsItem()`, `IsLiving()`.
+- Inventory & containers: `invscreen.go` + `containers.go` + `world_actions.go` handle `ItemStackRequest` / `InventoryTransaction` swaps and container indexing.
+- Live snapshot: `livestate.go` exports `LiveState` for World Launcher's `/api/live` HUD.
+
+Citations: `internal/hack/world.go:16-34`, `internal/hack/world.go:82-140`, `internal/hack/world.go:232`, `internal/hack/livestate.go`, `internal/hack/world_actions.go`, `internal/hack/invscreen.go`.
+
+## Connected to
+
+- **owns:** `Self`, tracked `Entity` map, inventory/container state, `LiveState` builder
+- **owned-by:** [hack-manager.md](hack-manager.md)
+- **joins:** [../world-view/xray.md](../world-view/xray.md) (block lookup bridge via `ChunkCache`), [diamond-miner.md](diamond-miner.md), [autobuilder.md](autobuilder.md), [../surfaces/world-launcher.md](../surfaces/world-launcher.md) (`/api/live`)
+- **looks-like-but-is-not:** `launcher.World` (Android save folder on MuMu) and [../world-view/worldmap.md](../world-view/worldmap.md) (`worldmap.WorldMap`, top-down explored PNG map)
+
+## If you change this
+
+- **Hits:** all `internal/hack/mod_*.go` modules, `internal/hack/world_actions.go`, `internal/hack/livestate.go`, `internal/hack/slot_coop_test.go`, `internal/proxy/relay.go` (world initialization on StartGame)
+- **Does not hit:** `internal/nav/` (`nav.Tracker` and `nav.EntityIndex` observe packets independently), `internal/worldmap/`
+
+## Surfaces
+
+| Surface | Role |
+|---|---|
+| `hack.Manager` packet hooks | updates `World` on every client and server packet |
+| `internal/hack/mod_*.go` | reads state and acquires `slotBorrows`/`activeBreaks`/`toolJobs` |
+| World Launcher (`/api/live`) | reads `LiveState` snapshot (HP, food, pos, hotbar, miner/autobuild status) |
+
+## See
+
+- Source: `internal/hack/world.go`, `internal/hack/world_actions.go`, `internal/hack/livestate.go`, `internal/hack/containers.go`, `internal/hack/invscreen.go`, `internal/hack/targets.go`

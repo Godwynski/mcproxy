@@ -1,0 +1,30 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Example Survival Abilities",
+    "description": "Opt-in Survival abilities including Rocketless Elytra Boost for authorized players on Example Realm.",
+    "uuid": "8a4f2c10-6b3e-4d91-9e52-c71b4083a201",
+    "version": [1, 1, 0],
+    "min_engine_version": [1, 26, 60]
+  },
+  "modules": [
+    {
+      "description": "Example Survival Script Engine",
+      "type": "script",
+      "language": "javascript",
+      "uuid": "8a4f2c10-6b3e-4d91-9e52-c71b4083a202",
+      "version": [1, 1, 0],
+      "entry": "scripts/main.js"
+    }
+  ],
+  "dependencies": [
+    {
+      "module_name": "@minecraft/server",
+      "version": "2.11.0"
+    },
+    {
+      "module_name": "@minecraft/server-ui",
+      "version": "2.3.0"
+    }
+  ]
+}

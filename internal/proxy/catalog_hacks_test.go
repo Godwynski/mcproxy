@@ -1,0 +1,52 @@
+package proxy
+
+import (
+	"testing"
+
+	"mcproxy/internal/config"
+	"mcproxy/internal/hack"
+)
+
+func TestHackModuleInfosStatesAndSettings(t *testing.T) {
+	infos := []hack.Info{
+		{ID: "esp", Name: "ESP", Category: "Render", Description: "boxes", Enabled: true, Settings: map[string]string{"walls": "on"}},
+		{ID: "fly", Name: "Fly", Category: "Movement", Enabled: false},
+	}
+	live := hackModuleInfos(infos, true)
+	if len(live) != 2 {
+		t.Fatalf("got %d entries", len(live))
+	}
+	if e := live[0]; e.ID != "hack_esp" || e.State != "On" || e.Command != ".t esp" || e.Category != "Hacks · Render" || e.Settings["walls"] != "on" || !e.Available || !e.ProxyControlled {
+		t.Fatalf("unexpected live esp entry: %+v", e)
+	}
+	if live[1].State != "Off" {
+		t.Fatalf("disabled module state = %q, want Off", live[1].State)
+	}
+
+	// Without a session the saved toggles are unknown, so every hack says to join first.
+	for _, e := range hackModuleInfos(infos, false) {
+		if e.State != "Join to use" {
+			t.Fatalf("offline state = %q, want Join to use", e.State)
+		}
+	}
+}
+
+func TestDefaultCatalogIncludesEveryHack(t *testing.T) {
+	cat := DefaultModuleCatalog(Target{ID: "realm:1", IsRealm: true, RealmID: 1}, config.DefaultProfile())
+	ids := map[string]ModuleInfo{}
+	for _, m := range cat {
+		ids[m.ID] = m
+	}
+	for _, mod := range hack.All() {
+		e, ok := ids["hack_"+mod.ID()]
+		if !ok {
+			t.Fatalf("default catalog missing hack %s", mod.ID())
+		}
+		if len(mod.Settings()) > 0 && len(e.Settings) != len(mod.Settings()) {
+			t.Fatalf("%s: %d settings exposed, module has %d", mod.ID(), len(e.Settings), len(mod.Settings()))
+		}
+	}
+	if _, ok := ids["xray"]; !ok {
+		t.Fatal("built-in modules must still be listed")
+	}
+}

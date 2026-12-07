@@ -1,0 +1,228 @@
+# mcproxy
+
+A local man-in-the-middle proxy for **Minecraft Bedrock Edition 1.26.66 (protocol 2225)** built on a `gophertunnel` fork. It relays a MuMu Android emulator (or local Bedrock client) to a Realm or direct server, adding a local web **World Launcher**, frame-based **X-ray**, **waypoints/navigation**, and toggleable in-game **hack modules**.
+
+## Requirements
+
+- Windows 10/11 with PowerShell 5.1+
+- Go 1.25+ (`winget install GoLang.Go`)
+- MuMu Player (Android) with ADB enabled on `127.0.0.1:16416` for Realm play
+
+## First-Time Setup
+
+### 1. Create `config.json`
+
+Copy `config.example.json` to `config.json` and configure either a Realm or a direct server:
+
+```json
+{
+  "listen_addr": "127.0.0.1:19135",
+  "listen_transport": "nethernet",
+  "realm": "Example Realm",
+  "token_cache": "token.json"
+}
+```
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `listen_addr` | `127.0.0.1:19132` | Local bind address. Must be `127.0.0.1:<port>` for `nethernet`. |
+| `listen_transport` | `nethernet` (for `realm`) / `raknet` (for `remote_addr`) | `nethernet` for Bedrock 1.26.66 Realms; `raknet` for legacy direct servers. |
+| `realm` | — | Realm name. Set `realm` **or** `remote_addr`, not both. |
+| `remote_addr` | — | Direct server `host:port`. |
+| `token_cache` | `token.json` | Microsoft OAuth refresh token cache (kept private to your Windows user). |
+
+### 2. Sign in to Microsoft (once)
+
+Run `.\proxy.exe -config config.json` once in a foreground terminal after building. Follow the device-code prompt to sign in with the same Microsoft/Xbox account as Minecraft. The refresh token is saved to `token.json`; subsequent background starts reuse it automatically.
+
+### 3. Allow `proxy.exe` in Windows Firewall (once)
+
+Run `.\firewall-setup.ps1` once (prompts for UAC admin once). It adds an inbound rule for the stable `proxy.exe` path and cleans up stale `go-build` rules so rebuilding in place with `build.ps1` never triggers the Firewall prompt again.
+
+### 4. MuMu Bridge
+
+The World Launcher restores the MuMu bridge automatically when you click **Play in MuMu** or **Recover Bridge**. To set it up manually after an emulator restart:
+
+```powershell
+adb connect 127.0.0.1:16416
+adb -s 127.0.0.1:16416 reverse tcp:19135 tcp:19135
+adb -s 127.0.0.1:16416 push mumu-relay /data/local/tmp/mumu-relay
+adb -s 127.0.0.1:16416 shell 'chmod 755 /data/local/tmp/mumu-relay'
+adb -s 127.0.0.1:16416 shell 'setsid nohup /data/local/tmp/mumu-relay -listen 127.0.0.1:19135 -to 10.0.2.2:19135 >> /data/local/tmp/mumu-relay.log 2>&1 < /dev/null &'
+```
+
+In Minecraft → **Servers**, add `127.0.0.1` on port `19135` (matching `listen_addr`).
+
+## Build
+
+```powershell
+.\build.ps1              # runs go vet, go test, builds proxy.exe atomically (saves proxy.prev.exe)
+.\build.ps1 -SkipTests   # skip vet/tests for a fast rebuild
+.\build.ps1 -Restart     # stop running proxy.exe, swap in the new build, and start it again
+```
+
+`build.ps1` embeds the version, git commit, and UTC build date into `proxy.exe` (check with `.\proxy.exe -version`) and cross-builds `./cmd/mumu-relay` (`linux/amd64`, `CGO_ENABLED=0`) when present. If `proxy.exe` is running and `-Restart` is omitted, the build stops cleanly without overwriting the binary.
+
+## Run
+
+```powershell
+.\scripts\start.ps1      # starts proxy.exe hidden with -launcher 127.0.0.1:8787 and rotating logs
+.\scripts\stop.ps1       # stops this folder's running proxy.exe
+```
+
+Optional auto-start on Windows sign-in (uses your user Startup folder, no admin or Task Scheduler):
+
+```powershell
+.\scripts\install-startup.ps1
+.\scripts\uninstall-startup.ps1
+```
+
+### World Launcher
+
+Open **`http://127.0.0.1:8787/`** in your browser while the proxy is running. It is a split workspace: up to three panes side by side, each showing any view. The top bar is always there: connection status (click for every check), the number of modules on, a command box (Tab completes, ↑ history), and a one-click **Panic** with Undo.
+
+| View | Purpose |
+| --- | --- |
+| `/` Play | In game: HP/food/position/facing, hotbar, X-ray Off/Ores/Storage, HUD, presets, a quick strip of modules that are on or pinned, Miner / Tunnel / Go to / Nudge rows, minimap, and proxy messages (warnings like low health also show as alerts at the top). Not in game: Realm Play buttons, only the failing connection checks, Repair bridge, local worlds |
+| `/mods` Mods | Every module in one fixed-order list: click a row to toggle, ⚙ for settings (with default + reset), key binding and pin. Search matches names, settings and commands; Enter toggles a single match. Filters: All / On / Pinned / category. Presets with load diff and Undo |
+| `/map` Map | Explored map (`/api/map.png`, `/api/map/meta`) with waypoints (select for HUD, rename, delete, add by clicking) |
+| `/more` More | Chat and players, logs, keys, macros (`/api/macros`, editor), full connection checks, command guide |
+| `/autobuild` Build | Structure import and preview, Survival construction, materials, and verification |
+
+Pick 1, 2 or 3 panes in the top bar (default: Map | Mods). Each pane has its own view links. Picking a view that another pane already shows swaps the two panes. Drag a divider to resize it, or double-click it to reset. The layout is remembered. Below 900 px only one pane is shown and its links work as tabs. While the Map is open in a pane, the Play mini-map is hidden. Use `Ctrl+K` for the palette, `Alt+1-5` to open a view in the focused pane, `Alt+Shift+1-3` to set the pane count, `/` to search mods, and `.` to focus the command box. The UI is light only. The old `/hacks`, `/control`, `/map.html`, `/social.html`, `/macros.html` and `/settings` URLs still open the matching view.
+
+## Features
+
+### Config Keys (`config.json`)
+
+See [`config.example.json`](config.example.json) for a full multi-target example:
+
+| Key | Purpose |
+| --- | --- |
+| `targets` | Array of named targets (`{ "name", "realm" \| "remote_addr", "default": true }`). Select at startup with `-target <name>` (backward compatible with top-level `realm` / `remote_addr`). |
+| `aliases` | Map of short command aliases to dot-commands (e.g. `"x": ".xray"`, `"night": ".preset load night"`). Expanded once before dispatch. |
+| `auto_presets` | Map of target ID (`realm:<id>`, `server:<host:port>`, or `<host:port>`) to a hack preset name loaded automatically on join. |
+| `hot_reload` | When `true`, polls `config.json` and hot-reloads `aliases` and `auto_presets` live (restart-only keys are logged). |
+
+### CLI & Logging Flags
+
+Logs are written to both `stderr` and a size-rotating file (default `logs/proxy.log`, 10 MiB per file, 5 files kept):
+
+- `-config <path>` — path to `config.json` (default `config.json`)
+- `-target <name>` — named target from `targets` in `config.json`
+- `-log-file <path>` — rotating log path (default `logs/proxy.log`; pass `""` for stderr only)
+- `-log-level <level>` — `debug`, `info` (default), `warn`, or `error`
+- `-log-json` — emit structured JSON log lines
+- `-mumu-watchdog <duration>` — periodic MuMu bridge health-check and auto-recovery interval (default `15s`; `0` disables)
+- `-autoreconnect` — transfer player back through the proxy with exponential backoff on upstream transport drops (default `true`)
+- `-version` — print version/commit/build time and exit
+
+### Survival Modules, Targeting & Automation
+
+- **New survival modules:** `itemesp` (labelled/filtered dropped items), `storageesp` (chests, barrels, shulkers, ender chests), `vitalshud` (low health / low armour actionbar + sound alert).
+- **Shared targeting settings:** `range`, `fov`, `priority` (`closest`, `lowest_health`, `crosshair`), `ignore_friends`, and `blacklist` across `killaura`, `triggerbot`, `esp`, `tracers`, `nametags`, and `radar`.
+- **Macros:** Define deterministic step macros in `macros.json` (see [`macros.example.json`](macros.example.json)) with triggers (`manual`, `on_join`, `on_health_below`, `interval`, `on_chat_match`), conditions (`health_below`, `hunger_below`, `has_item`, `module_on`, `module_off`, `within_radius`), and steps (`toggle`, `enable`, `disable`, `cmd`, `chat`, `wait`, `repeat`, `if`).
+
+### Covered Ancient Debris mining (`autotunnel`)
+
+For a covered Nether tunnel, use `.autotunnel start debris facing` or choose **Ancient Debris · Covered** in the Tunnel row. Start inside a covered 1×2 tunnel with a diamond or netherite pickaxe. The miner looks for nearby debris at the tunnel's current two block levels and avoids breaking through to open air or lava. Use `.autotunnel stop` to stop.
+
+### Autonomous Diamond Miner (`diamondminer`)
+
+`diamondminer` (transient — never auto-enabled on join) pairs a deterministic dig-aware A* planner (`internal/miner`) with server-authoritative breaking, Fortune/Efficiency pickaxe selection, lava/water/gravel safety guards, and MuMu forward-hold steering. Use `.miner start|stop|status|home|sethome|y <n>` or tune settings (`targetY`, `maxOreDist`, `minHealth`, `minHunger`, `pickReserve`, `allowStepUp`, `fortuneOnOre`, `retreatOnMob`) with `.set diamondminer <setting> <value>`.
+
+**Area mining:** `.miner area select`, then tap (don't hold) two opposite corner blocks; or type `.miner area pos1 <x y z>` and `.miner area pos2 <x y z>`. `.miner area` shows the box and how many blocks are in it; `.miner area start` mines every breakable block inside it (up to 100,000 cells), top layer first: from where it stands it breaks everything in reach at or above its feet, then tunnels to the highest two layers left and steps down layer by layer. It uses the same pathfinding, safety, tool, food and danger handling as diamond mining, and needs any pickaxe. It leaves, and reports when done, blocks next to lava or water, under gravel or sand, containers and player builds (glass, wool, beds, doors…), and cells in unloaded chunks. Mined blocks drop where they break; the miner only picks up what it walks over. `.miner area clear` forgets the box; `.miner start` goes back to diamond mining.
+
+## Survival AutoBuild
+
+Open **AutoBuild** in World Launcher. Import a `.mcstructure` file and review its materials and layers. Connect a Survival player through the proxy, choose the world anchor and the source block that should land on it, then select **Apply settings** and **Start**. **Use player position** takes the anchor and dimension from the connected player. To build part of a structure, use **Build preview layer** or enter a region in rotated local coordinates.
+
+| Mode | Behavior |
+| --- | --- |
+| Manual assisted | Displays the in-game hologram and checks the player's work against the blueprint. |
+| Semi-automatic | Places reachable blocks using supplied inventory while the player moves. |
+| Automatic | Adds bounded MuMu keyboard navigation and can use designated storage, a selected gathering area, and temporary supports. |
+| Fully autonomous | Combines the enabled supply sources, supported crafting recipes, and a designated furnace. |
+
+Storage retrieves required materials and can deposit explicitly approved surplus. Enable **Return identifiable unused withdrawals** to return material to its source while the server's stack IDs are still valid. Gathering covers common directly harvested materials such as logs, dirt, sand, cobblestone, and netherrack. Mark the gathering area in world coordinates. The terrain controls authorize breaking conflicting blocks or clearing only the selected cells marked as air. Containers and hazards remain protected. AutoBuild logs temporary supports before placing them and checks the live blocks before removing them.
+
+**Air place** (settings checkbox, or `.build airplace on|off` in chat) lets AutoBuild place blocks that have nothing next to them by clicking the empty cell itself, the same packet as the AirPlace module. In Semi-automatic mode you fly or walk past the build and every block in reach is placed, floating ones included. Torches, ladders, buttons, carpets, rails, doors, beds, flowers, sand, gravel and concrete powder still need real support. Whether a server accepts air placement is up to the server; if it refuses, those cells use up their attempts and are reported like any other failed placement.
+
+For crafting and smelting, choose **Fully autonomous** and **Autonomous supplies**. Small recipes can use the inventory grid. Set a crafting table position for recipes that need a larger grid. The builder uses supported recipes advertised by the server and preserves ingredients required for the build. Configure an empty furnace for supported materials and supply coal or charcoal. The furnace and crafting table positions use world coordinates in the job's dimension.
+
+Enable contained water to place water sources from buckets in a loaded, walled basin. Waterlogged secondary layers, entities, block entity data and unreproduced states appear in verification. To approve a full-block substitution, enter the source and replacement IDs in the form, for example `minecraft:stone=minecraft:cobblestone`.
+
+Use **Pause**, **Take over**, or **Emergency stop** to release movement and stop new actions. An interaction accepted by the server may still finish. Reconnection reloads the player's saved job for the target and verifies loaded blocks. Automatic resumption is opt-in. For unloaded blocks, move closer and verify again before downloading a report.
+
+The library and jobs live under `%AppData%\mcproxy\autobuild`. Automated movement requires a connected MuMu input bridge. Some elevated or enclosed work needs manual positioning. Complex recipes with unsupported ingredient tags or multiple outputs, dynamic redstone behavior, secondary fluids, and block entity contents can require manual work. Defense is optional. It uses a suitable hotbar sword on visible nearby mobs if the builder cannot retreat, and leaves creepers and players alone.
+
+The live test uses a disposable official Bedrock server with NetherNet on loopback, a flat Survival world, member permissions and cheats disabled. It mines dirt, picks it up and places one block in that fixture.
+
+```powershell
+$env:MC_AUTOBUILD_BDS = '127.0.0.1:24932'
+go test -tags bedrockintegration ./internal/proxy -run '^TestAutoBuildBedrockSurvival$' -count=1 -v
+```
+
+For the smelting and crafting integration test, point `MC_AUTOBUILD_CRAFT_BDS` at a fresh flat Survival server and use its console for the fixture setup printed by the test. The test player remains a Survival member and obtains the outputs through AutoBuild's regular transactions.
+
+```powershell
+$env:MC_AUTOBUILD_CRAFT_BDS = '127.0.0.1:24942'
+go test -tags bedrockintegration ./internal/proxy -run '^TestAutoBuildBedrockMaterials$' -count=1 -v
+```
+
+## Data Directory Layout
+
+All persisted runtime data resolves under a single app data directory (`os.UserConfigDir() + "/mcproxy"` — `%AppData%\mcproxy\` on Windows):
+
+```text
+<appDir>/
+├── hacks.json                   # Live hack module enabled states and settings
+├── presets.json                 # Named hack presets (.preset save/load/delete)
+├── friends.json                 # Shared friend list (.friend add/remove/list; used by combat, render, social, chat)
+├── profiles.json                # Per-target X-ray and HUD preferences
+├── waypoints.json               # Per-target, per-dimension waypoints
+├── chestindex_<target>.json     # Per-target opened container index (.find / /api/chests)
+├── map/<target>/                # Persisted explored map PNG tiles (dim_tx_tz.png)
+├── social_seen.json             # Persisted player last-seen history (.seen / /api/players)
+├── social_mutes.json            # Client-side muted players (.mute / .unmute)
+├── logs/chat/YYYY-MM-DD.log     # Daily rotating chat/system logs (10 MiB/day cap)
+├── macros.json                  # User automation macros (.macro / More → Macros)
+├── autobuild/                   # Imported structures and persisted Survival jobs
+└── nethernet.pem                # Local NetherNet listener identity key
+```
+
+## Chat Commands
+
+All `.` commands are intercepted locally and never sent to the server or Realm chat.
+
+| Command | Action |
+| --- | --- |
+| `.help` | List available commands |
+| `.mods` | Open the in-game World Mods form (close chat after sending) |
+| `.gui` | Open the ClickGUI for hack modules (close chat after sending) |
+| `.hacks` | List all hack modules and their on/off state |
+| `.t <id>` | Toggle a hack module (e.g. `.t esp`, `.t fullbright`, `.t fastmine`) |
+| `.set <id> <setting> <value>` | Change a module setting (shorthand: `.<id> <setting> <value>`) |
+| `.info <id>` | Show a module's current settings |
+| `.preset save\|load\|list\|delete [name]` | Save, load, list, or delete named hack presets |
+| `.friend add\|remove\|list [name]` | Manage the shared friend list (combat ignore, render/social/chat highlight) |
+| `.players` / `.seen <player>` | List online Realm players or check when a player was last seen |
+| `.mute [player]` / `.unmute <player>` | Mute/unmute a player client-side (still logged with `[muted]`) |
+| `.macro run\|stop\|list\|reload [name]` | Run, stop, list, or reload macros from `macros.json` |
+| `.panic` | Turn all hack modules off, stop all running macros, and clear local overrides |
+| `.xray` / `.xray storage` / `.xray search <block>` | Toggle ore/chest frames, storage-only frames, or custom block search |
+| `.wp add\|list\|del\|select\|near\|beacons` | Manage waypoints, nearest-5 guidance, and beacons (alias: `.waypoint`) |
+| `.wp export [file]` / `.wp import <file>` | Export or import waypoints JSON inside the app data dir |
+| `.death` | Show last death coordinates |
+| `.find <item>` | Fuzzy-search indexed chests with total match count |
+| `.vein` / `.tunnel <n>` / `.chop stop` | Vein miner, tunneller, and treechop controls |
+| `.miner start [force]\|stop\|status\|home\|sethome\|y <n>\|probe` | Autonomous diamond miner controls and live self-test |
+| `.miner area select\|pos1 <x y z>\|pos2 <x y z>\|start\|clear` | Select a box (tap two corners) and mine it out top-down |
+
+## Troubleshooting
+
+- **Realm join fails:** Open **Connection doctor** in the launcher to check the Windows proxy, MuMu device, TCP signaling, UDP gameplay, Microsoft sign-in, and Realm connection. The bridge timestamp shows when the shared ADB observation was made. A Realm join verifies the upstream connection.
+- **Windows Firewall admin prompt keeps appearing:** Run `.\firewall-setup.ps1` once and always rebuild via `.\build.ps1` so the binary stays at `proxy.exe`. Keep `listen_addr` on `127.0.0.1`.
+- **MuMu relay dies after emulator reboot:** Android kills `/data/local/tmp/mumu-relay` and drops `adb reverse` when MuMu restarts. Click **Recover Bridge** (or **Play in MuMu**) in the World Launcher at `http://127.0.0.1:8787/`, or re-run the `adb` commands above.
+- **Can't reconnect after restarting the proxy:** Cold-restart Minecraft inside MuMu (force-stop and reopen) whenever `proxy.exe` restarts so the client resets its NetherNet session cleanly.
+- **"another proxy instance is already running":** Stop the existing instance with `.\scripts\stop.ps1` or rebuild with `.\build.ps1 -Restart`.

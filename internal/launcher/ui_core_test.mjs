@@ -1,0 +1,542 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import "./web/core.js";
+
+const core = globalThis;
+const norm = (v) => JSON.parse(JSON.stringify(v));
+
+test("Quick Play uses the selected open Realm or the first available Realm", () => {
+  const closed = { id: 1, name: "Closed Realm", state: "CLOSED" };
+  const first = { id: 2, name: "First Realm", state: "OPEN" };
+  const second = { id: 3, name: "Second Realm", state: "OPEN" };
+  const expired = { id: 4, name: "Expired Realm", expired: true };
+  const items = [closed, first, second, expired];
+  assert.equal(core.quickPlayRealm({ items, active_id: 3 }), second);
+  assert.equal(core.quickPlayRealm({ items, active_id: 1 }), first);
+  assert.equal(core.quickPlayRealm({ items, active_id: 4 }), first);
+  assert.equal(core.quickPlayRealm({ items: [second], active_id: 0 }), second);
+  assert.equal(core.quickPlayRealm({ items: [closed, expired], active_id: 1 }), undefined);
+  assert.equal(core.quickPlayRealm({ items: [] }), undefined);
+});
+
+test("riskBadges assigns experimental, unit-tested, and rubber-band badges accurately", () => {
+  const flyBadges = core.riskBadges("fly").map((b) => b.id);
+  assert.deepEqual(norm(flyBadges.sort()), ["experimental", "rubber-band", "unit-tested"]);
+
+  const kaBadges = core.riskBadges("killaura").map((b) => b.id);
+  assert.deepEqual(norm(kaBadges), ["unit-tested"]);
+
+  const safeWalkBadges = core.riskBadges("safewalk").map((b) => b.id);
+  assert.deepEqual(norm(safeWalkBadges.sort()), ["rubber-band", "unit-tested"]);
+
+  for (const verified of ["esp", "tracers", "nametags", "fullbright", "radar"]) {
+    assert.deepEqual(norm(core.riskBadges(verified)), [], `${verified} should have no risk badges`);
+  }
+});
+
+test("category helpers, search matching, and category counts", () => {
+  const hacks = [
+    {
+      hack_id: "killaura",
+      name: "KillAura",
+      category: "Hacks · Combat",
+      description: "Attacks nearby mobs.",
+      command: ".t killaura",
+      state: "On",
+      controls: [{ id: "range", name: "Range", type: "float", value: "3.6", min: 1, max: 6 }],
+    },
+    {
+      hack_id: "esp",
+      name: "ESP",
+      category: "Hacks · Render",
+      description: "Boxes around entities.",
+      command: ".t esp",
+      state: "Off",
+      controls: [{ id: "walls", name: "Through walls", type: "bool", value: "true" }],
+    },
+    {
+      hack_id: "fullbright",
+      name: "Fullbright",
+      category: "Hacks · Render",
+      description: "Night vision.",
+      command: ".t fullbright",
+      state: "On",
+      controls: [],
+    },
+  ];
+
+  assert.equal(core.categoryOf(hacks[0]), "Combat");
+  assert.equal(core.categoryIcon("Combat"), "/img/combat.png");
+  assert.equal(core.categoryIcon("Render"), "/img/render.png");
+  assert.equal(core.categoryIcon("UnknownCat"), "/img/other.png");
+
+  assert.equal(core.moduleMatches(hacks[0], "range"), true);
+  assert.equal(core.moduleMatches(hacks[1], "range"), false);
+  assert.equal(core.moduleMatches(hacks[1], "walls"), true);
+  assert.equal(core.moduleMatches(hacks[0], ".t killaura"), true);
+
+  const counts = core.categoryCounts(hacks);
+  assert.deepEqual(norm(counts.Combat), { on: 1, total: 1 });
+  assert.deepEqual(norm(counts.Render), { on: 1, total: 2 });
+});
+
+test("presetDiff computes turnOn and turnOff using LoadPreset semantics", () => {
+  const hacks = [
+    { hack_id: "killaura", name: "KillAura", state: "On" },
+    { hack_id: "esp", name: "ESP", state: "Off" },
+    { hack_id: "fly", name: "Fly", state: "Off" },
+  ];
+  const diff = core.presetDiff({ name: "mining", enabled: ["esp", "fly"] }, hacks);
+  assert.deepEqual([...diff.turnOn], ["ESP", "Fly"]);
+  assert.deepEqual([...diff.turnOff], ["KillAura"]);
+});
+
+test("bindConflict and groupBinds", () => {
+  const keys = { F: "fly", R: "killaura", G: ".xray outline", X: "fly" };
+  assert.equal(core.bindConflict(keys, "f", "esp"), "fly");
+  assert.equal(core.bindConflict(keys, "F", "fly"), null);
+  assert.equal(core.bindConflict(keys, "Z", "esp"), null);
+
+  const hacks = [
+    { hack_id: "fly", name: "Fly" },
+    { hack_id: "killaura", name: "KillAura" },
+  ];
+  const grouped = core.groupBinds(keys, hacks);
+  assert.equal(grouped[0].action, "fly");
+  assert.deepEqual([...grouped[0].keys], ["F", "X"]);
+  assert.equal(grouped[1].action, "killaura");
+  assert.equal(grouped[2].action, ".xray outline");
+  assert.equal(grouped[2].isModule, false);
+});
+
+test("suggest and paletteMatches", () => {
+  const hacks = [
+    {
+      hack_id: "killaura",
+      name: "KillAura",
+      controls: [
+        { id: "range", name: "Range", type: "float", value: "3.6", min: 1, max: 6 },
+        { id: "cps", name: "CPS", type: "int", value: "10", min: 1, max: 20 },
+      ],
+    },
+    { hack_id: "fly", name: "Fly", controls: [] },
+  ];
+
+  const cmdSug = core.suggest(".xr", hacks);
+  assert.ok(cmdSug.some((s) => s.insert.startsWith(".xray")));
+
+  const modSug = core.suggest(".t ki", hacks);
+  assert.equal(modSug[0].insert, ".t killaura");
+
+  const setSug = core.suggest(".killaura ra", hacks);
+  assert.equal(setSug[0].insert, ".killaura range ");
+  assert.ok(setSug[0].hint.includes("3.6"));
+  assert.equal(core.suggest(".set ki", hacks)[0].insert, ".set killaura ");
+  assert.equal(core.suggest(".set killaura ra", hacks)[0].insert, ".set killaura range ");
+  assert.deepEqual(core.suggest(".set bogus ", hacks), []);
+
+  const items = [
+    { label: "Toggle Xray", keywords: "xray" },
+    { label: "Fly", keywords: "fly" },
+    { label: "FastMine", keywords: "fastmine" },
+    { label: "Go to Macros", keywords: "macros" },
+  ];
+  const ranked = core.paletteMatches("f", items);
+  assert.equal(ranked[0].label, "Fly");
+  assert.equal(core.paletteMatches("", items).length, 4);
+});
+
+test("log filtering, formatting, uptime, and reconnectSummary", () => {
+  const entries = [
+    { time: "2026-11-24T10:00:01Z", level: "DEBUG", message: "tick" },
+    { time: "2026-11-24T10:00:02Z", level: "INFO", message: "player joined", attrs: { player: "Steve" } },
+    { time: "2026-11-24T10:00:03Z", level: "ERROR", message: "dial timeout" },
+  ];
+  assert.equal(core.levelClass("warn"), "log-lvl-WARN");
+  const filtered = core.filterLogs(entries, "INFO", "steve");
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].message, "player joined");
+  assert.ok(core.formatLogLine(entries[1]).includes("[10:00:02] INFO player joined player=Steve"));
+  assert.equal(core.lastLines(entries, 2).split("\n").length, 2);
+
+  assert.equal(core.formatUptime(65), "1:05");
+  assert.equal(core.formatUptime(3665), "1:01:05");
+  assert.equal(core.reconnectSummary({ recent_reconnects: 0 }), "");
+  assert.equal(
+    core.reconnectSummary({ recent_reconnects: 1, reconnect_limit: 3, reconnect_window_seconds: 120 }),
+    "Reconnect attempts 1/3 in 2 min"
+  );
+});
+
+test("pipelineSteps and playButtonState transitions", () => {
+  const offlineSteps = core.pipelineSteps(null);
+  assert.equal(offlineSteps.length, 4);
+  assert.ok(offlineSteps.every((s) => s.state === "err"));
+
+  const degradedHealth = {
+    active_sessions: 0,
+    upstream_state: "idle",
+    bridge: { status: "degraded", detail: "UDP relay missing" },
+    checks: [
+      { id: "proxy", label: "Windows proxy", state: "ready", detail: "Listening." },
+      { id: "adb", label: "MuMu device", state: "ready", detail: "Connected." },
+      { id: "tcp", label: "TCP signaling", state: "ready", detail: "Mapped." },
+      { id: "udp", label: "UDP gameplay", state: "problem", detail: "Relay missing." },
+      { id: "signin", label: "Microsoft sign-in", state: "unknown", detail: "Pending." },
+      { id: "upstream", label: "Realm connection", state: "unknown", detail: "Awaiting join." },
+    ],
+  };
+  const steps = core.pipelineSteps(degradedHealth);
+  assert.deepEqual(
+    norm(steps.map((s) => [s.id, s.state])),
+    [["mumu", "ok"], ["bridge", "err"], ["proxy", "warn"], ["realm", "warn"]]
+  );
+
+  const realm = { id: 1, name: "Example", state: "OPEN", expired: false };
+  assert.equal(core.playButtonState({ health: null, realm }).label, "Proxy offline");
+  assert.equal(core.playButtonState({ health: degradedHealth, realm }).label, "Fix bridge first");
+  assert.equal(core.playButtonState({ health: degradedHealth, realm, busy: true, action: "repair" }).label, "Repairing bridge…");
+
+  const healthyIdle = {
+    active_sessions: 0,
+    upstream_state: "idle",
+    bridge: { status: "healthy" },
+    checks: [{ id: "proxy", state: "ready" }, { id: "adb", state: "ready" }, { id: "tcp", state: "ready" }, { id: "udp", state: "ready" }, { id: "upstream", state: "unknown" }],
+  };
+  assert.equal(core.playButtonState({ health: healthyIdle, realm }).label, "Play Example");
+  assert.equal(core.playButtonState({ health: healthyIdle, realm, busy: true, action: "play" }).label, "Joining…");
+  assert.equal(core.playButtonState({ health: healthyIdle, realm, busy: true, action: "open" }).label, "Opening Minecraft…");
+  assert.equal(core.playButtonState({ health: { ...degradedHealth, active_sessions: 1 }, realm }).disabled, true);
+  assert.equal(core.playButtonState({ health: { ...healthyIdle, upstream_state: "connecting" }, realm }).label, "Joining…");
+  assert.equal(core.playButtonState({ health: { ...healthyIdle, active_sessions: 1, upstream_state: "connected" }, realm }).label, "In game");
+  assert.equal(core.playButtonState({ health: healthyIdle, realm: { ...realm, state: "CLOSED" } }).label, "Realm closed");
+});
+
+test("map math: screen/world conversions, nether/overworld, facingVector, and hitTest", () => {
+  const center = { x: 100, z: -50 };
+  const s = core.worldToScreen(110, -40, center, 2, 512);
+  assert.deepEqual(norm(s), { px: 276, py: 276 });
+  const w = core.screenToWorld(s.px, s.py, center, 2, 512);
+  assert.deepEqual(norm(w), { wx: 110, wz: -40 });
+
+  assert.deepEqual(norm(core.toNether(80, -16)), { x: 10, z: -2 });
+  assert.deepEqual(norm(core.toOverworld(10, -2)), { x: 80, z: -16 });
+  assert.deepEqual(norm(core.displayCoords(80, -16, 0, "nether")), { x: 10, z: -2 });
+  assert.deepEqual(norm(core.displayCoords(10, -2, 1, "overworld")), { x: 80, z: -16 });
+
+  const south = core.facingVector(0);
+  assert.ok(Math.abs(south.dx) < 1e-6 && Math.abs(south.dz - 1) < 1e-6);
+  const west = core.facingVector(90);
+  assert.ok(Math.abs(west.dx + 1) < 1e-6 && Math.abs(west.dz) < 1e-6);
+
+  const hit = core.hitTest([{ id: "a", px: 100, py: 100 }, { id: "b", px: 104, py: 100 }], 103, 100, 8);
+  assert.equal(hit.id, "b");
+  assert.equal(core.hitTest([{ id: "a", px: 100, py: 100 }], 120, 120, 8), null);
+});
+
+test("session readout distinguishes the first second, idle proxy, and unavailable metrics", () => {
+  assert.deepEqual(core.sessionReadout({ active_sessions: 1, player: "José", ping_ms: 0, session_seconds: 0 }),
+    { player: "José", state: "ok", ping: "0 ms", uptime: "0:00" });
+  assert.deepEqual(core.sessionReadout({ active_sessions: 0, uptime_seconds: 345 }),
+    { player: "Offline", state: "unknown", ping: "—", uptime: "—" });
+  assert.equal(core.sessionReadout({ active_sessions: 1, uptime_seconds: 345 }).uptime, "—");
+  assert.equal(core.sessionReadout(null).state, "err");
+});
+
+test("the palette accepts complete dot commands and rejects partial examples and chat", () => {
+  assert.equal(core.paletteCommand("  .wp add Home Base  "), ".wp add Home Base");
+  assert.equal(core.paletteCommand(".hud"), ".hud");
+  assert.equal(core.paletteCommand(".t"), "");
+  assert.equal(core.paletteCommand(".t <id>"), "");
+  assert.equal(core.paletteCommand("say hello"), "");
+  assert.equal(core.paletteCommand(".unknown"), ".unknown");
+});
+
+test("numeric settings reject blank, fractional integers, and out-of-range input", () => {
+  const bounds = { type: "int", min: 1, max: 6 };
+  assert.deepEqual(core.numericSetting(bounds, "6"), { value: "6" });
+  assert.deepEqual(core.numericSetting(bounds, ""), { error: "Enter a number." });
+  assert.deepEqual(core.numericSetting(bounds, "1.5"), { error: "Enter a whole number." });
+  assert.deepEqual(core.numericSetting(bounds, "7"), { error: "Range 1–6" });
+});
+
+test("setting writes are serialized and failed saves leave the last accepted value", async () => {
+  const sent = [];
+  let settle;
+  const writer = core.settingWriter("2", (value) => {
+    sent.push(value);
+    return new Promise((resolve, reject) => { settle = value === "1" ? reject : resolve; });
+  });
+  const first = writer.save("3");
+  await Promise.resolve();
+  const queued = writer.save("1");
+  assert.deepEqual(sent, ["3"]);
+  settle();
+  assert.equal(await first, "3");
+  await Promise.resolve();
+  assert.deepEqual(sent, ["3", "1"]);
+  settle(new Error("invalid setting"));
+  await assert.rejects(queued, /invalid setting/);
+  assert.equal(writer.value(), "3");
+});
+
+test("map breadcrumbs reset on target, dimension, or session change and stay bounded", () => {
+  const sample = (target_id, x, dimension = 0, has_position = true) => ({ target_id, player: { x, z: 0, dimension, has_position } });
+  let trail = core.sampleBreadcrumbs(null, sample("a", 0), 2);
+  trail = core.sampleBreadcrumbs(trail, sample("a", 1), 2);
+  assert.equal(trail.points.length, 1);
+  for (const x of [2, 4]) trail = core.sampleBreadcrumbs(trail, sample("a", x), 2);
+  assert.deepEqual(trail.points.map((point) => point.x), [2, 4]);
+  assert.equal(core.sampleBreadcrumbs(trail, sample("a", 9, 1), 2).points.length, 1);
+  assert.equal(core.sampleBreadcrumbs(trail, sample("b", 9), 2).points.length, 1);
+  assert.equal(core.sampleBreadcrumbs(trail, sample("a", 4, 0, false), 2), null);
+});
+
+test("clampMarkerToEdge and formatMapDistance clamp off-screen markers accurately", () => {
+  const inside = core.clampMarkerToEdge(120, 300, 512, 22);
+  assert.deepEqual(norm(inside), { clamped: false, px: 120, py: 300, angle: 0, edge: null });
+
+  const right = core.clampMarkerToEdge(900, 256, 512, 22);
+  assert.equal(right.clamped, true);
+  assert.equal(right.edge, "right");
+  assert.equal(right.px, 490);
+  assert.equal(right.py, 256);
+  assert.ok(Math.abs(right.angle) < 1e-6);
+
+  const topLeft = core.clampMarkerToEdge(-744, -244, 512, 22);
+  assert.equal(topLeft.clamped, true);
+  assert.equal(topLeft.edge, "left");
+  assert.equal(topLeft.px, 22);
+  assert.ok(topLeft.py > 22 && topLeft.py < 256);
+
+  const bottom = core.clampMarkerToEdge(256, 1256, 512, 22);
+  assert.equal(bottom.clamped, true);
+  assert.equal(bottom.edge, "bottom");
+  assert.equal(bottom.px, 256);
+  assert.equal(bottom.py, 490);
+  assert.ok(Math.abs(bottom.angle - Math.PI / 2) < 1e-6);
+
+  assert.equal(core.formatMapDistance(100, 0, 100, 420), "420m");
+  assert.equal(core.formatMapDistance(1800, 0, 0, 0), "1.8km");
+});
+
+test("autotunnel command suggestions, subcommands, and palette validation", () => {
+  const hacks = [
+    { hack_id: "autotunnel", name: "AutoTunnel", controls: [{ id: "direction", name: "Direction", type: "enum", options: ["facing", "north"], value: "facing" }] },
+  ];
+
+  const topSug = core.suggest(".auto", hacks);
+  assert.ok(topSug.some((s) => s.insert === ".autotunnel " && s.label.includes(".autotunnel")));
+
+  const subSug = core.suggest(".autotunnel ", hacks);
+  assert.deepEqual(
+    norm(subSug.map((s) => s.label)),
+    [".autotunnel start", ".autotunnel stop", ".autotunnel status"]
+  );
+
+  const filteredSub = core.suggest(".autotunnel st", hacks);
+  assert.deepEqual(
+    norm(filteredSub.map((s) => s.insert)),
+    [".autotunnel start ", ".autotunnel stop ", ".autotunnel status "]
+  );
+
+  const staSub = core.suggest(".autotunnel sta", hacks);
+  assert.deepEqual(
+    norm(staSub.map((s) => s.insert)),
+    [".autotunnel start ", ".autotunnel status "]
+  );
+
+  assert.equal(core.paletteCommand(".autotunnel start facing 64"), ".autotunnel start facing 64");
+  assert.equal(core.paletteCommand(".autotunnel stop"), ".autotunnel stop");
+  assert.equal(core.paletteCommand(".autotunnel"), "");
+});
+
+test("pinnedModules, activeModules, dimensionBadge, and starterPins helpers", () => {
+  const hacks = [
+    { hack_id: "killaura", name: "KillAura", state: "Off" },
+    { hack_id: "fullbright", name: "Fullbright", state: "On" },
+    { hack_id: "autotunnel", name: "AutoTunnel", state: "On" },
+    { hack_id: "lavaguard", name: "LavaGuard", state: "Off" },
+    { hack_id: "fly", name: "Fly", state: "Off" },
+  ];
+
+  // pinnedModules: preserves pin order, case-insensitive, deduplicates, ignores unknown
+  const pinned = core.pinnedModules(hacks, new Set(["AutoTunnel", "killaura", "KILLAURA", "missing"]));
+  assert.deepEqual(pinned.map((m) => m.hack_id), ["autotunnel", "killaura"]);
+  assert.deepEqual(core.pinnedModules(null, ["killaura"]), []);
+  assert.deepEqual(core.pinnedModules(hacks, null), []);
+
+  // activeModules: returns only On modules
+  assert.deepEqual(core.activeModules(hacks).map((m) => m.hack_id), ["fullbright", "autotunnel"]);
+  assert.deepEqual(core.activeModules(undefined), []);
+
+  // dimensionBadge: Overworld / Nether / End
+  assert.equal(core.dimensionBadge(0).id, "overworld");
+  assert.equal(core.dimensionBadge(0).label, "Overworld");
+  assert.equal(core.dimensionBadge(1).id, "nether");
+  assert.equal(core.dimensionBadge(1).label, "Nether");
+  assert.equal(core.dimensionBadge(2).id, "end");
+  assert.equal(core.dimensionBadge(2).label, "End");
+  assert.equal(core.dimensionBadge("nether").id, "nether");
+
+  // starterPins: default priority order filtered to available hacks
+  assert.deepEqual(
+    core.starterPins(hacks).map((m) => m.hack_id),
+    ["lavaguard", "autotunnel", "fullbright", "killaura"]
+  );
+  assert.deepEqual(
+    core.starterPins(hacks, ["fly", "fullbright", "nope"]).map((m) => m.hack_id),
+    ["fly", "fullbright"]
+  );
+  assert.deepEqual(core.starterPins([], undefined), []);
+});
+
+test("connSummary stays quiet when healthy and names the failing step otherwise", () => {
+  const healthy = {
+    active_sessions: 1, upstream_state: "connected", player: "Steve", ping_ms: 12, session_seconds: 75,
+    checks: [{ id: "adb", label: "MuMu device", state: "ready" }, { id: "udp", label: "UDP gameplay", state: "ready" }],
+  };
+  assert.deepEqual(norm(core.connSummary(healthy)), { state: "ok", text: "Steve · 12 ms · 1:15" });
+  assert.deepEqual(norm(core.connSummary(null)), { state: "err", text: "Proxy offline" });
+  assert.equal(core.connSummary(healthy, { stale: true }).state, "err");
+  const broken = { active_sessions: 0, upstream_state: "idle", checks: [
+    { id: "udp", label: "UDP gameplay", state: "problem" },
+    { id: "upstream", label: "Realm connection", state: "unknown" },
+  ] };
+  assert.deepEqual(norm(core.connSummary(broken)), { state: "err", text: "UDP gameplay: problem" });
+  const idle = { active_sessions: 0, upstream_state: "idle", checks: [
+    { id: "adb", label: "MuMu device", state: "ready" },
+    { id: "signin", label: "Microsoft sign-in", state: "unknown" },
+  ] };
+  assert.deepEqual(norm(core.connSummary(idle)), { state: "ok", text: "Ready · not in game" });
+  assert.equal(core.connSummary({ upstream_state: "reconnecting", checks: [] }).text, "Reconnecting…");
+});
+
+test("failingChecks ignores ready and disabled checks", () => {
+  const checks = [
+    { id: "a", state: "ready" }, { id: "b", state: "disabled" }, { id: "c", state: "problem" }, { id: "d", state: "unknown" },
+  ];
+  assert.deepEqual(core.failingChecks({ checks }).map((c) => c.id), ["c", "d"]);
+  assert.deepEqual(core.failingChecks(undefined), []);
+});
+
+test("riskLevel collapses badges into one marker", () => {
+  assert.equal(core.riskLevel("fly").level, "risk");
+  assert.equal(core.riskLevel("fly").label, "Experimental");
+  assert.match(core.riskLevel("fly").title, /Unit-tested only/);
+  assert.equal(core.riskLevel("safewalk").label, "Rubber-band");
+  assert.equal(core.riskLevel("killaura").level, "untested");
+  assert.equal(core.riskLevel("esp"), null);
+  assert.equal(core.riskLevel(""), null);
+});
+
+test("xrayMode, compass, vitalLevel and itemLabel", () => {
+  assert.equal(core.xrayMode("Off (All ores, Wireframe Outlines)"), "off");
+  assert.equal(core.xrayMode("On (Storage, Wireframe Outlines)"), "storage");
+  assert.equal(core.xrayMode("On (All ores)"), "ores");
+  assert.equal(core.xrayMode(undefined), "off");
+  assert.equal(core.compass(0), "S");
+  assert.equal(core.compass(90), "W");
+  assert.equal(core.compass(180), "N");
+  assert.equal(core.compass(-180), "N");
+  assert.equal(core.compass(-90), "E");
+  assert.equal(core.compass(-45), "SE");
+  assert.equal(core.compass(Number.NaN), "");
+  assert.equal(core.vitalLevel(4), "low");
+  assert.equal(core.vitalLevel(10), "mid");
+  assert.equal(core.vitalLevel(20), "");
+  assert.equal(core.vitalLevel("x"), "");
+  assert.equal(core.itemLabel("minecraft:diamond_pickaxe"), "diamond pickaxe");
+});
+
+test("feedLevel flags messages a player must not miss", () => {
+  assert.equal(core.feedLevel("AutoLeave: health is low (3.6). Heal up; it leaves if health drops further."), "warn");
+  assert.equal(core.feedLevel("KillAura error: write packet: use of closed network connection"), "err");
+  assert.equal(core.feedLevel("Miner: stuck, retreating"), "warn");
+  assert.equal(core.feedLevel("Freecam ON"), "");
+  assert.equal(core.feedLevel(""), "");
+});
+
+test("singleMatch only returns a module when exactly one toggleable module matches", () => {
+  const mods = [
+    { hack_id: "killaura", name: "KillAura", state: "On", controls: [{ id: "range", name: "Range" }] },
+    { hack_id: "triggerbot", name: "TriggerBot", state: "Off", controls: [{ id: "range", name: "Range" }] },
+    { hack_id: "treechop", name: "TreeChop", state: "Off" },
+    { hack_id: "broken", name: "Broken", state: "Unavailable" },
+  ];
+  assert.equal(core.singleMatch(mods, "treechop").hack_id, "treechop");
+  assert.equal(core.singleMatch(mods, "range"), null);
+  assert.equal(core.singleMatch(mods, "broken"), null);
+  assert.equal(core.singleMatch(mods, ""), null);
+});
+
+test("quickChips lists on modules first, then pinned off ones, without duplicates", () => {
+  const hacks = [
+    { hack_id: "esp", state: "On" }, { hack_id: "fly", state: "Off" }, { hack_id: "killaura", state: "On" }, { hack_id: "tracers", state: "Off" },
+  ];
+  assert.deepEqual(core.quickChips(hacks, ["killaura", "tracers", "nope"]).map((m) => m.hack_id), ["esp", "killaura", "tracers"]);
+  assert.deepEqual(core.quickChips([], ["x"]), []);
+  assert.deepEqual(core.quickChips(hacks, null).map((m) => m.hack_id), ["esp", "killaura"]);
+});
+
+test("normalizeLayout repairs saved layouts and keeps three distinct views", () => {
+  assert.deepEqual(norm(core.normalizeLayout(null)), { count: 2, views: ["map", "mods", "play"], sizes: [1, 1, 1], focus: 1 });
+  const fixed = core.normalizeLayout({ count: 9, views: ["mods", "mods", "bogus", "autobuild"], sizes: [0, -1, 99], focus: 7 });
+  assert.equal(fixed.count, 2);
+  assert.deepEqual(norm(fixed.views), ["mods", "autobuild", "map"]);
+  assert.deepEqual(norm(fixed.sizes), [1, 1, 5]);
+  assert.equal(fixed.focus, 1);
+  assert.equal(core.normalizeLayout({ count: 1 }).focus, 0);
+  assert.equal(core.normalizeLayout({ count: 3, focus: 2 }).focus, 2);
+});
+
+test("placeView swaps instead of showing a view twice", () => {
+  const base = core.normalizeLayout({ count: 2, views: ["map", "mods", "play"], focus: 0 });
+  const swapped = core.placeView(base, 0, "mods");
+  assert.deepEqual(norm(swapped.views), ["mods", "map", "play"]);
+  assert.equal(swapped.focus, 0);
+  const fresh = core.placeView(base, 1, "autobuild");
+  assert.deepEqual(norm(fresh.views), ["map", "autobuild", "play"]);
+  assert.deepEqual(norm(core.placeView(base, 0, "nope").views), ["map", "mods", "play"]);
+  assert.deepEqual(norm(base.views), ["map", "mods", "play"], "input is not mutated");
+});
+
+test("openView focuses a visible view, else loads it into the focused pane", () => {
+  const base = core.normalizeLayout({ count: 2, views: ["map", "mods", "play"], focus: 1 });
+  const focusMap = core.openView(base, "map", 1400);
+  assert.deepEqual(norm(focusMap.views), ["map", "mods", "play"]);
+  assert.equal(focusMap.focus, 0);
+  const load = core.openView(base, "autobuild", 1400);
+  assert.deepEqual(norm(load.views), ["map", "autobuild", "play"]);
+  assert.equal(load.focus, 1);
+  // "play" sits in hidden slot 2: it swaps into the focused pane.
+  assert.deepEqual(norm(core.openView(base, "play", 1400).views), ["map", "play", "mods"]);
+  // Narrow: only the focused pane is visible, so "map" is loaded there.
+  const narrow = core.openView(base, "map", 600);
+  assert.equal(narrow.views[narrow.focus], "map");
+  assert.deepEqual(norm(core.visibleSlots(base, 600)), [1]);
+  assert.deepEqual(norm(core.visibleSlots(core.setPaneCount(base, 3), 1400)), [0, 1, 2]);
+});
+
+test("setPaneCount and dragSizes stay in bounds", () => {
+  const three = core.normalizeLayout({ count: 3, focus: 2 });
+  const one = core.setPaneCount(three, 1);
+  assert.equal(one.count, 1);
+  assert.equal(one.focus, 0);
+  assert.equal(core.setPaneCount(three, 4).count, 3);
+  assert.deepEqual(norm(core.dragSizes([1, 1, 1], 0, 0.5)), [1.5, 0.5, 1]);
+  const r2 = (a) => a.map((n) => Math.round(n * 100) / 100);
+  assert.deepEqual(r2(core.dragSizes([1, 1, 1], 0, 5)), [1.6, 0.4, 1]);
+  assert.deepEqual(r2(core.dragSizes([1, 1, 1], 1, -5)), [1, 0.4, 1.6]);
+  assert.deepEqual(norm(core.dragSizes([1, 1, 1], 0, NaN)), [1, 1, 1]);
+});
+
+test("moreSectionsFor shows the whole tab group and falls back to the first tab", () => {
+  const groups = [["sec-chat"], ["sec-logs"], ["sec-help", "sec-settings"]];
+  assert.deepEqual(norm(core.moreSectionsFor(groups, "sec-logs")), ["sec-logs"]);
+  assert.deepEqual(norm(core.moreSectionsFor(groups, "sec-settings")), ["sec-help", "sec-settings"], "/settings opens Help");
+  assert.deepEqual(norm(core.moreSectionsFor(groups, "sec-help")), ["sec-help", "sec-settings"]);
+  assert.deepEqual(norm(core.moreSectionsFor(groups, "gone")), ["sec-chat"]);
+  assert.deepEqual(norm(core.moreSectionsFor([], "sec-chat")), []);
+  assert.deepEqual(norm(core.moreSectionsFor(null, "x")), []);
+});

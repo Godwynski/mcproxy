@@ -1,0 +1,51 @@
+---
+type: object
+cluster: relay
+universe: live
+status: verified
+verified_date: 2026-12-06
+entity: internal/proxy/relay.go
+description: Top-level Bedrock listener, session registry, reconnect policy, and World Launcher runtime provider
+---
+
+# Proxy (`proxy.Proxy`)
+
+`proxy.Proxy` owns the local Bedrock listener (NetherNet or RakNet), active player sessions, shared persistent stores, X-ray reconnect carry-over, and auto-reconnect policy.
+
+## Why this shape
+
+`Proxy` separates process-lifetime state (listener, stores, reconnect counters, `feed`, `autoBuildOwners`) from per-connection state (`session`). That lets the World Launcher inspect health, edit offline presets/binds/waypoints, and trigger graceful shutdown even when zero players are connected.
+
+## Shape
+
+- Listeners: `Listen` (RakNet) and `ListenNetherNet` (loopback `127.0.0.1` HTTP signaling + ICE `UDPMux` on the same UDP4 port, plus embedded clear-fog resource pack).
+- Session map: `sessions map[*session]struct{}` protected by `mu sync.RWMutex`.
+- Auto-reconnect: bounded per XUID (`maxAutoReconnects = 3` per 2 min window) using `supervise.Backoff`.
+- Runtime bridges: exposes `RunCommand`, `RunBind`, `HealthSnapshot`, `ActiveModuleCatalog`, `WorldWaypoints`, and `AutoBuildStatus`/`AutoBuildControl` to `internal/launcher`.
+
+Citations: `internal/proxy/relay.go:45-85`, `internal/proxy/relay.go:264-307`, `internal/proxy/relay.go:409`, `internal/proxy/relay.go:491`, `internal/proxy/relay.go:557`, `internal/proxy/nethernet.go:17-58`, `internal/proxy/world_bridge.go:16-52`.
+
+## Connected to
+
+- **owns:** [session.md](session.md), [../world-view/navigation.md](../world-view/navigation.md) (`WaypointStore` ref), [../modules/input-automation.md](../modules/input-automation.md) (`keybind.Store` ref)
+- **owned-by:** `cmd/proxy/main.go:137-173`
+- **joins:** [target.md](target.md), [config.md](config.md), [../surfaces/world-launcher.md](../surfaces/world-launcher.md), [../surfaces/module-catalog.md](../surfaces/module-catalog.md), [../modules/autobuilder.md](../modules/autobuilder.md)
+- **looks-like-but-is-not:** [session.md](session.md) (one player connection, not the process-wide listener)
+
+## If you change this
+
+- **Hits:** `cmd/proxy/main.go`, `internal/launcher/` provider interfaces (`RuntimeProvider`, `hackController`, `liveProvider`, `autoBuildProvider`, `healthProvider`), `internal/proxy/world_bridge.go`, `internal/proxy/autobuild.go`
+- **Does not hit:** individual hack modules in `internal/hack/mod_*.go` (they only see `hack.Ctx` and `hack.World`), `cmd/mumu-relay`
+
+## Surfaces
+
+| Surface | Role |
+|---|---|
+| `cmd/proxy/main.go` | constructs, configures stores/aliases/walker, calls `Serve()` and `Shutdown()` |
+| `internal/launcher/` | reads health/feed/live state/catalog; writes commands/hack toggles/AutoBuild actions |
+| `cmd/proxy/control.go` | optional `-control` HTTP `POST /api/command` for scripted tests |
+| `%APPDATA%/mcproxy/nethernet.pem` | persisted NetherNet server identity key |
+
+## See
+
+- Source: `internal/proxy/relay.go`, `internal/proxy/nethernet.go`, `internal/proxy/world_bridge.go`, `internal/proxy/feed.go`, `internal/proxy/fogpack.go`, `internal/supervise/backoff.go`
