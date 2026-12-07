@@ -140,6 +140,8 @@
     const act = buildActionStates({ state, connected, alive, hasLibrary: Boolean(library.value), buildExists, busy });
     // Nothing chosen yet: show only the structure picker; the rest appears once there is something to build.
     byId("view-autobuild").dataset.empty = String(!library.value && !buildExists);
+    // Progress, counters and job controls only mean something once a job is configured.
+    byId("view-autobuild").dataset.job = String(buildExists);
     const status = byId("build-session");
     const sessionText = connected ? (b.has_walker ? "Player connected · MuMu movement available" : "Player connected") :
       "Join a world through the proxy to configure or run a job.";
@@ -148,7 +150,7 @@
     const phase = byId("build-phase");
     phase.textContent = state === "running" && b?.config.mode === "manual" ? "Guiding" : states[state] || "AutoBuild";
     phase.dataset.state = state === "running" || state === "complete" ? "ok" : state === "emergency" ? "bad" : "unknown";
-    byId("build-activity").textContent = b?.activity || (changed ? "Apply your settings to configure this placement." : "Choose a structure and set the anchor.");
+    byId("build-activity").textContent = b?.activity || (changed ? "Start build or Show hologram sends these settings to the game." : "Set the anchor, pick a mode, then Start build.");
     byId("build-progress-label").textContent = "Verified blocks · " + (b?.done ?? 0) + " / " + (b?.total ?? 0);
     const meter = byId("build-progress-meter");
     meter.max = Math.max(1, b?.total || 0);
@@ -170,7 +172,7 @@
     listRows(byId("build-events"), (b?.events ?? []).slice(-10).reverse().map((event) => el("li", "", event)), "Activity appears once a job is configured.");
 
     const unsupported = Object.entries(b?.total ? (b.unsupported || {}) : (preview?.unsupported || {}));
-    const issues = unsupported.map(([name, n]) => el("li", "build-missing", displayName(name) + " × " + n + " · unsupported"));
+    const issues = unsupported.map(([name, n]) => el("li", "build-missing", unsupportedNote(name, n, displayName)));
     for (const issue of (b?.issues || [])) {
       const row = el("li", "build-issue");
       const text = el("span", "", posLabel(issue.pos) + " · " + displayName(issue.block));

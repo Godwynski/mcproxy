@@ -444,6 +444,16 @@
     finally { mapMutation = false; }
   }
 
+  async function restoreWaypoint(target, wp) {
+    try {
+      await mutateWaypoint({ action: "add", target_id: target, name: wp.name, x: wp.x, y: wp.y, z: wp.z, dimension: wp.dimension });
+      window.toast?.("Restored waypoint " + wp.name);
+      refreshActiveMaps();
+    } catch (err) {
+      window.toast?.(err.message, { error: true });
+    }
+  }
+
   async function selectWaypoint(target, wp) {
     if (mapMutation) return;
     try {
@@ -537,6 +547,7 @@
         locBtn.className = "button small";
         locBtn.textContent = "Locate";
         locBtn.dataset.focusKey = id + "-locate";
+        locBtn.setAttribute("aria-label", "Locate " + wp.name);
         locBtn.addEventListener("click", () => panSurfaceTo(fullSurface, wp.x, wp.z));
         actions.append(locBtn);
       }
@@ -555,6 +566,7 @@
       renBtn.className = "button small";
       renBtn.textContent = "Rename";
       renBtn.dataset.focusKey = id + "-rename";
+      renBtn.setAttribute("aria-label", "Rename " + wp.name);
       renBtn.addEventListener("click", () => {
         if (editingWaypoint) return;
         editingWaypoint = true;
@@ -607,11 +619,13 @@
       delBtn.className = "button small danger-btn";
       delBtn.textContent = "Delete";
       delBtn.dataset.focusKey = id + "-delete";
+      delBtn.setAttribute("aria-label", "Delete " + wp.name);
       delBtn.addEventListener("click", async () => {
         try {
           await mutateWaypoint({ action: "remove", id, target_id: target });
           if (selectedWaypoint === id) selectedWaypoint = "";
-          window.toast?.("Removed waypoint " + wp.name);
+          // No confirm dialog: Undo adds it back with the same name and coordinates.
+          window.toast?.("Removed waypoint " + wp.name, { action: { label: "Undo", run: () => restoreWaypoint(target, wp) } });
           refreshActiveMaps();
         } catch (err) {
           window.toast?.(err.message, { error: true });

@@ -284,6 +284,7 @@
       const run = el("button", "btn sm", m.command === ".mods" ? "Menu" : "Run");
       run.type = "button";
       run.title = "Run " + m.command + " in game";
+      run.setAttribute("aria-label", (m.command === ".mods" ? "Open menu for " : "Run ") + m.name);
       run.disabled = !data.in_game;
       run.addEventListener("click", () => runCommand(m.command));
       r.append(run);
