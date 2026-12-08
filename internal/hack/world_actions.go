@@ -311,11 +311,17 @@ func injectClickBlockFace(w *World, p *packet.PlayerAuthInput, pos protocol.Bloc
 		return false
 	}
 	p.InputData.Set(packet.InputFlagPerformItemInteraction)
+	p.ItemInteractionData = protocol.Option(clickBlockUse(w, pos, face, clicked, slot, held, p.Position))
+	return true
+}
+
+// clickBlockUse builds the vanilla ClickBlock use of held on pos's face from the eye position.
+func clickBlockUse(w *World, pos protocol.BlockPos, face int32, clicked mgl32.Vec3, slot int, held protocol.ItemInstance, eye mgl32.Vec3) protocol.UseItemTransactionData {
 	var rid uint32 // the vanilla client names the clicked block; 0 only when it is not cached
 	if w.BlockIDAt != nil {
 		rid, _ = w.BlockIDAt(pos[0], pos[1], pos[2])
 	}
-	p.ItemInteractionData = protocol.Option(protocol.UseItemTransactionData{
+	return protocol.UseItemTransactionData{
 		ActionType:       protocol.UseItemActionClickBlock,
 		TriggerType:      protocol.TriggerTypePlayerInput,
 		BlockPosition:    pos,
@@ -323,12 +329,11 @@ func injectClickBlockFace(w *World, p *packet.PlayerAuthInput, pos protocol.Bloc
 		HotBarSlot:       int32(slot),
 		Hand:             protocol.HandSlotMainHand,
 		HeldItem:         held,
-		Position:         p.Position,
+		Position:         eye,
 		ClickedPosition:  clicked,
 		BlockRuntimeID:   rid,
 		ClientPrediction: protocol.ClientPredictionSuccess,
-	})
-	return true
+	}
 }
 
 // blockFaceForStep returns the Bedrock block face and hit offset on a supporting block when

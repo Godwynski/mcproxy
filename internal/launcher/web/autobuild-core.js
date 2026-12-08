@@ -11,13 +11,13 @@
   function buildConfig(defaults, fields, structure, scope = {}) {
     const getPos = (name) => position(axes.map((axis) => fields[name + "_" + axis]).join(" "));
     const config = { ...defaults, structure_id: structure, anchor: getPos("anchor"), local_anchor: getPos("local_anchor") };
-    for (const key of ["rotation", "dimension", "interval", "max_attempts", "min_health", "min_hunger", "max_travel", "min_tool", "max_scaffold", "step_pause"]) {
+    for (const key of ["rotation", "dimension", "interval", "reach", "blocks_per_tick", "max_attempts", "min_health", "min_hunger", "max_travel", "min_tool", "max_scaffold", "step_pause"]) {
       if (fields[key] !== undefined) config[key] = Number(fields[key]);
     }
     for (const key of ["mirror", "mode", "material", "algorithm", "scaffold", "filter_block"]) {
       if (fields[key] !== undefined) config[key] = fields[key];
     }
-    for (const key of ["avoid_mobs", "allow_night", "hologram", "labels", "auto_select", "realm_safe", "air_place", "auto_eat", "auto_recover", "auto_resume", "replace", "terrain", "allow_water", "crafting", "defend", "return_unused"]) {
+    for (const key of ["avoid_mobs", "allow_night", "hologram", "labels", "auto_select", "realm_safe", "air_place", "line_of_sight", "auto_eat", "auto_recover", "auto_resume", "replace", "terrain", "allow_water", "crafting", "defend", "return_unused"]) {
       if (fields[key] !== undefined) config[key] = fields[key];
     }
     config.region = fields.region_enabled ? { min: getPos("region_min"), max: getPos("region_max") } : null;
@@ -187,7 +187,7 @@
 
   // Settings the proxy applies to a running build (action set_options). The rest wait for a pause,
   // except the mode, which has its own "Switch mode during build" button.
-  const liveOptions = ["air_place", "auto_select", "realm_safe", "avoid_mobs", "allow_night"];
+  const liveOptions = ["air_place", "auto_select", "realm_safe", "avoid_mobs", "allow_night", "reach", "blocks_per_tick", "line_of_sight"];
   const settingLocked = (name, activeBuild) => Boolean(activeBuild) && name !== "mode" && !liveOptions.includes(name);
 
   // The importer's skip counts in plain words. "entities" and "block entity data" are mcstructure.Parse labels.

@@ -1,9 +1,10 @@
 {
  "objects/modules/autobuilder.md": {
-  "card": "656bfc06b6bdde48",
+  "card": "84f47a04242dac0e",
   "cites": {
-   "internal/hack/mod_autobuilder.go:22-79": "7c3a7222545b37ad",
-   "internal/hack/mod_autobuilder.go:237-249": "f425d39dd7021c10",
+   "internal/hack/mod_autobuilder.go:22-82": "72880bf8a9ae80a3",
+   "internal/hack/mod_autobuilder.go:265-277": "f425d39dd7021c10",
+   "internal/hack/mod_autobuilder_batch.go:13-333": "9b8f2db0c6965a9a",
    "internal/launcher/autobuild_api.go:17-31": "5f04a5365be8c015",
    "internal/mcstructure/library.go:22": "a646af7af88ab201",
    "internal/mcstructure/parse.go:21-80": "6e1ad3c41587cea5",
@@ -12,7 +13,7 @@
    "internal/proxy/autobuild.go:17-60": "0990f0fd902464ed",
    "internal/proxy/relay.go:792": "440d883cf36c842b"
   },
-  "verified_date": "2026-12-07"
+  "verified_date": "2026-12-08"
  },
  "objects/modules/diamond-miner.md": {
   "card": "ff88b9c72f90ed5c",
@@ -134,15 +135,16 @@
   "verified_date": "2026-12-06"
  },
  "objects/surfaces/repo-leftovers.md": {
-  "card": "5a7ef19504edbc39",
+  "card": "fe4eb60c74b4f79f",
   "cites": {
    "cmd/elytrabench/main.go:1-9": "7105c80ca25710b4",
    "cmd/minerbench/main.go:1-10": "330a16f6ed48babc",
+   "cmd/placebench/main.go:1-8": "321a8d9a97969134",
    "cmd/probe/main.go:1-28": "088c01dd0f0b4c3f",
    "cmd/realms/main.go:1-33": "b8838f6e2e7ed6d1",
    "internal/launcher/server.go:347-348": "1942cf5e924d6c2d"
   },
-  "verified_date": "2026-12-06"
+  "verified_date": "2026-12-08"
  },
  "objects/surfaces/world-launcher.md": {
   "card": "c02a63b706b8dd5c",
@@ -201,11 +203,12 @@
   "verified_date": "2026-12-07"
  },
  "processes/autobuild-workflow.md": {
-  "card": "9447e9bfd679a4e7",
+  "card": "2e112410ae7d0d80",
   "cites": {
-   "internal/hack/mod_autobuilder.go:22-79": "7c3a7222545b37ad",
-   "internal/hack/mod_autobuilder.go:237-249": "f425d39dd7021c10",
-   "internal/hack/mod_autobuilder.go:678": "3412b95a86b8a949",
+   "internal/hack/mod_autobuilder.go:22-82": "72880bf8a9ae80a3",
+   "internal/hack/mod_autobuilder.go:265-277": "f425d39dd7021c10",
+   "internal/hack/mod_autobuilder.go:755": "3412b95a86b8a949",
+   "internal/hack/mod_autobuilder_batch.go:13-333": "9b8f2db0c6965a9a",
    "internal/launcher/autobuild_api.go:17": "35461f35cf99e056",
    "internal/launcher/autobuild_api.go:28": "c61237c9ca74be03",
    "internal/launcher/autobuild_api.go:29": "fd84e37fca36c07f",
@@ -217,7 +220,7 @@
    "internal/proxy/autobuild.go:43-60": "63a23d8c7618f756",
    "internal/proxy/relay.go:792": "440d883cf36c842b"
   },
-  "verified_date": "2026-12-06"
+  "verified_date": "2026-12-08"
  },
  "processes/build-and-deploy.md": {
   "card": "04efe88614fd788e",

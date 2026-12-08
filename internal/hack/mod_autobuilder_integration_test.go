@@ -127,6 +127,7 @@ func TestAutoBuilderScaffoldRecoilsAtUnownedBlocks(t *testing.T) {
 	config := DefaultBuilderConfig()
 	config.Anchor = mcstructure.Pos{X: 2, Y: 65}
 	config.Mode, config.Scaffold, config.MaxScaffold = "automatic", "minecraft:cobblestone", 1
+	classicConfig(&config)
 	b := fixtureManagedBuilder(w, config)
 	grid.set(2, 63, 0, "minecraft:stone", nil)
 	w.Inventory[0] = item(10, 4)
@@ -421,6 +422,7 @@ func TestAutoBuilderLargeStructureQueriesStayLocal(t *testing.T) {
 	ctx := &fakeCtx{}
 	config := DefaultBuilderConfig()
 	config.Anchor = mcstructure.Pos{X: 2, Y: 64}
+	classicConfig(&config)
 	b := fixtureManagedBuilder(w, config)
 	b.structure.Size = [3]int32{48, 12, 20}
 	b.structure.Blocks = nil

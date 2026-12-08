@@ -173,6 +173,7 @@ func TestAutoBuilderBottomUpPlacementAndCompletion(t *testing.T) {
 	_ = m.HandleCommand(ctx, w, ".build", []string{"origin", "2", "64", "0"})
 	_ = m.HandleCommand(ctx, w, ".build", []string{"start"})
 	_ = m.delay.Set("1")
+	classicPlacement(m)
 
 	// Tick 1: places layer 0 block (2,64,0) by clicking top of (2,63,0), borrowing slot 2.
 	in1 := authInput(w.Self.Pos, 10)
@@ -207,6 +208,7 @@ func TestAutoBuilderBottomUpPlacementAndCompletion(t *testing.T) {
 		Position:          protocol.BlockPos{2, 64, 0},
 		NewBlockRuntimeID: serverBrickRID,
 	})
+	echoInventory(ctx, w, m)
 
 	// Tick 2: restores original slot 0 and places layer 1 block (2,65,0) against verified (2,64,0).
 	in2 := authInput(w.Self.Pos, 11)
@@ -267,6 +269,7 @@ func TestAutoBuilderSelfCollisionNoAirPlaceAndSmartPlacement(t *testing.T) {
 	_ = m.HandleCommand(ctx, w, ".build", []string{"origin", "0", "64", "0"})
 	_ = m.HandleCommand(ctx, w, ".build", []string{"start"})
 	_ = m.delay.Set("1")
+	classicPlacement(m)
 
 	// Tick 1: (0,64,0) is skipped (player stands there), (1,65,0) is skipped (floating/no support),
 	// so it places top slab (2,64,0) against chest (3,64,0) WITH InputFlagSneaking and clicked.Y=0.85!
@@ -286,6 +289,7 @@ func TestAutoBuilderSelfCollisionNoAirPlaceAndSmartPlacement(t *testing.T) {
 	// Now add ceiling support at (1,66,0) for upside-down stairs at (1,65,0) -> silent yaw 180!
 	grid.set(1, 66, 0, "minecraft:stone", nil)
 	grid.set(2, 64, 0, "minecraft:oak_slab", map[string]any{"minecraft:vertical_half": "top"})
+	echoInventory(ctx, w, m)
 	in2 := authInput(w.Self.Pos, 2)
 	m.OnClientPacket(ctx, w, in2)
 	tx2, ok := in2.ItemInteractionData.Value()
@@ -303,6 +307,7 @@ func TestAutoBuilderSelfCollisionNoAirPlaceAndSmartPlacement(t *testing.T) {
 	grid.set(1, 65, 0, "minecraft:oak_stairs", map[string]any{"weirdo_direction": int32(3), "upside_down_bit": true, "minecraft:corner": "none"})
 
 	// Move player away from (0,64,0) -> cobble at (0,64,0) becomes placeable!
+	echoInventory(ctx, w, m)
 	w.Self.Pos = mgl32.Vec3{-2.5, 64 + EyeHeight, 0.5}
 	in3 := authInput(w.Self.Pos, 3)
 	m.OnClientPacket(ctx, w, in3)
@@ -395,6 +400,7 @@ func TestAutoBuilderCooperationBackoffAndDoubleSlab(t *testing.T) {
 	_ = m.HandleCommand(ctx, w, ".build", []string{"origin", "2", "64", "0"})
 	_ = m.HandleCommand(ctx, w, ".build", []string{"start"})
 	_ = m.delay.Set("1")
+	classicPlacement(m)
 
 	// Cooperates with AutoEat / slot borrow.
 	w.Self.setSlotBorrow(slotBorrowAutoEat, true)
@@ -434,6 +440,7 @@ func TestAutoBuilderCooperationBackoffAndDoubleSlab(t *testing.T) {
 	slabRID := mcstructure.HashBlockState("minecraft:oak_slab", map[string]any{"minecraft:vertical_half": "bottom"})
 	grid.blocks[mcstructure.Pos{X: 2, Y: 64, Z: 0}] = slabRID
 	m.OnServerPacket(ctx, w, &packet.UpdateBlock{Position: protocol.BlockPos{2, 64, 0}, NewBlockRuntimeID: slabRID})
+	echoInventory(ctx, w, m)
 
 	inSecond := authInput(w.Self.Pos, 51)
 	m.OnClientPacket(ctx, w, inSecond)
@@ -690,6 +697,7 @@ func TestAutoBuilderRealmSafeTimingAndSemiAirborne(t *testing.T) {
 	_ = m.HandleCommand(ctx, w, ".build", []string{"origin", "2", "64", "0"})
 	_ = m.HandleCommand(ctx, w, ".build", []string{"start"})
 	_ = m.delay.Set("1")
+	classicPlacement(m)
 
 	// Semi mode allows placing even while jumping/bridging (!OnGround).
 	w.Self.OnGround = false
@@ -744,6 +752,7 @@ func TestAutoBuilderAnyCircumstanceRepairScaffoldWaterAndLayers(t *testing.T) {
 	config := DefaultBuilderConfig()
 	config.Anchor = mcstructure.Pos{X: 2, Y: 64}
 	config.Mode, config.Replace, config.AllowNight = "semi", true, true
+	classicConfig(&config)
 	b := fixtureManagedBuilder(w, config)
 	b.structure = &mcstructure.Structure{Size: [3]int32{1, 2, 1}, Blocks: []mcstructure.Block{
 		{Y: 0, Name: "minecraft:bricks", ItemName: "minecraft:bricks"},
@@ -844,6 +853,7 @@ func TestAutoBuilderAirPlaceFillsFloatingCellsOnlyWhenEnabled(t *testing.T) {
 	_ = m.HandleCommand(ctx, w, ".build", []string{"origin", "2", "66", "0"})
 	_ = m.HandleCommand(ctx, w, ".build", []string{"start"})
 	_ = m.delay.Set("1")
+	classicPlacement(m)
 
 	in := authInput(w.Self.Pos, 1)
 	m.OnClientPacket(ctx, w, in)

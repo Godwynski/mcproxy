@@ -23,9 +23,23 @@ const (
 	builderInFlightTimeoutTicks      = 12
 	builderRealmInFlightTimeoutTicks = 30
 	builderBackoffTicks              = 20
+	builderRefusedBackoffTicks       = 3
+	// A cell re-sent as air counts as refused only if nothing lands by this many input ticks later:
+	// a batch can straddle server ticks, so a neighbour's air refresh may beat the cell's own result.
+	builderRefusalWindowTicks = 3
 	builderInvCooldownTicks          = 4
 	builderReqIDStart                = -7001
 	builderAutoLayerFallback         = 1
+
+	// Measured on BDS 1.26.66 (cmd/placebench): placements up to 7.6 blocks from the eye land,
+	// 8.0 is refused. Realms run the same server, so 7 leaves a margin for position lag.
+	builderDefaultReach = 6.0
+	builderMaxReach     = 7.0
+	// BDS accepted 32 placements in one tick. An elytra pass by a dense wall on the local BDS built
+	// 50 blocks one batch at a time, 91 pipelined in 4s, 148 in 8s and 193 in 16s. Played as a Realm
+	// 150-200 ms away (internal/proxy/autobuild_fly_bds_test.go), batches of 32 built 204-252.
+	builderDefaultBatch = 32
+	builderMaxBatch     = 32
 )
 
 var replaceableBlockHashes = mcstructure.ReplaceableHashes()
@@ -46,6 +60,8 @@ type builderInFlight struct {
 	doubleSecond bool
 	scaffold     bool
 	adjusting    bool
+	refusedAt    uint64 // input tick after the server re-sent the cell unchanged; 0 when it has not
+	slot         int    // hotbar slot the use came from
 }
 
 type builderCandidate struct {
@@ -99,6 +115,15 @@ type AutoBuilder struct {
 	minHunger    *IntSetting
 	avoidMobs    *BoolSetting
 	allowNight   *BoolSetting
+	// blocksPerTick and lineOfSight: see BuilderConfig.BlocksPerTick and LineOfSight.
+	blocksPerTick *IntSetting
+	lineOfSight   *BoolSetting
+	uses          builderUses
+	rttTicks      uint64 // smoothed input ticks from sending a placement to seeing it land
+	rttMeasured   bool
+	claims        [64]builderClaim // positions the client claimed, by input tick
+	drift         mgl32.Vec3       // where the server last had the player, relative to the claim
+	driftAt       uint64
 
 	mgr       *Manager
 	configDir string
@@ -118,6 +143,7 @@ type AutoBuilder struct {
 	restoreSlot  int
 	borrowedSlot int
 	inFlight     map[mcstructure.Pos]builderInFlight
+	lateDrops    map[mcstructure.Pos]builderInFlight // cells dropped as refused (refusedAt = drop tick), in case they land late
 	backoff      map[mcstructure.Pos]uint64
 	attempts     map[mcstructure.Pos]int
 
@@ -194,7 +220,7 @@ func NewAutoBuilder() *AutoBuilder {
 		Base:         b,
 		file:         b.textSetting("file", "Structure File", ""),
 		mode:         b.Enum("mode", "Mode", "build", "build", "preview"),
-		reach:        b.Float("reach", "Reach", 4.2, 2.0, maxBlockReach, 0.1),
+		reach:        b.Float("reach", "Reach", builderDefaultReach, 2.0, builderMaxReach, 0.1),
 		delay:        b.Int("delay", "Delay (ticks)", 2, 1, 20),
 		layerMode:    b.Enum("layer_mode", "Layer Mode", "auto", "auto", "single", "all"),
 		autoPull:     b.Bool("auto_pull", "Auto-Pull From Inv", true),
@@ -206,7 +232,9 @@ func NewAutoBuilder() *AutoBuilder {
 		filterBlock:  b.textSetting("filter", "Block Filter", ""),
 		showLabels:   b.Bool("labels", "Block Labels", false),
 		autoSelect:   b.Bool("auto_select", "Auto-Select Slot", false),
-		airPlace:     b.Bool("air_place", "Air Place (no support needed)", false),
+		airPlace:     b.Bool("air_place", "Air Place (no support needed)", true),
+		blocksPerTick: b.Int("blocks_per_tick", "Blocks per Batch", builderDefaultBatch, 1, builderMaxBatch),
+		lineOfSight:   b.Bool("line_of_sight", "Require Line of Sight", false),
 		realmSafe:    b.Bool("realm_safe", "Realm-Safe Timing", false),
 		minHealth:    b.Int("min_health", "Minimum Health", 8, 1, 20),
 		minHunger:    b.Int("min_hunger", "Minimum Hunger", 8, 1, 20),
@@ -266,8 +294,12 @@ func (m *AutoBuilder) resetTransient(w *World) {
 	m.borrowedSlot = -1
 	m.gamemodeWarned = false
 	clear(m.inFlight)
+	clear(m.lateDrops)
 	clear(m.backoff)
 	clear(m.tuneOwned)
+	m.uses = builderUses{}
+	m.rttTicks, m.rttMeasured = 0, false
+	m.claims, m.drift, m.driftAt = [64]builderClaim{}, mgl32.Vec3{}, 0
 	if w != nil && m.pendingInv != nil && w.Inv.cancelQueued(m.pendingInv.id) {
 		m.pendingInv = nil
 	}
@@ -400,6 +432,9 @@ func (m *AutoBuilder) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 			}
 		}
 	case *packet.CorrectPlayerMovePrediction:
+		if p.PredictionType == packet.PredictionTypePlayer {
+			m.noteDrift(w.Self.Tick, p.Tick, p.Position)
+		}
 		if m.navigator != nil && len(m.navigator.route) > 0 {
 			m.navigator.failures++
 		}
@@ -419,27 +454,46 @@ func (m *AutoBuilder) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 		}
 	case *packet.UpdateBlock:
 		if p.Layer == 0 && w.Self.Dimension == m.originDim {
-			m.confirmBlockUpdate(mcstructure.Pos{X: p.Position[0], Y: p.Position[1], Z: p.Position[2]}, p.NewBlockRuntimeID)
+			m.confirmBlockUpdate(w, mcstructure.Pos{X: p.Position[0], Y: p.Position[1], Z: p.Position[2]}, p.NewBlockRuntimeID)
 		}
 	case *packet.UpdateSubChunkBlocks:
 		if w.Self.Dimension == m.originDim {
 			for _, ch := range p.Blocks {
-				m.confirmBlockUpdate(mcstructure.Pos{X: ch.BlockPos[0], Y: ch.BlockPos[1], Z: ch.BlockPos[2]}, ch.BlockRuntimeID)
+				m.confirmBlockUpdate(w, mcstructure.Pos{X: ch.BlockPos[0], Y: ch.BlockPos[1], Z: ch.BlockPos[2]}, ch.BlockRuntimeID)
 			}
 		}
+	case *packet.InventoryContent, *packet.InventorySlot, *packet.InventoryTransaction:
+		m.uses.observe(w)
 	case *packet.ItemStackResponse:
 		return m.handlePendingServer(ctx, w, p)
 	}
 	return pk, false
 }
 
-func (m *AutoBuilder) confirmBlockUpdate(pos mcstructure.Pos, rid uint32) {
+func (m *AutoBuilder) confirmBlockUpdate(w *World, pos mcstructure.Pos, rid uint32) {
 	m.dirty = true
 	if inf, ok := m.inFlight[pos]; ok {
 		name := m.blockName(rid)
 		state := classifyBuilderBlock(inf.block, rid, name, true)
+		if state == cellEmpty && !inf.scaffold && !inf.adjusting {
+			// BDS answers a refused placement at once by re-sending the cell as it was (live
+			// 2026-12-08, cmd/placebench). A success also re-sends its neighbours as air, which can
+			// be cells later in the same batch, so dropRefused decides only once the reply is in.
+			if inf.refusedAt == 0 {
+				// Over a slow link a cell sent after its neighbour gets the neighbour's air refresh
+				// before its own answer could be back, so the window opens one round trip after sending.
+				inf.refusedAt = max(w.Self.Tick, inf.sentTick+m.roundTrip()) + builderRefusalWindowTicks
+				m.inFlight[pos] = inf
+			}
+			return
+		}
+		if state == cellDone && !inf.scaffold && w.Self.Tick >= inf.sentTick {
+			m.noteRoundTrip(w.Self.Tick - inf.sentTick)
+		}
 		m.settlePlacement(pos, inf, state, rid)
+		return
 	}
+	m.landedLate(w, pos, rid)
 }
 
 func (m *AutoBuilder) settlePlacement(pos mcstructure.Pos, inf builderInFlight, state builderCellState, rid uint32) {
@@ -492,6 +546,7 @@ func (m *AutoBuilder) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 	if !ok {
 		return pk, false
 	}
+	m.claims[p.Tick%uint64(len(m.claims))] = builderClaim{tick: p.Tick, pos: p.Position}
 
 	if m.restoreSlot >= 0 && !m.excavation.active && !m.realmSafe.Value {
 		m.releaseBorrowedSlot(ctx, w)
@@ -571,7 +626,12 @@ func (m *AutoBuilder) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 		return p, false
 	}
 	m.reconcilePlacements(w)
-	if m.invCooldown > 0 || m.pendingInv != nil || len(m.inFlight) > 0 {
+	m.dropRefused(p.Tick)
+	m.settleUses(p.Tick)
+	// While placements await the server, only more placements from the same stack may follow
+	// (their HeldItem counts are predicted, see builderUses), up to the pipeline limit.
+	waiting := len(m.inFlight) > 0 || m.uses.busy(p.Tick, m.inFlightTimeoutTicks())
+	if m.invCooldown > 0 || m.pendingInv != nil || waiting && m.pipelineRoom() == 0 {
 		return p, false
 	}
 	if w.Self.SlotBorrowedByOther(slotBorrowAutoBuilder) || w.Self.Breaking() || w.Self.MinerActive() || w.Self.AutoTunnelActive() {
@@ -591,11 +651,13 @@ func (m *AutoBuilder) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 		m.activity = "Waiting for the open inventory window to close"
 		return p, false
 	}
-	if m.cleanScaffolding(ctx, w, p) {
+	if !waiting && m.cleanScaffolding(ctx, w, p) {
 		return p, false
 	}
 	if m.returning {
-		m.startSurplusReturn(w, p)
+		if !waiting {
+			m.startSurplusReturn(w, p)
+		}
 		return p, false
 	}
 	if len(m.blueprint.Blocks) >= 1000 && p.Tick < m.lastIdleDecision && p.Position.Sub(m.idlePosition).LenSqr() < 0.25 {
@@ -603,10 +665,16 @@ func (m *AutoBuilder) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 	}
 
 	m.syncAutoLayer(w)
-	if m.repairing && m.repairNearby(ctx, w, p) {
+	if !waiting && m.repairing && m.repairNearby(ctx, w, p) {
 		return p, false
 	}
 	cand, found := m.pickNextCandidate(w, p.Position, p.Tick)
+	// While placements are in flight only the stack in hand may be used, unless the pending uses
+	// empty it: then move on to the next stack now rather than wait for the server's echo.
+	rollover := m.uses.held(w, w.Self.HeldSlot).Stack.Count == 0
+	if waiting && (!found || cand.hotbarSlot < 0 || cand.hotbarSlot != w.Self.HeldSlot && !rollover) {
+		return p, false // anything else waits until the server has answered
+	}
 	if !found {
 		m.releaseBorrowedSlot(ctx, w)
 		m.lastIdleDecision, m.idlePosition = p.Tick+5, p.Position
@@ -644,6 +712,9 @@ func (m *AutoBuilder) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 		}
 	}
 
+	if m.placeBatch(ctx, w, p, cand) {
+		return p, false
+	}
 	if cand.plan.NeedSneak && p.InputData.Len() > packet.InputFlagSneaking {
 		p.InputData.Set(packet.InputFlagSneaking)
 	}
@@ -655,7 +726,11 @@ func (m *AutoBuilder) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 
 	supPos := protocol.BlockPos{cand.plan.Support.X, cand.plan.Support.Y, cand.plan.Support.Z}
 	clicked := mgl32.Vec3{cand.plan.Clicked[0], cand.plan.Clicked[1], cand.plan.Clicked[2]}
-	if injectClickBlockFace(w, p, supPos, cand.plan.Face, clicked, slot, w.Inventory[slot]) {
+	held := m.uses.held(w, slot)
+	if held.Stack.Count == 0 {
+		return p, false // the predicted stack is used up; the server's echo will say what is left
+	}
+	if injectClickBlockFace(w, p, supPos, cand.plan.Face, clicked, slot, held) {
 		if m.realmSafe.Value && ctx != nil {
 			_ = ctx.SendToServer(&packet.Animate{
 				ActionType:      packet.AnimateActionSwingArm,
@@ -666,9 +741,11 @@ func (m *AutoBuilder) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 		m.inFlight[cand.block.Pos] = builderInFlight{
 			sentTick:     p.Tick,
 			block:        cand.block,
+			slot:         slot,
 			doubleSecond: cand.plan.Support == cand.block.Pos && cand.block.DoublePlace,
 		}
 		m.attempts[cand.block.Pos]++
+		m.uses.note(w, slot, 1, p.Tick)
 		m.cooldown = max(0, m.delay.Value-1)
 		m.dirty = true
 	}
@@ -886,7 +963,8 @@ func (m *AutoBuilder) pickNextCandidate(w *World, eye mgl32.Vec3, tick uint64) (
 	if m.blueprint == nil {
 		return builderCandidate{}, false
 	}
-	reach := math.Min(m.reach.Value, maxBlockReach)
+	reach := math.Min(m.reach.Value, builderMaxReach)
+	serverEye, drifted := m.serverEye(eye, tick)
 	minY, maxY := m.activeLayerRange()
 	feet := eye.Sub(mgl32.Vec3{0, EyeHeight, 0})
 
@@ -933,6 +1011,9 @@ func (m *AutoBuilder) pickNextCandidate(w *World, eye mgl32.Vec3, tick uint64) (
 				if dist > reach {
 					continue
 				}
+				if drifted && blockCenterDist(serverEye, protocol.BlockPos{b.Pos.X, b.Pos.Y, b.Pos.Z}) > builderServerReach {
+					continue
+				}
 
 				cellState, _, _ := m.classifyWorldCell(w, b)
 				if cellState != cellEmpty && cellState != cellNeedsSecondSlab {
@@ -943,7 +1024,7 @@ func (m *AutoBuilder) pickNextCandidate(w *World, eye mgl32.Vec3, tick uint64) (
 				}
 
 				doubleStep := cellState == cellNeedsSecondSlab
-				clickable := func(plan mcstructure.PlacementPlan) bool { return m.canClick(w, eye, plan, reach) }
+				clickable := func(plan mcstructure.PlacementPlan) bool { return m.reachable(w, eye, plan, reach) }
 				plan, ok := mcstructure.PlanPlacementWhere(b, supportFn, doubleStep, clickable)
 				if !ok && !doubleStep && m.airPlace.Value {
 					plan, ok = mcstructure.PlanAirPlacement(b, clickable)
@@ -955,7 +1036,7 @@ func (m *AutoBuilder) pickNextCandidate(w *World, eye mgl32.Vec3, tick uint64) (
 					continue
 				}
 
-				hbSlot := findHotbarItemForBlock(w, b)
+				hbSlot := m.stockedHotbarSlot(w, b)
 				mainSlot := -1
 				if hbSlot < 0 {
 					if !m.autoPull.Value {
@@ -1144,7 +1225,7 @@ func (m *AutoBuilder) computeStats(w *World, eye mgl32.Vec3) builderStats {
 	if m.blueprint == nil {
 		return builderStats{}
 	}
-	reach := math.Min(m.reach.Value, maxBlockReach)
+	reach := math.Min(m.reach.Value, builderMaxReach)
 	var st builderStats
 	evaluate := func(b mcstructure.PlacedBlock, linked bool) {
 		if !m.scoped(b) {
@@ -1348,6 +1429,7 @@ func (m *AutoBuilder) rebuildBlueprint() {
 	m.activeLayer = 0
 	m.completedAnnounced = false
 	clear(m.inFlight)
+	clear(m.lateDrops)
 	clear(m.backoff)
 	clear(m.attempts)
 	m.dirty = true
@@ -1363,6 +1445,7 @@ func (m *AutoBuilder) unloadBlueprint() {
 	m.placedCount = 0
 	m.completedAnnounced = false
 	clear(m.inFlight)
+	clear(m.lateDrops)
 	clear(m.backoff)
 	clear(m.attempts)
 	m.dirty = true

@@ -72,12 +72,34 @@ type BuilderConfig struct {
 	RealmSafe     bool              `json:"realm_safe"`
 	// AirPlace places blocks with no neighbour to click by clicking the empty cell itself.
 	AirPlace bool `json:"air_place"`
+	// Reach is the placement distance in blocks; 0 (jobs saved before it existed) means builderDefaultReach.
+	Reach float64 `json:"reach,omitempty"`
+	// BlocksPerTick caps one placement batch; 0 means builderDefaultBatch.
+	BlocksPerTick int `json:"blocks_per_tick,omitempty"`
+	// LineOfSight refuses supports hidden behind other blocks. Off by default: BDS, and so Realms,
+	// accepts placements through walls (measured with cmd/placebench).
+	LineOfSight bool `json:"line_of_sight"`
 }
 
 func DefaultBuilderConfig() BuilderConfig {
-	return BuilderConfig{Mirror: "none", Mode: "semi", Material: "inventory", Algorithm: "adaptive", Interval: 3,
+	return BuilderConfig{Mirror: "none", Mode: "semi", Material: "inventory", Algorithm: "adaptive", Interval: 1,
 		MaxAttempts: 4, MinHealth: 8, MinHunger: 8, AvoidMobs: true, AllowNight: true, Hologram: true, AutoRecover: true,
-		MaxTravel: 24, MinTool: 16, Crafting: true, Labels: true, AutoSelect: true, RealmSafe: true}
+		MaxTravel: 24, MinTool: 16, Crafting: true, Labels: true, AutoSelect: true, RealmSafe: true, AirPlace: true,
+		Reach: builderDefaultReach, BlocksPerTick: builderDefaultBatch}
+}
+
+func (c BuilderConfig) reach() float64 {
+	if c.Reach == 0 {
+		return builderDefaultReach
+	}
+	return c.Reach
+}
+
+func (c BuilderConfig) batch() int {
+	if c.BlocksPerTick == 0 {
+		return builderDefaultBatch
+	}
+	return c.BlocksPerTick
 }
 
 // PlacementOrigin validates a transformed placement and resolves its minimum world coordinate.
@@ -156,7 +178,8 @@ func (c BuilderConfig) validate() error {
 	if c.Interval < 1 || c.Interval > 20 || c.MaxAttempts < 1 || c.MaxAttempts > 20 ||
 		c.MinHealth < 1 || c.MinHealth > 20 || c.MinHunger < 1 || c.MinHunger > 20 ||
 		c.MaxTravel < 1 || c.MaxTravel > 48 || c.MinTool < 1 || c.MinTool > 1000 ||
-		c.StepPause < 0 || c.StepPause > 20 || len(c.Storage) > 16 || c.MaxScaffold < 0 || c.MaxScaffold > 128 {
+		c.StepPause < 0 || c.StepPause > 20 || len(c.Storage) > 16 || c.MaxScaffold < 0 || c.MaxScaffold > 128 ||
+		c.Reach != 0 && (c.Reach < 2 || c.Reach > builderMaxReach) || c.BlocksPerTick < 0 || c.BlocksPerTick > builderMaxBatch {
 		return errors.New("one or more job settings are outside their allowed range")
 	}
 	for _, p := range c.Storage {
@@ -379,6 +402,7 @@ func (b *AutoBuilder) installJob(job *builderJob, bp *mcstructure.Blueprint, str
 	b.autoSelect.Value = c.AutoSelect
 	b.airPlace.Value = c.AirPlace
 	b.realmSafe.Value = c.RealmSafe || b.isRealmTarget
+	b.reach.Value, b.blocksPerTick.Value, b.lineOfSight.Value = c.reach(), c.batch(), c.LineOfSight
 	b.skipCells = make(map[mcstructure.Pos]bool, len(job.Skipped))
 	for _, pos := range job.Skipped {
 		b.skipCells[pos] = true
@@ -519,8 +543,13 @@ func (b *AutoBuilder) controlJob(ctx Ctx, w *World, command BuilderCommand) erro
 		}
 		next.Config.AirPlace, next.Config.AutoSelect, next.Config.RealmSafe = c.AirPlace, c.AutoSelect, c.RealmSafe
 		next.Config.AvoidMobs, next.Config.AllowNight = c.AvoidMobs, c.AllowNight
+		next.Config.Reach, next.Config.BlocksPerTick, next.Config.LineOfSight = c.Reach, c.BlocksPerTick, c.LineOfSight
+		if err := next.Config.validate(); err != nil {
+			return err
+		}
 		b.airPlace.Value, b.autoSelect.Value, b.realmSafe.Value = c.AirPlace, c.AutoSelect, c.RealmSafe || b.isRealmTarget
 		b.avoidMobs.Value, b.allowNight.Value = c.AvoidMobs, c.AllowNight
+		b.reach.Value, b.blocksPerTick.Value, b.lineOfSight.Value = next.Config.reach(), next.Config.batch(), c.LineOfSight
 		b.dirty, b.hasEval = true, false
 	case "set_filter":
 		if command.FilterBlock != nil {
