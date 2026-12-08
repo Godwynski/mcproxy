@@ -51,6 +51,14 @@ func (m *AutoBuilder) builderDanger(w *World, eye mgl32.Vec3) string {
 	case !w.Self.OnGround && m.job != nil && m.job.Config.automatic():
 		return "Waiting for stable footing"
 	}
+	// A player flying past (elytra, jumping) steers themselves: mobs and the cells around their feet
+	// matter to a builder that stands and walks, not to one that only places while they fly.
+	if !w.Self.OnGround {
+		if w.Self.Hunger < float32(m.minHunger.Value) {
+			return "Hunger is below the minimum"
+		}
+		return ""
+	}
 	if entity := m.nearbyThreat(w, eye); entity != nil {
 		if strings.TrimPrefix(entity.Type, "minecraft:") == "creeper" {
 			return "Creeper nearby"

@@ -41,6 +41,7 @@ func TestBuilderJobReconcilesWorldAndPersistsPause(t *testing.T) {
 	}
 	config := DefaultBuilderConfig()
 	config.StructureID, config.Anchor = entry.ID, mcstructure.Pos{X: 2, Y: 64}
+	classicConfig(&config)
 	if err := manager.BuilderControl(BuilderCommand{Action: "configure", Config: &config}); err != nil {
 		t.Fatal(err)
 	}
@@ -130,6 +131,7 @@ func TestBuilderPreviewSupportsLiveRepositionAndDirectStart(t *testing.T) {
 	cfg.StructureID = entry.ID
 	cfg.Anchor = mcstructure.Pos{X: 2, Y: 64, Z: 0}
 	cfg.Hologram = false
+	classicConfig(&cfg)
 	if err := manager.BuilderControl(BuilderCommand{Action: "configure", Config: &cfg}); err != nil {
 		t.Fatal(err)
 	}
@@ -454,6 +456,7 @@ func TestBuilderSetOptionsTurnsOnAirPlaceMidBuild(t *testing.T) {
 	}
 	cfg := DefaultBuilderConfig()
 	cfg.StructureID, cfg.Anchor, cfg.Hologram, cfg.Interval = entry.ID, mcstructure.Pos{X: 2, Y: 66, Z: 0}, false, 1
+	classicConfig(&cfg)
 	if err := manager.BuilderControl(BuilderCommand{Action: "configure", Config: &cfg}); err != nil {
 		t.Fatal(err)
 	}

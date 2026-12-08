@@ -439,6 +439,8 @@
                 <label>Supply <select name="material"><option value="inventory">Inventory only</option><option value="storage">Designated storage</option><option value="gather">Gather in selected area</option><option value="full">Autonomous supplies</option></select></label>
                 <label>Order <select name="algorithm"><option value="adaptive">Adaptive</option><option value="bottom_up">Bottom-up</option><option value="nearest">Nearest first</option><option value="materials">Held material first</option><option value="sections">Section by section</option></select></label>
                 <label>Placement interval (ticks) <input name="interval" type="number" min="1" max="20" required></label>
+                <label title="How far away blocks are placed. The server accepts up to about 7.5 blocks.">Reach (blocks) <input name="reach" type="number" min="2" max="7" step="0.5" value="6" required></label>
+                <label title="Blocks sent together before waiting for the server to confirm them. Higher builds faster.">Blocks per batch <input name="blocks_per_tick" type="number" min="1" max="32" value="32" required></label>
                 <label>Maximum attempts <input name="max_attempts" type="number" min="1" max="20" required></label>
                 <label>Travel limit (blocks) <input name="max_travel" type="number" min="1" max="48" required></label>
                 <label>Pause between steps (ticks) <input name="step_pause" type="number" min="0" max="20" required></label>
@@ -453,6 +455,7 @@
               <label class="build-check"><input name="auto_select" type="checkbox"> Auto-select looked-at block (Manual)</label>
               <label class="build-check"><input name="realm_safe" type="checkbox"> Realm-safe placement timing</label>
               <label class="build-check" title="Place blocks that have nothing next to them by clicking the empty spot itself. Torches, ladders, carpets, rails, sand and gravel still need real support."><input name="air_place" type="checkbox"> Air place (no support needed)</label>
+              <label class="build-check" title="Off: place against blocks behind walls too, which the server allows. On: only place where you could see the block face."><input name="line_of_sight" type="checkbox"> Require line of sight (no placing through walls)</label>
               <input type="hidden" name="filter_block" value="">
               <label>Storage positions <textarea name="storage" rows="2" placeholder="X Y Z, one per line" spellcheck="false"></textarea></label>
               <label class="build-check"><input name="return_unused" type="checkbox"> Return identifiable unused withdrawals</label>

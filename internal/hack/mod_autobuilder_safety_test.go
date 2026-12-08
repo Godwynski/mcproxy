@@ -12,6 +12,7 @@ func TestAutoBuilderRejectsUnsafeVitalsAndOccludedClicks(t *testing.T) {
 	w, grid := builderTestWorld()
 	ctx := &fakeCtx{}
 	m := NewAutoBuilder()
+	classicPlacement(m)
 	m.origin = mcstructure.Pos{X: 3, Y: 64}
 	m.originDim, m.hasOrigin = w.Self.Dimension, true
 	m.structure = &mcstructure.Structure{Size: [3]int32{1, 1, 1}, Blocks: []mcstructure.Block{

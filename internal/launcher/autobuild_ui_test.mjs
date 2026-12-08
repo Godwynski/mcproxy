@@ -73,6 +73,18 @@ test("AutoBuild carries the air place toggle both ways and leaves it out when th
   assert.equal(buildConfig({ air_place: true }, base, "id").air_place, true); // server default kept
 });
 
+test("AutoBuild sends reach and batch size as numbers and the line-of-sight toggle both ways", () => {
+  const base = { anchor_x: 0, anchor_y: 64, anchor_z: 0, local_anchor_x: 0, local_anchor_y: 0, local_anchor_z: 0 };
+  const config = buildConfig({ reach: 6, blocks_per_tick: 4 }, { ...base, reach: "6.5", blocks_per_tick: "8", line_of_sight: true }, "id");
+  assert.strictEqual(config.reach, 6.5);
+  assert.strictEqual(config.blocks_per_tick, 8);
+  assert.equal(config.line_of_sight, true);
+  assert.equal(buildConfig({ line_of_sight: true }, { ...base, line_of_sight: false }, "id").line_of_sight, false);
+  const kept = buildConfig({ reach: 6, blocks_per_tick: 4 }, base, "id"); // form without the fields
+  assert.strictEqual(kept.reach, 6);
+  assert.strictEqual(kept.blocks_per_tick, 4);
+});
+
 test("preview fitting keeps large and narrow structures inside the canvas", () => {
   const narrowWall = buildProjection(Array.from({ length: 44 }, (_, y) => ({ x: 0, y, z: 0, name: "stone" })), Math.PI / 4, Math.PI / 6);
   const fitWall = fitProjection(narrowWall, 1000, 400);
@@ -210,7 +222,7 @@ test("unsupportedNote explains the importer's skip counts in plain words", () =>
 });
 
 test("during a build only live options stay editable; everything is editable otherwise", () => {
-  for (const name of ["air_place", "auto_select", "realm_safe", "avoid_mobs", "allow_night", "mode"]) {
+  for (const name of ["air_place", "auto_select", "realm_safe", "avoid_mobs", "allow_night", "reach", "blocks_per_tick", "line_of_sight", "mode"]) {
     assert.equal(settingLocked(name, true), false, name);
   }
   for (const name of ["anchor_x", "rotation", "material", "storage", "hologram", "replace"]) {
