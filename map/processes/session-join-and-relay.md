@@ -21,10 +21,10 @@ Resolving `Target.Resolve(ctx)` per join wakes sleeping Realms and handles chang
 
 ## Steps
 
-1. `Proxy.Serve()` accepts a Bedrock client and spawns `p.handle(conn)` (`internal/proxy/relay.go:557`, `internal/proxy/relay.go:594`).
-2. Resolve upstream target (`target.snapshot().Resolve(ctx)`), dial upstream within `dialTimeout` (`60s`), and synchronize `StartGameContext` (`internal/proxy/relay.go:33`, `internal/proxy/relay.go:627`).
-3. Evaluate `evaluatePrivateAccess` against authentication, client/server `IdentityData`, and `target.ID`; if denied, leave `s.hacks = nil` and preserve plain passthrough (`internal/proxy/relay.go:665`, `internal/proxy/access.go:59`).
-4. Initialize `session` stores (`ChunkCache`, `WorldMap`, `Visuals`, `nav.Tracker`, `EntityIndex`, `hack.Manager`), apply `StartGame` (`internal/proxy/relay.go:701-711`), restore any `xrayCarry`, and bind AutoBuild ownership (`internal/proxy/autobuild.go:43`).
+1. `Proxy.Serve()` accepts a Bedrock client and spawns `p.handle(conn)` (`internal/proxy/relay.go:562`, `internal/proxy/relay.go:599`).
+2. Resolve upstream target (`target.snapshot().Resolve(ctx)`), dial upstream within `dialTimeout` (`60s`), and synchronize `StartGameContext` (`internal/proxy/relay.go:33`, `internal/proxy/relay.go:632`).
+3. Evaluate `evaluatePrivateAccess` against authentication, client/server `IdentityData`, and `target.ID`; if denied, leave `s.hacks = nil` and preserve plain passthrough (`internal/proxy/relay.go:670`, `internal/proxy/access.go:59`).
+4. Initialize `session` stores (`ChunkCache`, `WorldMap`, `Visuals`, `nav.Tracker`, `EntityIndex`, `hack.Manager`), apply `StartGame` (`internal/proxy/relay.go:706-716`), restore any `xrayCarry`, and bind AutoBuild ownership (`internal/proxy/autobuild.go:43`).
 5. Run `clientToServer` (`internal/proxy/session.go:113-162`) and `serverToClient` (`internal/proxy/session.go:260-331`) concurrently with the 20 Hz `hack.Manager` tick loop and 1 Hz HUD loop (`internal/proxy/session.go:333`).
 6. On exit, stop `hack.Manager`, unbind session from `Proxy.sessions` and `autoBuildOwners`, and if upstream dropped under `maxAutoReconnects` (`3` per 2 min), send a reconnect transfer (`internal/proxy/relay.go:88-120`).
 

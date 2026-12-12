@@ -274,6 +274,11 @@ func listen(network minecraft.Network, listenAddr string, target Target, src oau
 		StatusProvider:         target.Status,
 		ErrorLog:               log,
 		AuthenticationDisabled: src == nil,
+		// The built-in pack list gophertunnel appends to the stack includes 44244b83-…/0.0.1 since
+		// 1.26.70. The 1.26.70 Android client cannot resolve it once a server pack (our fog pack) is in
+		// the stack and quits with "Resource pack failed to load". The client applies its built-in
+		// packs on its own, so leaving them all out is safe.
+		DisableEducationPacks: true,
 	}
 	if pack, perr := BuildClearFogPack(); perr == nil && pack != nil {
 		cfg.ResourcePacks = []*resource.Pack{pack}

@@ -23,7 +23,7 @@ Funneling all four input surfaces through `Proxy.RunCommand` / `Proxy.RunBind` -
 
 1. Entry triggers:
    - In-game chat `Text` packet starting with `.` in `session.clientToServer` -> `session.command` (`internal/proxy/session.go:396`).
-   - Web UI `POST /api/command` (`internal/launcher/server.go:119-134`, `internal/launcher/server.go:227`) or `-control` server (`cmd/proxy/control.go`) -> `Proxy.RunCommand` (`internal/proxy/relay.go:409`).
+   - Web UI `POST /api/command` (`internal/launcher/server.go:119-134`, `internal/launcher/server.go:227`) or `-control` server (`cmd/proxy/control.go`) -> `Proxy.RunCommand` (`internal/proxy/relay.go:414`).
    - Windows hotkey (`cmd/proxy/main.go:195-202`) -> `Proxy.RunBind` (`internal/proxy/keybinds.go:93`).
    - Double-tap-sneak in `PlayerAuthInput` -> `session.observeSneakGesture` (`internal/proxy/keybinds.go:112`).
 2. Expand `config.json` `aliases` once via `s.expandAlias` (no recursive alias loops).
