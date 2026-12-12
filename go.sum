@@ -1,5 +1,5 @@
-github.com/HashimTheArab/gophertunnel v1.25.3-0.20261120221519-0329753ba2b2 h1:at5cibgzBiHLLds8u6zuDyiulA+//goO5IefASphJMc=
-github.com/HashimTheArab/gophertunnel v1.25.3-0.20261120221519-0329753ba2b2/go.mod h1:NkA2XS+3IxIuCMziG2GQB15qzUTk41/68R+4GzkQcso=
+github.com/HashimTheArab/gophertunnel v1.25.3-0.20261208195857-af4cf27eca4a h1:OO9cGULoJjRFWkqpR91l/LXvVQTwTtMYMuP8XSF2cjc=
+github.com/HashimTheArab/gophertunnel v1.25.3-0.20261208195857-af4cf27eca4a/go.mod h1:vgp9RqjOKiFDAtmeDi15ExfEhChkgx/fqaogN4X6p1Q=
 github.com/andreburgaud/crypt2go v1.8.0 h1:J73vGTb1P6XL69SSuumbKs0DWn3ulbl9L92ZXBjw6pc=
 github.com/andreburgaud/crypt2go v1.8.0/go.mod h1:L5nfShQ91W78hOWhUH2tlGRPO+POAPJAF5fKOLB9SXg=
 github.com/cenkalti/backoff/v7 v7.0.0 h1:ZP+QAaaOnVUHo+ufFpZ835hbT3x2fy+h2lecVEosZ6A=

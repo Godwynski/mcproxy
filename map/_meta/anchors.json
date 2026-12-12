@@ -1,6 +1,6 @@
 {
  "objects/modules/autobuilder.md": {
-  "card": "84f47a04242dac0e",
+  "card": "9618936b263975ed",
   "cites": {
    "internal/hack/mod_autobuilder.go:22-82": "72880bf8a9ae80a3",
    "internal/hack/mod_autobuilder.go:265-277": "f425d39dd7021c10",
@@ -11,7 +11,7 @@
    "internal/mcstructure/placement.go:7": "919bfe2cd9aa5b93",
    "internal/mcstructure/upgrade.go:57-112": "331bf989ba7fcc62",
    "internal/proxy/autobuild.go:17-60": "0990f0fd902464ed",
-   "internal/proxy/relay.go:792": "440d883cf36c842b"
+   "internal/proxy/relay.go:797": "440d883cf36c842b"
   },
   "verified_date": "2026-12-08"
  },
@@ -91,23 +91,23 @@
   "verified_date": "2026-12-06"
  },
  "objects/relay/proxy.md": {
-  "card": "514d36458fdb8577",
+  "card": "5b8e5336f7f746ab",
   "cites": {
    "cmd/proxy/main.go:137-173": "acc41703da452677",
    "internal/proxy/nethernet.go:17-58": "bd2e1062fae83908",
-   "internal/proxy/relay.go:264-307": "00bf674e76a6d052",
-   "internal/proxy/relay.go:409": "c7ec3acb5e3d5a6c",
+   "internal/proxy/relay.go:264-307": "6b9d03d405d1b0e7",
+   "internal/proxy/relay.go:414": "c7ec3acb5e3d5a6c",
    "internal/proxy/relay.go:45-85": "f4b60fa216678dd2",
-   "internal/proxy/relay.go:491": "433a2c47876ad996",
-   "internal/proxy/relay.go:557": "3a01ac1521ecd118",
+   "internal/proxy/relay.go:496": "433a2c47876ad996",
+   "internal/proxy/relay.go:562": "3a01ac1521ecd118",
    "internal/proxy/world_bridge.go:16-52": "a3c0cff9a52fe1e3"
   },
-  "verified_date": "2026-12-06"
+  "verified_date": "2026-12-09"
  },
  "objects/relay/session.md": {
-  "card": "8db022e85cec6f85",
+  "card": "44470024e87a5a27",
   "cites": {
-   "internal/proxy/relay.go:594": "521b5a10a409a60c",
+   "internal/proxy/relay.go:599": "521b5a10a409a60c",
    "internal/proxy/session.go:101-111": "a6e44bde3606aa03",
    "internal/proxy/session.go:113-162": "ae017032e566ec54",
    "internal/proxy/session.go:233-331": "5bf1eacebae0b716",
@@ -203,7 +203,7 @@
   "verified_date": "2026-12-07"
  },
  "processes/autobuild-workflow.md": {
-  "card": "2e112410ae7d0d80",
+  "card": "30b69f14f0bc6e52",
   "cites": {
    "internal/hack/mod_autobuilder.go:22-82": "72880bf8a9ae80a3",
    "internal/hack/mod_autobuilder.go:265-277": "f425d39dd7021c10",
@@ -218,7 +218,7 @@
    "internal/proxy/autobuild.go:17-34": "2502f3917362f131",
    "internal/proxy/autobuild.go:36-41": "ccc1e76bc3664311",
    "internal/proxy/autobuild.go:43-60": "63a23d8c7618f756",
-   "internal/proxy/relay.go:792": "440d883cf36c842b"
+   "internal/proxy/relay.go:797": "440d883cf36c842b"
   },
   "verified_date": "2026-12-08"
  },
@@ -237,7 +237,7 @@
   "verified_date": "2026-12-07"
  },
  "processes/command-and-bind-dispatch.md": {
-  "card": "50ded62ad233d180",
+  "card": "4744cd6fafa888c0",
   "cites": {
    "cmd/proxy/main.go:195-202": "8bdeb444b7d951ec",
    "internal/hack/manager.go:553-624": "bb0832c987ab2d04",
@@ -245,7 +245,7 @@
    "internal/launcher/server.go:227": "67e20240160bca60",
    "internal/proxy/keybinds.go:112": "16a907db653bd16a",
    "internal/proxy/keybinds.go:93": "06d1cb896ef94168",
-   "internal/proxy/relay.go:409": "c7ec3acb5e3d5a6c",
+   "internal/proxy/relay.go:414": "c7ec3acb5e3d5a6c",
    "internal/proxy/session.go:105-111": "603e9b2164c1739a",
    "internal/proxy/session.go:396": "63419f4adec5d990",
    "internal/proxy/session.go:422-475": "aac4d5be4fae699c"
@@ -270,16 +270,16 @@
   "verified_date": "2026-12-06"
  },
  "processes/session-join-and-relay.md": {
-  "card": "9d5c51f76ff66ef5",
+  "card": "3b4f0308ca8ac948",
   "cites": {
    "internal/proxy/access.go:59": "7bcd29dd25ce5efc",
    "internal/proxy/autobuild.go:43": "8c8fa6f569240ffd",
    "internal/proxy/relay.go:33": "fa311e0ec4acdaa5",
-   "internal/proxy/relay.go:557": "3a01ac1521ecd118",
-   "internal/proxy/relay.go:594": "521b5a10a409a60c",
-   "internal/proxy/relay.go:627": "1a482e807893d114",
-   "internal/proxy/relay.go:665": "cda6cd8524dbbb54",
-   "internal/proxy/relay.go:701-711": "1954a8314dd56204",
+   "internal/proxy/relay.go:562": "3a01ac1521ecd118",
+   "internal/proxy/relay.go:599": "521b5a10a409a60c",
+   "internal/proxy/relay.go:632": "1a482e807893d114",
+   "internal/proxy/relay.go:670": "cda6cd8524dbbb54",
+   "internal/proxy/relay.go:706-716": "1954a8314dd56204",
    "internal/proxy/relay.go:88-120": "cb5e12b06db0c10c",
    "internal/proxy/session.go:113-162": "ae017032e566ec54",
    "internal/proxy/session.go:260-331": "6f6af9ab31e88401",

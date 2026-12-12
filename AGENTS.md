@@ -1,6 +1,6 @@
 # mcproxy
 
-Local man-in-the-middle proxy for Minecraft Bedrock Edition 1.26.66 (protocol 2225) in Go, with a local World Launcher web UI, X-ray outlines, navigation, AutoBuild, and toggleable survival/hack modules.
+Local man-in-the-middle proxy for Minecraft Bedrock Edition 1.26.70 (protocol 2259) in Go, with a local World Launcher web UI, X-ray outlines, navigation, AutoBuild, and toggleable survival/hack modules.
 
 ## Where things live
 

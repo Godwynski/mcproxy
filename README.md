@@ -1,6 +1,6 @@
 # mcproxy
 
-A local man-in-the-middle proxy for **Minecraft Bedrock Edition 1.26.66 (protocol 2225)** built on a `gophertunnel` fork. It relays a MuMu Android emulator (or local Bedrock client) to a Realm or direct server, adding a local web **World Launcher**, frame-based **X-ray**, **waypoints/navigation**, and toggleable in-game **hack modules**.
+A local man-in-the-middle proxy for **Minecraft Bedrock Edition 1.26.70 (protocol 2259)** built on a `gophertunnel` fork. It relays a MuMu Android emulator (or local Bedrock client) to a Realm or direct server, adding a local web **World Launcher**, frame-based **X-ray**, **waypoints/navigation**, and toggleable in-game **hack modules**.
 
 ## Requirements
 
