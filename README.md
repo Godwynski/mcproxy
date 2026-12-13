@@ -131,7 +131,14 @@ For a covered Nether tunnel, use `.autotunnel start debris facing` or choose **A
 
 `diamondminer` (transient — never auto-enabled on join) pairs a deterministic dig-aware A* planner (`internal/miner`) with server-authoritative breaking, Fortune/Efficiency pickaxe selection, lava/water/gravel safety guards, and MuMu forward-hold steering. Use `.miner start|stop|status|home|sethome|y <n>` or tune settings (`targetY`, `maxOreDist`, `minHealth`, `minHunger`, `pickReserve`, `allowStepUp`, `fortuneOnOre`, `retreatOnMob`) with `.set diamondminer <setting> <value>`.
 
-**Area mining:** `.miner area select`, then tap (don't hold) two opposite corner blocks; or type `.miner area pos1 <x y z>` and `.miner area pos2 <x y z>`. `.miner area` shows the box and how many blocks are in it; `.miner area start` mines every breakable block inside it (up to 100,000 cells), top layer first: from where it stands it breaks everything in reach at or above its feet, then tunnels to the highest two layers left and steps down layer by layer. It uses the same pathfinding, safety, tool, food and danger handling as diamond mining, and needs any pickaxe. It leaves, and reports when done, blocks next to lava or water, under gravel or sand, containers and player builds (glass, wool, beds, doors…), and cells in unloaded chunks. Mined blocks drop where they break; the miner only picks up what it walks over. `.miner area clear` forgets the box; `.miner start` goes back to diamond mining.
+**Area mining:** `.miner area select`, then tap (don't hold) two opposite corner blocks; use `.miner area pos1 [x y z]` and `.miner area pos2 [x y z]` (omit coordinates to use where you stand); or `.miner area chunk [depth | y1 y2]` to select the 16×16 chunk you're in. Pick a mining method with `.miner area mode <top|side|nearest|bottom|perimeter>` (or `.miner area start <mode>`), or use the **Area Mine** row in the World Launcher Play cockpit:
+- `top` (**Top → Bottom**, default): clears the highest two layers left, stepping down layer by layer so it never undermines itself or strands overhead blocks.
+- `side` (**Side → Side**): sweeps vertical 2-wide slices across the box's longer horizontal axis starting from the side nearest you, top-down inside each slice.
+- `nearest` (**Nearest First**): always targets the closest reachable breakable block inside the box.
+- `bottom` (**Bottom → Top**): clears the lowest two layers first to carve a flat floor, then reaches upward.
+- `perimeter` (**Outside → In**): clears the outer walls ring-by-ring inward, top-down.
+
+It mines up to 100,000 cells using the same pathfinding, safety, tool, food and danger handling as diamond mining, and needs any pickaxe. It leaves, and reports when done, blocks next to lava or water, under gravel or sand, containers and player builds (glass, wool, beds, doors…), and cells in unloaded chunks. Mined blocks drop where they break; the miner only picks up what it walks over. `.miner area stop` pauses without losing your box; `.miner area clear` forgets the box; `.miner start` goes back to diamond mining.
 
 ## Survival AutoBuild
 
@@ -219,7 +226,8 @@ All `.` commands are intercepted locally and never sent to the server or Realm c
 | `.find <item>` | Fuzzy-search indexed chests with total match count |
 | `.vein` / `.tunnel <n>` / `.chop stop` | Vein miner, tunneller, and treechop controls |
 | `.miner start [force]\|stop\|status\|home\|sethome\|y <n>\|probe` | Autonomous diamond miner controls and live self-test |
-| `.miner area select\|pos1 <x y z>\|pos2 <x y z>\|start\|clear` | Select a box (tap two corners) and mine it out top-down |
+| `.miner area select\|pos1 [x y z]\|pos2 [x y z]\|chunk [depth\|y1 y2]\|mode <top\|side\|nearest\|bottom\|perimeter>\|start [mode]\|stop\|clear` | Select a box or chunk and mine it with your chosen pattern |
+| `.place select\|pos1 [x y z]\|pos2 [x y z]\|wall <len> <h>\|floor <w> <len>\|chunk [y]\|mode <bottom\|side\|nearest\|top\|hollow\|brush>\|block [name\|held]\|start [mode]\|stop\|clear` | Auto-place walls, floors, hollow rooms, chunks, or a live floor brush |
 
 ## Troubleshooting
 

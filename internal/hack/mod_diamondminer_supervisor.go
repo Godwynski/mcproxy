@@ -261,12 +261,16 @@ func (m *DiamondMiner) handleManualInput(ctx Ctx, w *World, p *packet.PlayerAuth
 // findStandableFootprint returns a standable cell overlapping the player's 0.6-wide hitbox
 // (or an adjacent cardinal cell if the player is standing on a non-standable block like sculk).
 func findStandableFootprint(w *World, feet mgl32.Vec3) (miner.Pos, bool) {
+	return findStandableFootprintWith(w, feet, false)
+}
+
+func findStandableFootprintWith(w *World, feet mgl32.Vec3, unsafe bool) (miner.Pos, bool) {
 	if w == nil {
 		return miner.Pos{}, false
 	}
 	g := liveWorldGrid{w: w}
 	center := posFromVec3(feet)
-	if miner.Standable(g, center) {
+	if miner.StandableWith(g, center, unsafe) {
 		return center, true
 	}
 
@@ -280,7 +284,7 @@ func findStandableFootprint(w *World, feet mgl32.Vec3) (miner.Pos, bool) {
 	bestDist := math.Inf(1)
 	found := false
 	consider := func(c miner.Pos) {
-		if !miner.Standable(g, c) {
+		if !miner.StandableWith(g, c, unsafe) {
 			return
 		}
 		dx := float64(c.X) + 0.5 - float64(feet.X())
@@ -327,7 +331,8 @@ func (m *DiamondMiner) updateEdgeCenter(w *World) bool {
 	f := m.liveFeetVec(w)
 	cur := posFromVec3(f)
 	g := liveWorldGrid{w: w}
-	if miner.Standable(g, cur) {
+	unsafe := m.isUnsafe()
+	if miner.StandableWith(g, cur, unsafe) {
 		if m.sv.edgeCenterActive {
 			m.sv.edgeCenterActive = false
 			m.sv.edgeCenterTicks = 0
@@ -344,11 +349,11 @@ func (m *DiamondMiner) updateEdgeCenter(w *World) bool {
 			m.sv.edgeCenterTicks = 0
 			return false
 		}
-		if miner.Standable(g, m.sv.edgeCenterTarget) {
+		if miner.StandableWith(g, m.sv.edgeCenterTarget, unsafe) {
 			return true
 		}
 	}
-	target, ok := findStandableFootprint(w, f)
+	target, ok := findStandableFootprintWith(w, f, unsafe)
 	if !ok {
 		m.sv.edgeCenterActive = false
 		m.sv.edgeCenterTicks = 0

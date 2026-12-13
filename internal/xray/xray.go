@@ -16,7 +16,10 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
+	"github.com/helix-bedrock/helix-data/blockstate"
+	"github.com/helix-bedrock/helix-data/data"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
@@ -90,7 +93,10 @@ type blockState struct {
 var fillerBlocks = []blockState{
 	{"minecraft:stone", nil}, {"minecraft:granite", nil}, {"minecraft:diorite", nil}, {"minecraft:andesite", nil},
 	{"minecraft:tuff", nil}, {"minecraft:calcite", nil}, {"minecraft:dripstone_block", nil}, {"minecraft:smooth_basalt", nil},
-	{"minecraft:cobblestone", nil}, {"minecraft:cobbled_deepslate", nil}, {"minecraft:bedrock", nil},
+	{"minecraft:cobblestone", nil}, {"minecraft:cobbled_deepslate", nil},
+	{"minecraft:bedrock", nil},
+	{"minecraft:bedrock", map[string]any{"infiniburn_bit": false}},
+	{"minecraft:bedrock", map[string]any{"infiniburn_bit": true}},
 	{"minecraft:dirt", nil}, {"minecraft:coarse_dirt", nil}, {"minecraft:dirt_with_roots", nil},
 	{"minecraft:grass_block", nil}, {"minecraft:podzol", nil}, {"minecraft:mycelium", nil},
 	{"minecraft:mud", nil}, {"minecraft:packed_mud", nil}, {"minecraft:clay", nil}, {"minecraft:moss_block", nil},
@@ -131,19 +137,43 @@ func regHash(name string, states map[string]any) uint32 {
 	return h
 }
 
+var vanillaBlockStates = sync.OnceValue(func() map[uint32]blockstate.State {
+	states, err := data.BlockStates()
+	if err != nil {
+		return nil
+	}
+	index := make(map[uint32]blockstate.State, len(states))
+	for _, entry := range states {
+		if id, err := blockstate.NetworkHash(entry.State); err == nil {
+			index[id] = entry.State
+		}
+	}
+	return index
+})
+
 // BlockName returns the "minecraft:..." block name for a known network block ID hash.
+// Falls back to the full bundled Bedrock vanilla state table (e.g. stateful blocks like
+// minecraft:bedrock[infiniburn_bit] or pointed_dripstone) so world lookups never treat
+// real vanilla blocks as unloaded/unknown.
 func BlockName(id uint32) (string, bool) {
-	name, ok := blockNames[id]
-	return name, ok
+	if name, ok := blockNames[id]; ok {
+		return name, true
+	}
+	if st, ok := vanillaBlockStates()[id]; ok {
+		return st.Name, true
+	}
+	return "", false
 }
 
 // BlockState returns the block name and state properties for a known network block ID hash.
 func BlockState(id uint32) (string, map[string]any, bool) {
-	name, ok := blockNames[id]
-	if !ok {
-		return "", nil, false
+	if name, ok := blockNames[id]; ok {
+		return name, blockStates[id], true
 	}
-	return name, blockStates[id], true
+	if st, ok := vanillaBlockStates()[id]; ok {
+		return st.Name, st.Properties, true
+	}
+	return "", nil, false
 }
 
 var oreCatalog = []OreGroup{

@@ -192,6 +192,10 @@
     }
 
     setTask("task-miner", "miner-line", s.miner);
+    byId("area-line").textContent = String(s.area || "").trim() || "None selected";
+    byId("task-area").classList.toggle("running", Boolean(s.area_active));
+    byId("place-line").textContent = String(s.placer || "").trim() || "None selected";
+    byId("task-place").classList.toggle("running", Boolean(s.placer_active));
     setTask("task-tunnel", "tunnel-line", s.tunnel);
     setTask("task-move", "move-line", s.moving);
   }
@@ -283,6 +287,17 @@
     const move = miner?.settings?.move;
     const sel = byId("miner-move");
     if (move && document.activeElement !== sel) sel.value = move;
+    const areaMode = miner?.settings?.areaMode;
+    const areaSel = byId("area-mode");
+    if (areaMode && document.activeElement !== areaSel) areaSel.value = areaMode;
+    const areaUnsafe = byId("area-unsafe");
+    if (areaUnsafe && typeof miner?.settings?.unsafe === "boolean" && document.activeElement !== areaUnsafe) {
+      areaUnsafe.checked = miner.settings.unsafe;
+    }
+    const placer = hacks.find((m) => m.hack_id === "autoplacer");
+    const placeMode = placer?.settings?.mode;
+    const placeSel = byId("place-mode");
+    if (placeMode && document.activeElement !== placeSel) placeSel.value = placeMode;
   }
 
   let presets = [];
@@ -308,6 +323,11 @@
 
   // ---- tasks ----
   byId("miner-move").addEventListener("change", (e) => runCommand(".set diamondminer move " + e.target.value));
+  byId("area-mode").addEventListener("change", (e) => runCommand(".miner area mode " + e.target.value));
+  byId("area-unsafe").addEventListener("change", (e) => runCommand(".miner area unsafe " + (e.target.checked ? "on" : "off")));
+  byId("area-start").addEventListener("click", () => runCommand(".miner area start " + (byId("area-mode").value || "top")));
+  byId("place-mode").addEventListener("change", (e) => runCommand(".place mode " + e.target.value));
+  byId("place-start").addEventListener("click", () => runCommand(".place start " + (byId("place-mode").value || "bottom")));
   byId("tunnel-start").addEventListener("click", () => {
     const dir = byId("tunnel-dir").value || "facing";
     const len = Math.floor(Number(byId("tunnel-len").value) || 0);

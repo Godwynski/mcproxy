@@ -189,11 +189,40 @@ func neighboringFluids(g Grid, p Pos) (lava, water bool) {
 // SafeToDig checks whether a block can be broken without releasing fluid or
 // dropping an overhead falling block.
 func SafeToDig(g Grid, p Pos) bool {
-	if !g.Class(p).breakable() || g.Class(p.above(1)) == Falling || unknownNeighbor(g, p) {
+	return SafeToDigWith(g, p, false)
+}
+
+// SafeToDigWith reports whether p can be broken. When unsafe is true, fluid neighbors,
+// overhead falling blocks, and unknown neighbors are permitted (unbreakables are still refused).
+func SafeToDigWith(g Grid, p Pos, unsafe bool) bool {
+	if !g.Class(p).breakable() {
+		return false
+	}
+	if unsafe {
+		return true
+	}
+	if g.Class(p.above(1)) == Falling || unknownNeighbor(g, p) {
 		return false
 	}
 	lava, water := neighboringFluids(g, p)
 	return !lava && !water
+}
+
+// supportsAt reports whether p can support a standing player. Grounded falling blocks
+// (gravel/sand resting on solid terrain) are standable; in unsafe mode any falling block counts.
+func supportsAt(g Grid, p Pos, unsafe bool) bool {
+	c := g.Class(p)
+	if c.supports() {
+		return true
+	}
+	if c == Falling {
+		if unsafe {
+			return true
+		}
+		below := g.Class(p.above(-1))
+		return below.supports() || below == Falling
+	}
+	return false
 }
 
 // Standable requires a clear body, stable support, and no neighboring lava.
@@ -201,6 +230,21 @@ func Standable(g Grid, feet Pos) bool {
 	head := feet.above(1)
 	if !g.Class(feet).clear() || !g.Class(head).clear() || !g.Class(feet.above(-1)).supports() {
 		return false
+	}
+	feetLava, _ := neighboringFluids(g, feet)
+	headLava, _ := neighboringFluids(g, head)
+	return !feetLava && !headLava
+}
+
+// StandableWith relaxes lava-neighbor and falling-floor restrictions when unsafe is true,
+// and allows grounded gravel/sand support in both modes.
+func StandableWith(g Grid, feet Pos, unsafe bool) bool {
+	head := feet.above(1)
+	if !g.Class(feet).clear() || !g.Class(head).clear() || !supportsAt(g, feet.above(-1), unsafe) {
+		return false
+	}
+	if unsafe {
+		return true
 	}
 	feetLava, _ := neighboringFluids(g, feet)
 	headLava, _ := neighboringFluids(g, head)

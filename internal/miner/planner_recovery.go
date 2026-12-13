@@ -30,7 +30,7 @@ func terrainFailure(g *pathGrid) PlanFailure {
 // maxRadius). Each band receives a share of the remaining MaxExpansions.
 // Unspent expansions carry forward, and the first successful band wins.
 func PlanOresBounded(g Grid, start, startDir Pos, ores []Pos, maxRadius int, o Options) PlanOutcome {
-	if maxRadius <= 0 || !validOptions(o) || start.Y < o.MinY || start.Y > o.MaxY || !Standable(g, start) {
+	if maxRadius <= 0 || !validOptions(o) || start.Y < o.MinY || start.Y > o.MaxY || !StandableWith(g, start, o.Unsafe) {
 		return PlanOutcome{Failure: PlanInvalidStart}
 	}
 	var bands [3][]Pos

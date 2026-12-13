@@ -132,6 +132,50 @@
               </select></label>
             </span>
           </div>
+          <div class="task" id="task-area">
+            <span class="task-name">Area Mine</span>
+            <span id="area-line" class="task-state">None selected</span>
+            <span class="task-btns">
+              <select id="area-mode" class="sel sm" aria-label="Area mining method">
+                <option value="top">Top → Bottom</option>
+                <option value="side">Side → Side</option>
+                <option value="nearest">Nearest First</option>
+                <option value="bottom">Bottom → Top</option>
+                <option value="perimeter">Outside → In</option>
+              </select>
+              <label class="fl" title="Ignore lava, water, gravel, and unknown chunk-edge blocks"><input id="area-unsafe" type="checkbox"> Unsafe</label>
+              <button class="btn sm" type="button" data-cmd=".miner area select" title="Tap two opposite corner blocks in game">Tap 2 Corners</button>
+              <button class="btn sm" type="button" data-cmd=".miner area pos1" title="Set corner 1 at your current position">Pos 1 Here</button>
+              <button class="btn sm" type="button" data-cmd=".miner area pos2" title="Set corner 2 at your current position">Pos 2 Here</button>
+              <button class="btn sm" type="button" data-cmd=".miner area chunk" title="Select the 16×16 chunk you are standing in">This Chunk</button>
+              <button id="area-start" class="btn sm primary when-idle" type="button" aria-label="Start area mining">Start</button>
+              <button class="btn sm danger when-running" type="button" data-cmd=".miner area stop" aria-label="Stop area mining">Stop</button>
+              <button class="btn sm" type="button" data-cmd=".miner area clear" title="Clear the selected box">Clear</button>
+            </span>
+          </div>
+          <div class="task" id="task-place">
+            <span class="task-name">Auto Place</span>
+            <span id="place-line" class="task-state">None selected</span>
+            <span class="task-btns">
+              <select id="place-mode" class="sel sm" aria-label="Auto place method">
+                <option value="bottom">Bottom → Top (Wall)</option>
+                <option value="side">Side → Side</option>
+                <option value="nearest">Nearest First (Floor)</option>
+                <option value="top">Top → Bottom</option>
+                <option value="hollow">Hollow Walls</option>
+                <option value="brush">Floor Brush</option>
+              </select>
+              <button class="btn sm" type="button" data-cmd=".place select" title="Tap two opposite corner blocks in game">Tap 2 Corners</button>
+              <button class="btn sm" type="button" data-cmd=".place pos1" title="Set corner 1 at your current position">Pos 1 Here</button>
+              <button class="btn sm" type="button" data-cmd=".place pos2" title="Set corner 2 at your current position">Pos 2 Here</button>
+              <button class="btn sm" type="button" data-cmd=".place wall 16 4" title="Select a 16-long, 4-high wall in front of you">Wall 16×4</button>
+              <button class="btn sm" type="button" data-cmd=".place floor 16 16" title="Select a 16×16 floor beneath your feet">Floor 16×16</button>
+              <button class="btn sm" type="button" data-cmd=".place chunk" title="Select the 16×16 chunk floor beneath your feet">Chunk Floor</button>
+              <button id="place-start" class="btn sm primary when-idle" type="button" aria-label="Start auto placing">Start</button>
+              <button class="btn sm danger when-running" type="button" data-cmd=".place stop" aria-label="Stop auto placing">Stop</button>
+              <button class="btn sm" type="button" data-cmd=".place clear" title="Clear the selected placement area">Clear</button>
+            </span>
+          </div>
           <div class="task" id="task-tunnel">
             <span class="task-name">Tunnel</span>
             <span id="tunnel-line" class="task-state">Idle</span>
@@ -602,7 +646,7 @@
             <dt>Navigation</dt>
             <dd><code class="cmd">.hud</code> · <code class="cmd">.wp add home</code> · <code class="cmd">.wp near</code> · <code class="cmd">.wp select home</code> · <code class="cmd">.death</code> · <code class="cmd">.find diamond</code> · <code class="cmd">.goto 0 64 0</code> · <code class="cmd">.nudge forward 3</code></dd>
             <dt>Automation</dt>
-            <dd><code class="cmd">.miner start</code> · <code class="cmd">.miner status</code> · <code class="cmd">.autotunnel start facing</code> · <code class="cmd">.macro list</code> · <code class="cmd">.players</code> · <code class="cmd">.seen Steve</code> · <code class="cmd">.mute Steve</code></dd>
+            <dd><code class="cmd">.miner start</code> · <code class="cmd">.miner area select</code> · <code class="cmd">.miner area chunk</code> · <code class="cmd">.miner area start side</code> · <code class="cmd">.place select</code> · <code class="cmd">.place wall 16 4</code> · <code class="cmd">.place floor 16 16</code> · <code class="cmd">.place start brush</code> · <code class="cmd">.miner status</code> · <code class="cmd">.autotunnel start facing</code> · <code class="cmd">.macro list</code> · <code class="cmd">.players</code> · <code class="cmd">.seen Steve</code> · <code class="cmd">.mute Steve</code></dd>
             <dt>Emergency</dt>
             <dd><code class="cmd">.panic</code> everything off · <code class="cmd">/example:menu</code> Realm add-on menu</dd>
           </dl>

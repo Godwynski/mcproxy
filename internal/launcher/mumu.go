@@ -34,6 +34,9 @@ type MuMu struct {
 	RelayPath string
 	run       func(context.Context, ...string) ([]byte, error)
 
+	serialMu     sync.RWMutex
+	activeSerial string
+
 	bridgeMu       sync.Mutex
 	bridgeOp       *bridgeOperation
 	bridgePort     int
@@ -50,6 +53,30 @@ type MuMu struct {
 	keys        keyShell
 }
 
+// defaultMuMuSerials lists MuMu Player 12 ADB loopback ports for instances 0..3 (16384 + 32*n).
+var defaultMuMuSerials = []string{
+	"127.0.0.1:16384",
+	"127.0.0.1:16416",
+	"127.0.0.1:16448",
+	"127.0.0.1:16480",
+}
+
+func (m *MuMu) serial() string {
+	m.serialMu.RLock()
+	active := m.activeSerial
+	m.serialMu.RUnlock()
+	if active != "" {
+		return active
+	}
+	return m.Serial
+}
+
+func (m *MuMu) setActiveSerial(serial string) {
+	m.serialMu.Lock()
+	m.activeSerial = serial
+	m.serialMu.Unlock()
+}
+
 func (m *MuMu) call(ctx context.Context, args ...string) ([]byte, error) {
 	if m.run != nil {
 		return m.run(ctx, args...)
@@ -58,24 +85,82 @@ func (m *MuMu) call(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 func (m *MuMu) adb(ctx context.Context, args ...string) ([]byte, error) {
-	return m.call(ctx, append([]string{"-s", m.Serial}, args...)...)
+	return m.call(ctx, append([]string{"-s", m.serial()}, args...)...)
 }
 
 func (m *MuMu) connect(ctx context.Context) error {
-	ready := func() bool {
-		out, err := m.adb(ctx, "get-state")
+	ready := func(serial string) bool {
+		if serial == "" {
+			return false
+		}
+		out, err := m.call(ctx, "-s", serial, "get-state")
 		return err == nil && strings.TrimSpace(string(out)) == "device"
 	}
-	if ready() {
+	cur := strings.TrimSpace(m.serial())
+	if ready(cur) {
 		return nil
 	}
-	if strings.HasPrefix(m.Serial, "127.0.0.1:") {
-		_, _ = m.call(ctx, "connect", m.Serial)
-		if ready() {
+	cfg := strings.TrimSpace(m.Serial)
+	if cfg != "" && cfg != cur && ready(cfg) {
+		m.setActiveSerial(cfg)
+		return nil
+	}
+	if strings.HasPrefix(cfg, "127.0.0.1:") {
+		_, _ = m.call(ctx, "connect", cfg)
+		if ready(cfg) {
+			m.setActiveSerial(cfg)
 			return nil
+		}
+		tried := map[string]bool{cfg: true, cur: true}
+		if out, err := m.call(ctx, "devices"); err == nil {
+			for _, cand := range parseOnlineADBDevices(out) {
+				if tried[cand] {
+					continue
+				}
+				tried[cand] = true
+				if ready(cand) {
+					m.setActiveSerial(cand)
+					return nil
+				}
+			}
+		}
+		for _, cand := range defaultMuMuSerials {
+			if tried[cand] {
+				continue
+			}
+			tried[cand] = true
+			_, _ = m.call(ctx, "connect", cand)
+			if ready(cand) {
+				m.setActiveSerial(cand)
+				return nil
+			}
 		}
 	}
 	return errors.New("Start MuMu, then try again. Check that ADB is enabled if it is already open.")
+}
+
+func parseOnlineADBDevices(out []byte) []string {
+	var loopback, emulators, other []string
+	for line := range strings.SplitSeq(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[1] != "device" {
+			continue
+		}
+		serial := fields[0]
+		switch {
+		case strings.HasPrefix(serial, "127.0.0.1:"):
+			loopback = append(loopback, serial)
+		case strings.HasPrefix(serial, "emulator-"):
+			emulators = append(emulators, serial)
+		default:
+			other = append(other, serial)
+		}
+	}
+	res := make([]string, 0, len(loopback)+len(emulators)+len(other))
+	res = append(res, loopback...)
+	res = append(res, emulators...)
+	res = append(res, other...)
+	return res
 }
 
 func (m *MuMu) probeBridge(ctx context.Context, port int) BridgeHealth {

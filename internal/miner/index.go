@@ -32,6 +32,27 @@ func (i *OreIndex) MaxY(skip func(Pos) bool) (int32, bool) {
 	return top, found
 }
 
+// MinY returns the lowest Y among cells that skip does not exclude.
+func (i *OreIndex) MinY(skip func(Pos) bool) (int32, bool) {
+	var bot int32
+	found := false
+	for p := range i.cells {
+		if (skip == nil || !skip(p)) && (!found || p.Y < bot) {
+			bot, found = p.Y, true
+		}
+	}
+	return bot, found
+}
+
+// ForEach invokes fn for every indexed cell that skip does not exclude.
+func (i *OreIndex) ForEach(skip func(Pos) bool, fn func(Pos)) {
+	for p := range i.cells {
+		if skip == nil || !skip(p) {
+			fn(p)
+		}
+	}
+}
+
 func comparePos(a, b Pos) int {
 	if n := cmp.Compare(a.X, b.X); n != 0 {
 		return n
