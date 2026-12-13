@@ -8,8 +8,10 @@ type Options struct {
 	AllowStepUp                              bool
 	MinY, MaxY                               int32
 	WalkTicks                                int
-	HeuristicWeight                          float64 // Zero uses 1.0. Values above 1 trade optimality for search speed.
-	HorizontalHeuristic                      bool    // Use only horizontal travel cost as a benchmark baseline.
+	HeuristicWeight     float64 // Zero uses 1.0. Values above 1 trade optimality for search speed.
+	HorizontalHeuristic bool    // Use only horizontal travel cost as a benchmark baseline.
+	Unsafe              bool    // Permit digging next to fluids, under falling blocks, and along unknown edges.
+	ReachBelow          int32   // Extra cells below each target ore to treat as reachable standing goals (e.g. 4 for ceiling blocks).
 }
 
 func DefaultOptions() Options {
@@ -46,9 +48,11 @@ func PlanToOres(g Grid, start, startDir Pos, ores []Pos, o Options) (Plan, bool)
 }
 
 func oreGoals(ores []Pos, o Options) map[Pos]Pos {
-	goals := make(map[Pos]Pos, len(ores))
+	maxDrop := max(int32(1), o.ReachBelow)
+	goals := make(map[Pos]Pos, len(ores)*2)
 	for _, ore := range ores {
-		for _, feet := range [...]Pos{ore, ore.above(-1)} {
+		for dy := int32(0); dy <= maxDrop; dy++ {
+			feet := ore.above(-dy)
 			if feet.Y >= o.MinY && feet.Y <= o.MaxY {
 				if _, exists := goals[feet]; !exists {
 					goals[feet] = ore
@@ -187,7 +191,7 @@ func validOptions(o Options) bool {
 }
 
 func searchOutcome(g Grid, start, startDir Pos, goals map[Pos]Pos, o Options, frontier func(Pos) (int, bool)) PlanOutcome {
-	if !validOptions(o) || start.Y < o.MinY || start.Y > o.MaxY || !Standable(g, start) {
+	if !validOptions(o) || start.Y < o.MinY || start.Y > o.MaxY || !StandableWith(g, start, o.Unsafe) {
 		return PlanOutcome{Failure: PlanInvalidStart}
 	}
 	if o.HeuristicWeight == 0 {
@@ -197,7 +201,7 @@ func searchOutcome(g Grid, start, startDir Pos, goals map[Pos]Pos, o Options, fr
 		return PlanOutcome{Plan: Plan{Target: target}}
 	}
 	view := pathGrid{Grid: g, dug: make(map[uint64]struct{}), neighbors: make(map[uint64]neighborSafety)}
-	bounds := goalBounds(&view, goals)
+	bounds := goalBounds(&view, goals, o)
 	if frontier == nil && len(bounds) == 0 {
 		return PlanOutcome{Failure: terrainFailure(&view)}
 	}
@@ -296,20 +300,31 @@ type goalBound struct {
 	breakTicks [2]int
 }
 
-func goalBounds(g *pathGrid, goals map[Pos]Pos) []goalBound {
+func goalBounds(g *pathGrid, goals map[Pos]Pos, o Options) []goalBound {
 	bounds := make([]goalBound, 0, len(goals))
 nextGoal:
-	for feet := range goals {
-		if !g.Grid.Class(feet.above(-1)).supports() {
+	for feet, target := range goals {
+		if !supportsAt(g.Grid, feet.above(-1), o.Unsafe) {
 			g.blockedByUnknown = g.blockedByUnknown || g.Grid.Class(feet.above(-1)) == Unknown
 			continue
 		}
+		// Reach-below standing cells (2+ blocks below target) must already be open air so
+		// the miner never digs tunnels below a box's floor just to stand under a solid pile.
+		reachBelow := target.Y-feet.Y >= 2
 		bound := goalBound{feet: feet}
 		for dy := range bound.breakTicks {
 			p := feet.above(int32(dy))
-			class, neighbors := g.Grid.Class(p), g.nearby(p)
-			if neighbors.lava || (!class.clear() && (!class.breakable() || neighbors.unknown || neighbors.water)) {
-				g.blockedByUnknown = g.blockedByUnknown || class == Unknown || neighbors.unknown
+			class := g.Grid.Class(p)
+			if reachBelow && !class.clear() {
+				continue nextGoal
+			}
+			if !o.Unsafe {
+				neighbors := g.nearby(p)
+				if neighbors.lava || (!class.clear() && (!class.breakable() || neighbors.unknown || neighbors.water)) {
+					g.blockedByUnknown = g.blockedByUnknown || class == Unknown || neighbors.unknown
+					continue nextGoal
+				}
+			} else if !class.clear() && !class.breakable() {
 				continue nextGoal
 			}
 			if class.breakable() {
@@ -363,7 +378,7 @@ func estimate(p Pos, e edge, goals []goalBound, dug map[uint64]struct{}, o Optio
 
 func move(g *pathGrid, from, to Pos, kind StepKind, o Options) (edge, int, bool) {
 	e := edge{kind: kind}
-	if !g.Class(to.above(-1)).supports() {
+	if !supportsAt(g, to.above(-1), o.Unsafe) {
 		g.blockedByUnknown = g.blockedByUnknown || g.Class(to.above(-1)) == Unknown
 		return e, 0, false
 	}
@@ -382,16 +397,20 @@ func move(g *pathGrid, from, to Pos, kind StepKind, o Options) (edge, int, bool)
 	nearWater := false
 	for _, p := range cells[:count] {
 		class := g.Class(p)
-		if !class.clear() && (!class.breakable() || g.Class(p.above(1)) == Falling) {
-			g.blockedByUnknown = g.blockedByUnknown || class == Unknown
+		if !o.Unsafe {
+			if !class.clear() && (!class.breakable() || g.Class(p.above(1)) == Falling) {
+				g.blockedByUnknown = g.blockedByUnknown || class == Unknown
+				return e, 0, false
+			}
+			neighbors := g.nearby(p)
+			if neighbors.lava || (!class.clear() && (neighbors.water || neighbors.unknown)) {
+				g.blockedByUnknown = g.blockedByUnknown || neighbors.unknown
+				return e, 0, false
+			}
+			nearWater = nearWater || neighbors.water
+		} else if !class.clear() && !class.breakable() {
 			return e, 0, false
 		}
-		neighbors := g.nearby(p)
-		if neighbors.lava || (!class.clear() && (neighbors.water || neighbors.unknown)) {
-			g.blockedByUnknown = g.blockedByUnknown || neighbors.unknown
-			return e, 0, false
-		}
-		nearWater = nearWater || neighbors.water
 		if class.breakable() {
 			ticks := g.BreakTicks(p)
 			if ticks < 0 {

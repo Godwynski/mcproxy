@@ -359,3 +359,63 @@ func TestMuMuOpenColdAndLauncherPlayColdStart(t *testing.T) {
 		})
 	}
 }
+
+func TestMuMuAutoDiscoversOnlineDevice(t *testing.T) {
+	t.Run("from adb devices", func(t *testing.T) {
+		var seenSerials []string
+		m := &MuMu{Serial: "127.0.0.1:16416", run: func(_ context.Context, args ...string) ([]byte, error) {
+			if slices.Equal(args, []string{"devices"}) {
+				return []byte("List of devices attached\nemulator-5554\tdevice\n127.0.0.1:16384\tdevice\n"), nil
+			}
+			if len(args) >= 3 && args[0] == "-s" {
+				serial, cmd := args[1], strings.Join(args[2:], " ")
+				if serial == "127.0.0.1:16384" {
+					seenSerials = append(seenSerials, serial+":"+cmd)
+					switch {
+					case cmd == "get-state":
+						return []byte("device\n"), nil
+					case cmd == "reverse --list":
+						return []byte("host-1 tcp:19135 tcp:19135\n"), nil
+					case strings.Contains(cmd, "pidof"):
+						return []byte("/data/local/tmp/mumu-relay\n-listen\n127.0.0.1:19135\n-to\n10.0.2.2:19135\n"), nil
+					}
+				}
+				return nil, errors.New("device offline")
+			}
+			return nil, errors.New("connect failed")
+		}}
+		h := m.Health(t.Context(), 19135)
+		if h.Status != "healthy" || !h.ADBConnected || !h.TCPReverse || !h.UDPRelay {
+			t.Fatalf("unexpected health after discovery: %+v", h)
+		}
+		if got := m.serial(); got != "127.0.0.1:16384" {
+			t.Fatalf("active serial = %q, want 127.0.0.1:16384", got)
+		}
+		if len(seenSerials) < 3 {
+			t.Fatalf("expected bridge commands on discovered serial, got %v", seenSerials)
+		}
+	})
+
+	t.Run("connect fallback port", func(t *testing.T) {
+		connected := false
+		m := &MuMu{Serial: "127.0.0.1:16416", run: func(_ context.Context, args ...string) ([]byte, error) {
+			if slices.Equal(args, []string{"devices"}) {
+				return []byte("List of devices attached\n"), nil
+			}
+			if slices.Equal(args, []string{"connect", "127.0.0.1:16384"}) {
+				connected = true
+				return []byte("connected to 127.0.0.1:16384\n"), nil
+			}
+			if slices.Equal(args, []string{"-s", "127.0.0.1:16384", "get-state"}) && connected {
+				return []byte("device\n"), nil
+			}
+			return nil, errors.New("offline")
+		}}
+		if err := m.connect(t.Context()); err != nil {
+			t.Fatalf("connect failed: %v", err)
+		}
+		if got := m.serial(); got != "127.0.0.1:16384" {
+			t.Fatalf("active serial = %q, want 127.0.0.1:16384", got)
+		}
+	})
+}

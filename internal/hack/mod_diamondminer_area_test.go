@@ -242,3 +242,248 @@ func TestPosFromVec3KeepsFeetOnWholeBlocks(t *testing.T) {
 		t.Errorf("negative coordinates floor to %+v", got)
 	}
 }
+
+func TestMinerAreaModeNearest(t *testing.T) {
+	env := newMinerTestEnv(t, miner.Pos{X: 0, Y: 0, Z: 0}, true)
+	env.fillBox(-6, -4, -6, 10, -1, 10, "minecraft:stone")
+	env.fillBox(-6, 0, -6, 10, 8, 10, "minecraft:air")
+	env.fillBox(2, 0, 0, 4, 2, 2, "minecraft:dirt") // 3×3×3 pile next to player at (0,0,0), eye y=1.62
+	_, _ = env.mgr.Command(".miner area pos1 2 0 0")
+	_, _ = env.mgr.Command(".miner area pos2 4 2 2")
+	_, _ = env.mgr.Command(".miner area start nearest")
+	env.runArea(t, 2500)
+
+	if got := env.lastSaid(); !strings.Contains(got, "area cleared (27 blocks mined)") {
+		t.Fatalf("finish message = %q", got)
+	}
+	// Eye is at (0.5, 1.62, 0.5); closest block in [2..4, 0..2, 0..2] is (2, 1, 0) (not y=2 like top mode).
+	if len(env.broken) == 0 || env.broken[0] != (miner.Pos{X: 2, Y: 1, Z: 0}) {
+		t.Fatalf("first break = %+v, want nearest block (2,1,0)", env.broken[0])
+	}
+}
+
+func TestMinerAreaModeSideAndSkipsLavaSlice(t *testing.T) {
+	env := newMinerTestEnv(t, miner.Pos{X: 0, Y: 0, Z: 0}, true)
+	env.fillBox(-6, -4, -6, 12, -1, 12, "minecraft:stone")
+	env.fillBox(-6, 0, -6, 12, 8, 12, "minecraft:air")
+	// 5×2×3 box wider along X; player stands on the min-X side so sweep goes X=2 -> X=6.
+	env.fillBox(2, 0, 0, 6, 1, 2, "minecraft:dirt")
+	env.setBlock(miner.Pos{X: 2, Y: 0, Z: 3}, "minecraft:lava") // makes (2,0,2) unsafe in slice 0
+	_, _ = env.mgr.Command(".miner area pos1 2 0 0")
+	_, _ = env.mgr.Command(".miner area pos2 6 1 2")
+	_, _ = env.mgr.Command(".miner area start side")
+	env.runArea(t, 5000)
+
+	if got := env.lastSaid(); !strings.Contains(got, "1 blocks left") {
+		t.Fatalf("finish message = %q", got)
+	}
+	if len(env.broken) == 0 || env.broken[0].X != 2 {
+		t.Fatalf("first break = %+v, want near side slice X=2", env.broken[0])
+	}
+	// Far slice (X=6) must not be mined before the first slice (X=2) starts clearing.
+	for i := 0; i < min(4, len(env.broken)); i++ {
+		if env.broken[i].X >= 5 {
+			t.Fatalf("broke far slice %+v at index %d before clearing near slices", env.broken[i], i)
+		}
+	}
+	// Unsafe cell left untouched; all 29 other cells cleared.
+	if env.isAir(miner.Pos{X: 2, Y: 0, Z: 2}) {
+		t.Fatal("block next to lava was mined")
+	}
+	for x := int32(2); x <= 6; x++ {
+		for y := int32(0); y <= 1; y++ {
+			for z := int32(0); z <= 2; z++ {
+				p := miner.Pos{X: x, Y: y, Z: z}
+				if p == (miner.Pos{X: 2, Y: 0, Z: 2}) {
+					continue
+				}
+				if !env.isAir(p) {
+					t.Fatalf("safe cell %+v still %s", p, env.block(p))
+				}
+			}
+		}
+	}
+}
+
+func TestMinerAreaModeBottom(t *testing.T) {
+	env := newMinerTestEnv(t, miner.Pos{X: 0, Y: 0, Z: 0}, true)
+	env.fillBox(-6, -4, -6, 10, -1, 10, "minecraft:stone")
+	env.fillBox(-6, 0, -6, 10, 8, 10, "minecraft:air")
+	env.fillBox(2, 0, 0, 4, 2, 2, "minecraft:dirt")
+	_, _ = env.mgr.Command(".miner area pos1 2 0 0")
+	_, _ = env.mgr.Command(".miner area pos2 4 2 2")
+	_, _ = env.mgr.Command(".miner area start bottom")
+	env.runArea(t, 2500)
+
+	if got := env.lastSaid(); !strings.Contains(got, "area cleared (27 blocks mined)") {
+		t.Fatalf("finish message = %q", got)
+	}
+	if len(env.broken) == 0 || env.broken[0].Y != 0 {
+		t.Fatalf("first break = %+v, want bottom layer Y=0", env.broken[0])
+	}
+}
+
+func TestMinerAreaModePerimeter(t *testing.T) {
+	env := newMinerTestEnv(t, miner.Pos{X: 0, Y: 0, Z: 0}, true)
+	env.fillBox(-6, -4, -6, 12, -1, 12, "minecraft:stone")
+	env.fillBox(-6, 0, -6, 12, 8, 12, "minecraft:air")
+	env.fillBox(2, 0, 0, 6, 1, 4, "minecraft:dirt") // 5×2×5 box; core is (4,*,2) with ringDepth=2
+	_, _ = env.mgr.Command(".miner area pos1 2 0 0")
+	_, _ = env.mgr.Command(".miner area pos2 6 1 4")
+	_, _ = env.mgr.Command(".miner area start perimeter")
+	env.runArea(t, 6000)
+
+	if got := env.lastSaid(); !strings.Contains(got, "area cleared (50 blocks mined)") {
+		t.Fatalf("finish message = %q", got)
+	}
+	// First broken block must lie on the outer ring (ringDepth == 0).
+	if got := env.mod.area.ringDepth(env.broken[0]); got != 0 {
+		t.Fatalf("first break %+v had ringDepth=%d, want 0 (outer perimeter)", env.broken[0], got)
+	}
+	// Core (4,*,2) must be broken after outer-ring blocks have started clearing.
+	coreIdx := -1
+	for i, p := range env.broken {
+		if p.X == 4 && p.Z == 2 {
+			coreIdx = i
+			break
+		}
+	}
+	if coreIdx < 8 {
+		t.Fatalf("core block broken too early at index %d (first 10: %+v)", coreIdx, env.broken[:min(10, len(env.broken))])
+	}
+}
+
+func (e *minerTestEnv) setFeet(p miner.Pos) {
+	e.feet = p
+	e.w.Self.Pos = mgl32.Vec3{float32(p.X) + 0.5, float32(p.Y) + EyeHeight, float32(p.Z) + 0.5}
+}
+
+func TestMinerAreaShortcutsModesAndLiveState(t *testing.T) {
+	env := newMinerTestEnv(t, miner.Pos{X: -3, Y: 20, Z: 17}, true)
+	env.fillBox(-20, 0, 10, 5, 25, 35, "minecraft:stone")
+
+	// pos1 / pos2 with no args use feet position.
+	_, _ = env.mgr.Command(".miner area pos1")
+	if st := env.mgr.LiveState(); !strings.Contains(st.Area, "Corner 1 (-3 20 17)") || st.AreaActive {
+		t.Fatalf("LiveState after pos1 = %+v", st)
+	}
+	env.setFeet(miner.Pos{X: 0, Y: 18, Z: 19})
+	_, _ = env.mgr.Command(".miner area pos2")
+	if !env.mod.area.set || env.mod.area.min != (miner.Pos{X: -3, Y: 18, Z: 17}) || env.mod.area.max != (miner.Pos{X: 0, Y: 20, Z: 19}) {
+		t.Fatalf("pos1/pos2 here box = %+v", env.mod.area)
+	}
+
+	// chunk selection aligns negative X and positive Z to exact 16×16 chunk boundaries.
+	env.setFeet(miner.Pos{X: -3, Y: 20, Z: 17})
+	_, _ = env.mgr.Command(".miner area chunk")
+	if env.mod.area.min != (miner.Pos{X: -16, Y: 5, Z: 16}) || env.mod.area.max != (miner.Pos{X: -1, Y: 23, Z: 31}) {
+		t.Fatalf("default chunk box = min %+v max %+v", env.mod.area.min, env.mod.area.max)
+	}
+	_, _ = env.mgr.Command(".miner area chunk -58 64")
+	if env.mod.area.min.Y != -58 || env.mod.area.max.Y != 64 || env.mod.area.volume() != 16*123*16 {
+		t.Fatalf("custom Y chunk box = min %+v max %+v vol=%d", env.mod.area.min, env.mod.area.max, env.mod.area.volume())
+	}
+
+	// mode aliases and validation.
+	for in, want := range map[string]string{
+		"side-to-side": "side",
+		"closest":      "nearest",
+		"bottom-up":    "bottom",
+		"outside-in":   "perimeter",
+		"top-down":     "top",
+	} {
+		_, _ = env.mgr.Command(".miner area mode " + in)
+		if got := env.mod.currentAreaMode(); got != want {
+			t.Fatalf("mode %q -> %q, want %q", in, got, want)
+		}
+	}
+	_, _ = env.mgr.Command(".miner area mode bogus")
+	if !strings.Contains(env.lastSaid(), "unknown method") {
+		t.Fatalf("bogus mode response = %q", env.lastSaid())
+	}
+
+	// start + LiveState AreaActive + stop keeps selection.
+	_, _ = env.mgr.Command(".miner area pos1 -3 20 17")
+	_, _ = env.mgr.Command(".miner area pos2 -2 20 18")
+	_, _ = env.mgr.Command(".miner area start side")
+	if st := env.mgr.LiveState(); !st.AreaActive || !strings.Contains(st.Area, "side to side") {
+		t.Fatalf("LiveState while active = %+v", st)
+	}
+	_, _ = env.mgr.Command(".miner area stop")
+	if env.mod.Enabled() || env.mod.area.active || !env.mod.area.set {
+		t.Fatalf("stop should disable miner and keep selection: enabled=%v area=%+v", env.mod.Enabled(), env.mod.area)
+	}
+	if st := env.mgr.LiveState(); st.AreaActive || !strings.Contains(st.Area, "Selected 2×1×2") {
+		t.Fatalf("LiveState after stop = %+v", st)
+	}
+}
+
+func TestMinerAreaIgnoresFullInventoryAndUsesShovel(t *testing.T) {
+	env := newMinerTestEnv(t, miner.Pos{X: 0, Y: 0, Z: 0}, true)
+	env.w.ItemNames[70] = "minecraft:diamond_shovel"
+	env.w.ItemNames[71] = "minecraft:emerald"
+	env.w.Inventory[2] = item(70, 1) // diamond_shovel on hotbar
+	// Fill every remaining slot (0..35) with non-junk emeralds so FreeSlots() == 0.
+	for i := 0; i < 36; i++ {
+		if env.w.Inventory[i].Stack.Count == 0 {
+			env.w.Inventory[i] = item(71, 64)
+		}
+	}
+	if free := env.w.FreeSlots(); free != 0 {
+		t.Fatalf("FreeSlots = %d, want 0", free)
+	}
+
+	env.fillBox(-6, -4, -6, 10, -1, 10, "minecraft:stone")
+	env.fillBox(-6, 0, -6, 10, 8, 10, "minecraft:air")
+	env.fillBox(2, 0, 0, 3, 1, 1, "minecraft:dirt") // 2×2×2 dirt pile
+	_, _ = env.mgr.Command(".miner area pos1 2 0 0")
+	_, _ = env.mgr.Command(".miner area pos2 3 1 1")
+	_, _ = env.mgr.Command(".miner area start")
+	env.runArea(t, 1500)
+
+	if got := env.lastSaid(); !strings.Contains(got, "area cleared (8 blocks mined)") {
+		t.Fatalf("finish message = %q (should ignore full inventory)", got)
+	}
+	if env.w.Self.HeldSlot != 2 {
+		t.Fatalf("expected Area Mine to equip shovel (slot 2) for dirt, got HeldSlot=%d", env.w.Self.HeldSlot)
+	}
+}
+
+func TestMinerAreaUnsafeClearsLavaWaterAndGravel(t *testing.T) {
+	env := newMinerTestEnv(t, miner.Pos{X: 0, Y: 0, Z: 0}, true)
+	env.fillBox(-6, -4, -6, 10, -1, 10, "minecraft:stone")
+	env.fillBox(-6, 0, -6, 10, 8, 10, "minecraft:air")
+	// 3×2×2 box with lava next to one side, water on another, and gravel on top.
+	env.fillBox(2, 0, 0, 4, 0, 1, "minecraft:stone")
+	env.fillBox(2, 1, 0, 4, 1, 1, "minecraft:gravel")
+	env.setBlock(miner.Pos{X: 5, Y: 0, Z: 0}, "minecraft:lava")
+	env.setBlock(miner.Pos{X: 5, Y: 0, Z: 1}, "minecraft:water")
+
+	_, _ = env.mgr.Command(".miner area pos1 2 0 0")
+	_, _ = env.mgr.Command(".miner area pos2 4 1 1")
+	_, _ = env.mgr.Command(".miner area unsafe on")
+	_, _ = env.mgr.Command(".miner area start nearest")
+	env.runArea(t, 3000)
+
+	if got := env.lastSaid(); !strings.Contains(got, "area cleared (12 blocks mined)") {
+		t.Fatalf("unsafe area finish = %q, want 12 blocks mined", got)
+	}
+}
+
+func TestMinerAreaClearsFloatingCeilingBlocksAndWalksOnGravel(t *testing.T) {
+	env := newMinerTestEnv(t, miner.Pos{X: 0, Y: 0, Z: 0}, true)
+	env.fillBox(-4, -4, -4, 12, -2, 8, "minecraft:stone")
+	env.fillBox(-4, -1, -4, 12, -1, 8, "minecraft:gravel") // grounded gravel floor!
+	env.fillBox(-4, 0, -4, 12, 8, 8, "minecraft:air")
+	// Floating ceiling blocks at Y=4, far away at X=6..8 (with pure air beneath at Y=0..3).
+	env.fillBox(6, 4, 0, 8, 4, 2, "minecraft:stone")
+
+	_, _ = env.mgr.Command(".miner area pos1 6 0 0")
+	_, _ = env.mgr.Command(".miner area pos2 8 4 2")
+	_, _ = env.mgr.Command(".miner area start top")
+	env.runArea(t, 4000)
+
+	if got := env.lastSaid(); !strings.Contains(got, "area cleared (9 blocks mined)") {
+		t.Fatalf("floating ceiling finish = %q, want all 9 ceiling blocks cleared", got)
+	}
+}

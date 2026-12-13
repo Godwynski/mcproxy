@@ -57,7 +57,7 @@ func (e *Entity) IsLiving() bool {
 
 var hostileTypes = setOf("zombie", "husk", "drowned", "skeleton", "stray", "bogged", "creeper", "spider",
 	"cave_spider", "enderman", "witch", "slime", "magma_cube", "blaze", "ghast", "wither_skeleton",
-	"zombie_pigman", "zombified_piglin", "piglin_brute", "hoglin", "zoglin", "phantom", "pillager",
+	"piglin_brute", "hoglin", "zoglin", "phantom", "pillager",
 	"vindicator", "evocation_illager", "ravager", "vex", "guardian", "elder_guardian", "shulker",
 	"silverfish", "endermite", "warden", "breeze", "creaking", "zombie_villager", "zombie_villager_v2",
 	"wither", "ender_dragon", "piglin")
@@ -90,6 +90,7 @@ const (
 	slotBorrowMiner
 	slotBorrowAutoTunnel
 	slotBorrowAutoBuilder
+	slotBorrowAutoPlacer
 )
 
 type breakOwner uint8
@@ -243,6 +244,10 @@ type World struct {
 	Inventory []protocol.ItemInstance
 	Offhand   protocol.ItemInstance
 	Armour    []protocol.ItemInstance // helmet, chest, legs, boots
+	// Client-initiated ItemStackRequest tracking (world_inventory.go).
+	cursor            protocol.ItemInstance
+	pendingStackReqs  map[int32][]stackSlotUndo
+	pendingStackOrder []int32
 	// ItemNames maps item network IDs to names like "minecraft:totem_of_undying".
 	ItemNames map[int32]string
 	ItemIDs   map[string]int32
@@ -553,6 +558,8 @@ func (w *World) ObserveClient(pk packet.Packet) {
 		if p.EntityRuntimeID == w.Self.RuntimeID && p.WindowID == protocol.WindowIDInventory {
 			w.Self.HeldSlot = int(p.HotBarSlot)
 		}
+	case *packet.ItemStackRequest:
+		w.observeStackRequestClient(p)
 	case *packet.Text:
 		if p.TextType == packet.TextTypeChat {
 			if p.SourceName != "" && w.Self.Name == "" {
@@ -714,12 +721,14 @@ func (w *World) ObserveServer(pk packet.Packet) {
 			w.Self.Dead = false
 			w.Self.Health = 20
 			w.Self.clearModuleClaims()
+			w.clearPendingStackReqs()
 			clear(w.Effects)
 		}
 	case *packet.ChangeDimension:
 		w.Self.Dimension = p.Dimension
 		w.Self.Pos = p.Position
 		w.Self.clearModuleClaims()
+		w.clearPendingStackReqs()
 		w.Entities = map[uint64]*Entity{}
 		w.byUnique = map[int64]uint64{}
 	case *packet.UpdateAbilities:
@@ -737,6 +746,7 @@ func (w *World) ObserveServer(pk packet.Packet) {
 			for len(w.Inventory) < 36 {
 				w.Inventory = append(w.Inventory, protocol.ItemInstance{})
 			}
+			w.clearPendingStackReqs()
 		case protocol.WindowIDOffHand:
 			if len(p.Content) > 0 {
 				w.Offhand = p.Content[0]
@@ -789,5 +799,7 @@ func (w *World) ObserveServer(pk packet.Packet) {
 		if p.EntityRuntimeID == w.Self.RuntimeID && p.WindowID == protocol.WindowIDInventory {
 			w.Self.HeldSlot = int(p.HotBarSlot)
 		}
+	case *packet.ItemStackResponse:
+		w.observeStackResponseServer(p)
 	}
 }

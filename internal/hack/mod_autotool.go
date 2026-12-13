@@ -66,24 +66,28 @@ func (m *AutoTool) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet.P
 		if !ok || len(actions) == 0 {
 			return pk, false
 		}
-		var startPos protocol.BlockPos
-		hasStart, hasStop := false, false
+		var startPos, crackPos protocol.BlockPos
+		hasStart, hasCrack, hasStop := false, false, false
 		for _, act := range actions {
 			switch act.Action {
 			case protocol.PlayerActionStartBreak:
 				startPos, hasStart = act.BlockPos, true
+			case protocol.PlayerActionCrackBreak:
+				crackPos, hasCrack = act.BlockPos, true
 			case protocol.PlayerActionStopBreak, protocol.PlayerActionAbortBreak, protocol.PlayerActionPredictDestroyBlock:
 				hasStop = true
 			}
 		}
 		if hasStart {
 			m.switchForBlock(ctx, w, startPos)
+		} else if hasCrack {
+			m.switchForBlock(ctx, w, crackPos)
 		} else if hasStop {
 			m.maybeSwitchBack(ctx, w)
 		}
 	case *packet.PlayerAction:
 		switch p.ActionType {
-		case protocol.PlayerActionStartBreak:
+		case protocol.PlayerActionStartBreak, protocol.PlayerActionCrackBreak:
 			m.switchForBlock(ctx, w, p.BlockPosition)
 		case protocol.PlayerActionStopBreak, protocol.PlayerActionAbortBreak, protocol.PlayerActionPredictDestroyBlock:
 			m.maybeSwitchBack(ctx, w)
@@ -133,13 +137,30 @@ func (m *AutoTool) maybeSwitchBack(ctx Ctx, w *World) {
 }
 
 func bestHotbarTool(w *World, toolKinds []string) int {
+	return bestDurableHotbarTool(w, toolKinds, 0)
+}
+
+func bestDurableHotbarTool(w *World, toolKinds []string, minDur int) int {
 	limit := min(9, len(w.Inventory))
 	for _, kind := range toolKinds {
-		best, bestRank := -1, 0
+		best, bestRank, bestEff := -1, 0, -1
 		for i := 0; i < limit; i++ {
-			r := toolRank(w.ItemName(w.Inventory[i]), kind)
-			if r > bestRank || (r == bestRank && r > 0 && i == w.Self.HeldSlot) {
-				best, bestRank = i, r
+			it := w.Inventory[i]
+			r := toolRank(w.ItemName(it), kind)
+			if r <= 0 {
+				continue
+			}
+			if minDur > 0 {
+				if left, _, hasDur := itemDurabilityLeft(w, it); hasDur && left < minDur {
+					continue
+				}
+			}
+			eff := int(itemEnchants(it)[enchantEfficiency])
+			better := r > bestRank ||
+				(r == bestRank && eff > bestEff) ||
+				(r == bestRank && eff == bestEff && i == w.Self.HeldSlot)
+			if better {
+				best, bestRank, bestEff = i, r, eff
 			}
 		}
 		if best >= 0 {

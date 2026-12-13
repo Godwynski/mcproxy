@@ -411,7 +411,7 @@ func (m *DiamondMiner) supplies(ctx Ctx, w *World) bool {
 	if s.dropWait > 0 {
 		s.dropWait--
 	}
-	if !threatened && canMove && s.cooldown == 0 && s.dropWait == 0 && w.FreeSlots() <= minerJunkFreeSlots {
+	if !m.ignoringInventory() && !threatened && canMove && s.cooldown == 0 && s.dropWait == 0 && w.FreeSlots() <= minerJunkFreeSlots {
 		if src, dst, moveCount, ok := minerConsolidatePair(w); ok {
 			if m.consolidateStack(ctx, w, src, dst, moveCount) {
 				m.sv.recoveryReason = "consolidate-inv"
@@ -662,7 +662,7 @@ func (m *DiamondMiner) stagePick(ctx Ctx, w *World) bool {
 	if m.sup.cooldown > 0 {
 		return true // retry after a rejection, don't give up yet
 	}
-	slot, ok := minerPickIn(w, 9, 36, true, m.fortuneOnOre.Value, m.pickMinDurability())
+	slot, ok := minerPickIn(w, 9, 36, !m.area.active, m.fortuneOnOre.Value, m.pickMinDurability())
 	if !ok {
 		return false
 	}

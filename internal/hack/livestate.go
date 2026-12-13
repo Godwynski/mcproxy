@@ -24,9 +24,13 @@ type LiveState struct {
 	MoveSpeed float32    `json:"move_speed"` // server movement attribute; 0.1 = normal walking
 	Dead      bool       `json:"dead"`
 	Items     []LiveItem `json:"items"`
-	Miner     string     `json:"miner,omitempty"`
-	Tunnel    string     `json:"tunnel,omitempty"`
-	Moving    string     `json:"moving,omitempty"`
+	Miner        string     `json:"miner,omitempty"`
+	Area         string     `json:"area,omitempty"`
+	AreaActive   bool       `json:"area_active,omitempty"`
+	Placer       string     `json:"placer,omitempty"`
+	PlacerActive bool       `json:"placer_active,omitempty"`
+	Tunnel       string     `json:"tunnel,omitempty"`
+	Moving       string     `json:"moving,omitempty"`
 }
 
 // LiveState copies the player state under the manager lock.
@@ -50,11 +54,19 @@ func (m *Manager) liveStateLocked() LiveState {
 		}
 	}
 	if mod, ok := m.byID["diamondminer"]; ok {
-		if dm, ok := mod.(*DiamondMiner); ok && dm.Enabled() {
-			s.Miner = dm.statusLine(w)
-			if dm.pup != nil && dm.pup.engaged {
-				s.Moving = "miner " + dm.pup.liveStatus()
+		if dm, ok := mod.(*DiamondMiner); ok {
+			s.Area, s.AreaActive = dm.areaLiveSummary(w)
+			if dm.Enabled() {
+				s.Miner = dm.statusLine(w)
+				if dm.pup != nil && dm.pup.engaged {
+					s.Moving = "miner " + dm.pup.liveStatus()
+				}
 			}
+		}
+	}
+	if mod, ok := m.byID["autoplacer"]; ok {
+		if ap, ok := mod.(*AutoPlacer); ok {
+			s.Placer, s.PlacerActive = ap.liveSummary(w)
 		}
 	}
 	if mod, ok := m.byID["autotunnel"]; ok {

@@ -371,3 +371,36 @@ func TestAutoToolSwitchbackRespectsTreeChopAutoEatAndExternalSlotChange(t *testi
 		}
 	})
 }
+
+func TestAutoToolCrackBreakAndEfficiencyTiebreak(t *testing.T) {
+	w := autoToolTestWorld(map[protocol.BlockPos]string{
+		{1, 64, 0}: "minecraft:stone",
+		{2, 64, 0}: "minecraft:dirt",
+	})
+	w.Inventory[0] = item(1, 64) // cobblestone
+	w.Inventory[1] = item(6, 1)  // plain diamond_pickaxe
+	effPick := item(6, 1)
+	effPick.Stack.NBTData = map[string]any{"ench": []any{map[string]any{"id": int16(enchantEfficiency), "lvl": int16(5)}}}
+	w.Inventory[4] = effPick    // Efficiency V diamond_pickaxe
+	w.Inventory[5] = item(9, 1) // diamond_shovel
+	w.Self.HeldSlot = 0
+
+	m := NewManager(&fakeCtx{}, w, "", []Module{NewAutoTool()})
+	_ = m.SetEnabled("autotool", true)
+
+	// Start breaking stone: must pick Efficiency V diamond pickaxe (slot 4) over plain (slot 1).
+	m.HandleClient(startBreakAuthInput(protocol.BlockPos{1, 64, 0}, 1))
+	if w.Self.HeldSlot != 4 {
+		t.Fatalf("HeldSlot = %d, want 4 (Eff V diamond pickaxe)", w.Self.HeldSlot)
+	}
+
+	// Sweeping crosshair onto dirt sends CrackBreak: must switch to diamond shovel (slot 5).
+	crackIn := authInput(w.Self.Pos, 2, packet.InputFlagPerformBlockActions)
+	crackIn.BlockActions = protocol.Option([]protocol.PlayerBlockAction{
+		{Action: protocol.PlayerActionCrackBreak, BlockPos: protocol.BlockPos{2, 64, 0}, Face: 1},
+	})
+	m.HandleClient(crackIn)
+	if w.Self.HeldSlot != 5 {
+		t.Fatalf("after CrackBreak on dirt: HeldSlot = %d, want 5 (diamond shovel)", w.Self.HeldSlot)
+	}
+}

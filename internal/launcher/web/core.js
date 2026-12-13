@@ -162,6 +162,8 @@ const COMMANDS = [
   { cmd: ".cut", args: "[0-5000|now|off]", hint: "Arm packet cut / disconnect" },
   { cmd: ".dropcut", args: "", hint: "Drop-cut helper" },
   { cmd: ".autotunnel", args: "<start|stop|status> [debris] [dir] [len]", hint: "Nether tunneling and covered Ancient Debris mining" },
+  { cmd: ".miner", args: "<start|area|stop|status|home|sethome|y>", hint: "Autonomous diamond and area mining" },
+  { cmd: ".place", args: "<select|pos1|pos2|wall|floor|chunk|mode|block|start|stop|clear>", hint: "Auto-place walls, floors, boxes, or floor brush" },
 ];
 
 const SUBCOMMANDS = {
@@ -204,6 +206,27 @@ const SUBCOMMANDS = {
     { sub: "start", hint: "Start tunneling ([debris] [facing|north|south|east|west] [length])" },
     { sub: "stop", hint: "Stop auto-tunneling" },
     { sub: "status", hint: "Show tunnel status" },
+  ],
+  ".miner": [
+    { sub: "start", hint: "Start diamond mining" },
+    { sub: "area", hint: "Area mining (select|pos1|pos2|chunk|mode|start|stop|clear)" },
+    { sub: "stop", hint: "Stop mining" },
+    { sub: "status", hint: "Show miner status" },
+    { sub: "home", hint: "Return to saved home" },
+    { sub: "sethome", hint: "Set home at current position" },
+  ],
+  ".place": [
+    { sub: "select", hint: "Tap two opposite corner blocks" },
+    { sub: "pos1", hint: "Set corner 1 ([x y z] or here)" },
+    { sub: "pos2", hint: "Set corner 2 ([x y z] or here)" },
+    { sub: "wall", hint: "Select a wall in front of you (<length> <height>)" },
+    { sub: "floor", hint: "Select a floor under you (<width> <length>)" },
+    { sub: "chunk", hint: "Select 16×16 chunk floor ([y])" },
+    { sub: "mode", hint: "Set method (bottom|side|nearest|top|hollow|brush)" },
+    { sub: "block", hint: "Pin block item or 'held'" },
+    { sub: "start", hint: "Start placing ([mode])" },
+    { sub: "stop", hint: "Stop placing (keeps selection)" },
+    { sub: "clear", hint: "Clear placement area" },
   ],
 };
 

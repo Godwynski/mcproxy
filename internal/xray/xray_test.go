@@ -722,3 +722,17 @@ func TestThroughWallsAllowlistMode(t *testing.T) {
 		t.Fatalf("CacheEnabled SubChunk should pass through unchanged: out=%v err=%v", out, err)
 	}
 }
+
+func TestBlockNameResolvesBedrockInfiniburnAndVanillaStates(t *testing.T) {
+	for _, bit := range []bool{false, true} {
+		id := Hash("minecraft:bedrock", map[string]any{"infiniburn_bit": bit})
+		if name, ok := BlockName(id); !ok || name != "minecraft:bedrock" {
+			t.Fatalf("BlockName(bedrock infiniburn_bit=%v) = (%q, %v), want (minecraft:bedrock, true)", bit, name, ok)
+		}
+	}
+	// Vanilla fallback resolves stateful blocks not manually listed in xray.go (e.g. pointed_dripstone).
+	drip := Hash("minecraft:pointed_dripstone", map[string]any{"dripstone_thickness": "tip", "hanging": false})
+	if name, ok := BlockName(drip); !ok || name != "minecraft:pointed_dripstone" {
+		t.Fatalf("BlockName(pointed_dripstone) = (%q, %v), want (minecraft:pointed_dripstone, true)", name, ok)
+	}
+}

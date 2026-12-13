@@ -56,7 +56,7 @@ func TestHeuristicChargesOnlyRemainingGoalBreaks(t *testing.T) {
 	goal := Pos{X: 2, Y: 4}
 	g := walledGrid{goal: Solid, goal.above(1): Ore}
 	view := pathGrid{Grid: g, dug: make(map[uint64]struct{}), neighbors: make(map[uint64]neighborSafety)}
-	bounds := goalBounds(&view, map[Pos]Pos{goal: goal})
+	bounds := goalBounds(&view, map[Pos]Pos{goal: goal}, o)
 	if got := estimate(Pos{}, edge{}, bounds, view.dug, o); got != 26 {
 		t.Fatalf("vertical approach through solid goal has estimate %v, want 4 walks + 2 breaks = 26", got)
 	}
