@@ -72,8 +72,9 @@ func Save(path string, tok *oauth2.Token) error {
 	}
 	defer os.Remove(tmp)
 	_, writeErr := f.Write(data)
+	syncErr := f.Sync() // without it a power cut can leave a renamed but empty cache, which blocks startup
 	closeErr := f.Close()
-	if err := errors.Join(writeErr, closeErr); err != nil {
+	if err := errors.Join(writeErr, syncErr, closeErr); err != nil {
 		return fmt.Errorf("write token cache: %w", err)
 	}
 	if err := os.Rename(tmp, path); err != nil {

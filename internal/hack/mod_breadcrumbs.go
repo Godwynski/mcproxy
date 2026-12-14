@@ -9,12 +9,11 @@ import (
 )
 
 const (
-	breadcrumbsNamespace    uint64  = uint64(0x4243) << 48
-	breadcrumbsIDMask       uint64  = 0x0000FFFFFFFFFFFF
-	breadcrumbsMaxPerPacket         = 128
-	breadcrumbsRedrawTicks          = 10
-	breadcrumbsStepDist     float32 = 3.0
-	breadcrumbsRenderDist   float32 = 256.0
+	breadcrumbsNamespace   uint64  = uint64(0x4243) << 48
+	breadcrumbsIDMask      uint64  = 0x0000FFFFFFFFFFFF
+	breadcrumbsRedrawTicks         = 10
+	breadcrumbsStepDist    float32 = 3.0
+	breadcrumbsRenderDist  float32 = 256.0
 )
 
 var breadcrumbsColor = color.RGBA{R: 80, G: 210, B: 255, A: 255}
@@ -72,10 +71,10 @@ func (m *Breadcrumbs) clearShapes(ctx Ctx) error {
 	}
 	removals := make([]protocol.PrimitiveShape, 0, len(m.drawn))
 	for id := range m.drawn {
-		removals = append(removals, breadcrumbsRemoveShape(id))
+		removals = append(removals, removeShape(id))
 	}
 	clear(m.drawn)
-	return breadcrumbsSendBatched(ctx, removals)
+	return sendShapesBatched(ctx, removals)
 }
 
 func (m *Breadcrumbs) OnTick(ctx Ctx, w *World) error {
@@ -120,7 +119,7 @@ func (m *Breadcrumbs) OnTick(ctx Ctx, w *World) error {
 
 	for id := range m.drawn {
 		if !keepIDs[id] {
-			delta = append(delta, breadcrumbsRemoveShape(id))
+			delta = append(delta, removeShape(id))
 			delete(m.drawn, id)
 		}
 	}
@@ -128,28 +127,9 @@ func (m *Breadcrumbs) OnTick(ctx Ctx, w *World) error {
 	if len(delta) == 0 {
 		return nil
 	}
-	return breadcrumbsSendBatched(ctx, delta)
+	return sendShapesBatched(ctx, delta)
 }
 
 func breadcrumbsShapeID(seq uint64) uint64 {
 	return breadcrumbsNamespace | (seq & breadcrumbsIDMask)
-}
-
-func breadcrumbsRemoveShape(id uint64) protocol.PrimitiveShape {
-	return protocol.PrimitiveShape{
-		NetworkID:      id,
-		ExtraShapeData: &protocol.LastShape{},
-	}
-}
-
-func breadcrumbsSendBatched(ctx Ctx, shapes []protocol.PrimitiveShape) error {
-	for i := 0; i < len(shapes); i += breadcrumbsMaxPerPacket {
-		end := min(i+breadcrumbsMaxPerPacket, len(shapes))
-		chunk := make([]protocol.PrimitiveShape, end-i)
-		copy(chunk, shapes[i:end])
-		if err := ctx.SendToClient(&packet.PrimitiveShapes{Shapes: chunk}); err != nil {
-			return err
-		}
-	}
-	return nil
 }

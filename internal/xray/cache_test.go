@@ -147,7 +147,7 @@ func TestChunkCacheImmutabilityAndPresetToggleAndParseFailures(t *testing.T) {
 	if st := c.Stats(); st.ParseFailures != 1 || st.Redraws != 2 {
 		t.Fatalf("stats after ON redraw = %+v, want ParseFailures=1 Redraws=2", st)
 	}
-	wantDiamond := join([]byte{9, 1, 0x00}, layer(2, GlassID(), GlassID(), diamond, water))
+	wantDiamond := join([]byte{9, 1, 0x00}, layer(2, glass, glass, diamond, water))
 	for _, pk := range onPks {
 		lc := pk.(*packet.LevelChunk)
 		if lc.Position == (protocol.ChunkPos{0, 0}) {
@@ -163,7 +163,7 @@ func TestChunkCacheImmutabilityAndPresetToggleAndParseFailures(t *testing.T) {
 
 	// Switch preset to Overworld (coal becomes visible again!).
 	owPks := c.RedrawPackets(overworld)
-	wantOverworld := join([]byte{9, 1, 0x00}, layer(2, GlassID(), coal, diamond, water))
+	wantOverworld := join([]byte{9, 1, 0x00}, layer(2, glass, coal, diamond, water))
 	for _, pk := range owPks {
 		lc := pk.(*packet.LevelChunk)
 		if lc.Position == (protocol.ChunkPos{0, 0}) && !bytes.Equal(lc.RawPayload, wantOverworld) {
@@ -381,7 +381,7 @@ func TestChunkCacheSubChunkRequestModeRedrawAndRestore(t *testing.T) {
 	gotFiltered, _ := scOn.SubChunkEntries[0].RawPayload.Value()
 	wantFiltered := join(
 		[]byte{9, 1, 0x04},
-		buildPalettedLayer(2, []uint32{GlassID(), GlassID(), diamond, chest}, map[[3]int]int{
+		buildPalettedLayer(2, []uint32{glass, glass, diamond, chest}, map[[3]int]int{
 			{1, 2, 3}: 2,
 			{4, 5, 6}: 3,
 		}),

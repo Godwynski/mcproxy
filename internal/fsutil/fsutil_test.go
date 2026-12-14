@@ -145,3 +145,48 @@ func TestDebouncerRetriesAfterFailedSave(t *testing.T) {
 		t.Fatalf("stop after failed timer save: err %v calls %d, want nil and 2", err, calls.Load())
 	}
 }
+
+func TestReadJSON(t *testing.T) {
+	dir := t.TempDir()
+	var v struct{ N int }
+
+	if ok, err := ReadJSON(filepath.Join(dir, "missing.json"), &v); ok || err != nil {
+		t.Fatalf("missing file = (%v, %v), want (false, nil)", ok, err)
+	}
+
+	good := filepath.Join(dir, "good.json")
+	if err := os.WriteFile(good, []byte(`{"N": 7}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := ReadJSON(good, &v); !ok || err != nil || v.N != 7 {
+		t.Fatalf("good file = (%v, %v, %d), want (true, nil, 7)", ok, err, v.N)
+	}
+
+	bad := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(bad, []byte(`{"N": `), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := ReadJSON(bad, &v); ok || err != nil {
+		t.Fatalf("damaged file = (%v, %v), want (false, nil)", ok, err)
+	}
+	if _, err := os.Stat(bad); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("damaged file still in place: %v", err)
+	}
+	if got, err := os.ReadFile(bad + ".bad"); err != nil || string(got) != `{"N": ` {
+		t.Fatalf("damaged file not kept: %q %v", got, err)
+	}
+
+	// The .bad slot is taken by a non-empty directory: the parse error comes back.
+	if err := os.Remove(bad + ".bad"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bad, []byte(`{"N": `), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(bad+".bad", "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := ReadJSON(bad, &v); ok || err == nil || !strings.Contains(err.Error(), "bad.json") {
+		t.Fatalf("unmovable damaged file = (%v, %v), want parse error", ok, err)
+	}
+}

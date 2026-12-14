@@ -113,7 +113,8 @@ func TestAutoBuildBedrockSurvival(t *testing.T) {
 	settleAt := player.tick + 8
 	player.wait("grounded position after pickup", func() bool {
 		s := p.activeSession()
-		return s != nil && player.tick >= settleAt && bdsFixtureGrounded(s, player.eye)
+		// A late correction would move the player onto the cell picked next.
+		return s != nil && player.tick >= max(settleAt, player.corrected+8) && bdsFixtureGrounded(s, player.eye)
 	})
 	before := player.count("minecraft:dirt")
 	t.Logf("picked up dirt from %v, authoritative dirt inventory %d", mine, before)
@@ -189,14 +190,18 @@ func TestAutoBuildBedrockSurvival(t *testing.T) {
 	if err := p.AutoBuildControl(verify); !errors.Is(err, ErrAutoBuildSessionChanged) {
 		t.Fatalf("prior session could control the recovered job: %v", err)
 	}
+	// As on the first join: a chunk request sent before spawn goes unanswered.
+	reconnected.wait("spawn and inventory after reconnect", func() bool {
+		return reconnected.eye.Y() < 320 && reconnected.inventory != nil
+	})
 	reconnected.write(&packet.SubChunkRequest{
 		Dimension: game.Dimension,
 		Position:  protocol.SubChunkPos{place.X() >> 4, place.Y() >> 4, place.Z() >> 4},
 		Offsets:   []protocol.SubChunkOffset{{0, 0, 0}},
 	})
-	reconnected.wait("persisted dirt in the server chunk and reconnect inventory", func() bool {
+	reconnected.wait("persisted dirt in the server chunk", func() bool {
 		s := p.activeSession()
-		return reconnected.inventory != nil && s != nil && bdsFixtureBlock(s, place) == "minecraft:dirt"
+		return s != nil && bdsFixtureBlock(s, place) == "minecraft:dirt"
 	})
 	verify.Session = recovered.Session
 	if err := p.AutoBuildControl(verify); err != nil {
@@ -352,8 +357,9 @@ type bdsBuilderClient struct {
 	breaking  *protocol.BlockPos
 	digTarget protocol.BlockPos
 	breakTick uint64
-	walking   *protocol.BlockPos
+	walking   *protocol.BlockPos // keeps walking after a server correction until the caller clears it
 	fallSpeed float32
+	corrected uint64 // tick of the server's last position correction
 }
 
 func newBDSBuilderClient(t *testing.T, c *minecraft.Conn) *bdsBuilderClient {
@@ -397,11 +403,11 @@ func (p *bdsBuilderClient) observe(pk packet.Packet) {
 		}
 	case *packet.MovePlayer:
 		if pk.EntityRuntimeID == p.conn.GameData().EntityRuntimeID {
-			p.eye = pk.Position
+			p.eye, p.fallSpeed, p.corrected = pk.Position, 0, p.tick
 		}
 	case *packet.CorrectPlayerMovePrediction:
 		if pk.PredictionType == packet.PredictionTypePlayer {
-			p.eye = pk.Position
+			p.eye, p.fallSpeed, p.corrected = pk.Position, 0, p.tick
 		}
 	case *packet.UpdateBlock:
 		if pk.Layer == 0 {
@@ -483,13 +489,12 @@ func (p *bdsBuilderClient) sendInput() {
 	if p.walking != nil && p.breaking == nil {
 		b := p.walking
 		toward := mgl32.Vec2{float32(b.X()) + .5 - p.eye.X(), float32(b.Z()) + .5 - p.eye.Z()}
+		// No MoveVector or Up flag: Bedrock 1.26.70 simulates walking input itself and would run ahead of these short steps.
 		if toward.Len() > .05 {
 			delta := toward.Normalize().Mul(min(.095, toward.Len()))
 			pai.Delta[0], pai.Delta[2] = delta[0], delta[1]
 			yaw := float32(math.Atan2(-float64(toward.X()), float64(toward.Y())) * 180 / math.Pi)
 			pai.Yaw, pai.HeadYaw, pai.InteractYaw = yaw, yaw, yaw
-			pai.MoveVector, pai.RawMoveVector = mgl32.Vec2{0, 1}, mgl32.Vec2{0, 1}
-			pai.InputData.Set(packet.InputFlagUp)
 		}
 		if toward.Len() < .19 && p.eye.Y() > float32(b.Y())+hack.EyeHeight {
 			p.fallSpeed = (p.fallSpeed + .08) * .98
@@ -498,9 +503,6 @@ func (p *bdsBuilderClient) sendInput() {
 		}
 		p.eye = p.eye.Add(pai.Delta)
 		pai.Position = p.eye
-		if toward.Len() <= .05 && p.eye.Y() <= float32(b.Y())+hack.EyeHeight+.01 {
-			p.walking = nil
-		}
 	}
 	p.write(pai)
 }

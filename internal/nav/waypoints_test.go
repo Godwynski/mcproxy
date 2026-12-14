@@ -360,6 +360,37 @@ func TestWaypointExportImportRoundTripAndBadFiles(t *testing.T) {
 	}
 }
 
+func TestWaypointExportNamedLikeStoreKeepsStore(t *testing.T) {
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "waypoints.json")
+	store, err := NewWaypointStore(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"realm:1", "realm:2"} {
+		if _, err := store.Add(target, "Base", 1, 64, 1, DimensionOverworld); err != nil {
+			t.Fatal(err)
+		}
+	}
+	full, err := ResolveDataFile(store.Dir(), "waypoints")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full == storePath {
+		t.Fatalf("export path %s is the live store file", full)
+	}
+	if _, err := store.Export("realm:1", full); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := NewWaypointStore(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reloaded.List("realm:1")) != 1 || len(reloaded.List("realm:2")) != 1 {
+		t.Fatalf("store lost waypoints after export: %v / %v", reloaded.List("realm:1"), reloaded.List("realm:2"))
+	}
+}
+
 func TestWaypointNearest(t *testing.T) {
 	store, err := NewWaypointStore(filepath.Join(t.TempDir(), "wp.json"))
 	if err != nil {

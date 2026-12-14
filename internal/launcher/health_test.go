@@ -49,7 +49,7 @@ func TestConnectionDoctorReportsVerifiedAndUnknownStages(t *testing.T) {
 				device = &fixtureDevice{health: tc.bridge}
 			}
 			rt := &fixtureHealthRuntime{snap: proxy.HealthStats{UpstreamState: tc.upstream}}
-			h, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, device, rt)
+			h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, device, rt, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -75,7 +75,7 @@ func TestConnectionDoctorReportsVerifiedAndUnknownStages(t *testing.T) {
 }
 
 func TestConnectionDoctorRejectsForeignHost(t *testing.T) {
-	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{})
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestConnectionDoctorRejectsForeignHost(t *testing.T) {
 
 func TestConnectionDoctorShowsConfirmedSignInFailure(t *testing.T) {
 	rt := &fixtureHealthRuntime{snap: proxy.HealthStats{UpstreamState: "error", SignInFailed: true}}
-	h, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt)
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestLauncherHealthEndpoint(t *testing.T) {
 				ReconnectCount: 2,
 			},
 		}
-		h, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt)
+		h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -149,7 +149,7 @@ func TestLauncherHealthEndpoint(t *testing.T) {
 			},
 		}
 		d := &fixtureDevice{health: &BridgeHealth{ADBConnected: true, TCPReverse: true, UDPRelay: false, Status: "degraded", Detail: "relay down"}}
-		h, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, d, rt)
+		h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, d, rt, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -166,7 +166,7 @@ func TestLauncherHealthEndpoint(t *testing.T) {
 
 	t.Run("nil runtime and offline bridge", func(t *testing.T) {
 		d := &fixtureDevice{err: errors.New("adb offline")}
-		h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, d)
+		h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, d, nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -200,7 +200,7 @@ func TestLauncherHealthEndpoint(t *testing.T) {
 				},
 			},
 		}
-		h, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt)
+		h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -228,7 +228,7 @@ func TestHealthDistinguishesZeroSessionMetricsFromMissing(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rt := &fixtureSessionHealthRuntime{fixtureHealthRuntime{sessionInfo: &tc.info}}
-			h, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt)
+			h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

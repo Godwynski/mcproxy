@@ -300,74 +300,38 @@ func TestStorageESPSeenDistanceEvictionAndHardCap(t *testing.T) {
 	}
 }
 
-// Regression test for Item 4: Macro waypoint condition caches waypoints.json by mtime (stat <= once/2s) and supports nav.WaypointStore.
-func TestMacroWaypointCacheMtimeAndStoreInjection(t *testing.T) {
-	dir := t.TempDir()
-	wpPath := filepath.Join(dir, "waypoints.json")
-	wpJSON1 := `{"version":1,"targets":{"realm:1":[{"name":"home","x":10,"y":64,"z":10,"dimension":0}]}}`
-	if err := os.WriteFile(wpPath, []byte(wpJSON1), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	now := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
-	mac := NewMacroWithClock(func() time.Time { return now })
-	mac.setConfigDir(dir)
+// Macro waypoint conditions read only the current world's waypoints, in the current dimension.
+func TestMacroWaypointUsesCurrentTargetOnly(t *testing.T) {
+	mac := NewMacro()
 	w := testWorld()
 	env := macroEnv{mod: mac, ctx: &fakeCtx{}, w: w}
-
-	// Repeated lookups within 2s must stat and read only once.
-	for range 10 {
-		x, y, z, ok := env.Waypoint("home")
-		if !ok || x != 10 || y != 64 || z != 10 {
-			t.Fatalf("Waypoint(home) = (%v,%v,%v,%v), want (10,64,10,true)", x, y, z, ok)
-		}
-		now = now.Add(50 * time.Millisecond)
-	}
-	if mac.wpStatCount != 1 || mac.wpReadCount != 1 {
-		t.Fatalf("within 2s: statCount=%d readCount=%d, want 1, 1", mac.wpStatCount, mac.wpReadCount)
+	if _, _, _, ok := env.Waypoint("base"); ok {
+		t.Fatal("waypoint found with no store set")
 	}
 
-	// After 2s with unchanged file: stat increments, read does NOT increment.
-	now = now.Add(2 * time.Second)
-	if _, _, _, ok := env.Waypoint("home"); !ok {
-		t.Fatal("expected cached waypoint hit after unchanged stat")
-	}
-	if mac.wpStatCount != 2 || mac.wpReadCount != 1 {
-		t.Fatalf("unchanged after 2s: statCount=%d readCount=%d, want 2, 1", mac.wpStatCount, mac.wpReadCount)
-	}
-
-	// Modify file + advance 2s: cache refreshes with new coordinates.
-	wpJSON2 := `{"version":1,"targets":{"realm:1":[{"name":"home","x":99,"y":70,"z":-5,"dimension":0}]}}`
-	if err := os.WriteFile(wpPath, []byte(wpJSON2), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	futureMtime := time.Now().Add(5 * time.Second)
-	_ = os.Chtimes(wpPath, futureMtime, futureMtime)
-	now = now.Add(2 * time.Second)
-	x, y, z, ok := env.Waypoint("home")
-	if !ok || x != 99 || y != 70 || z != -5 {
-		t.Fatalf("updated Waypoint(home) = (%v,%v,%v,%v), want (99,70,-5,true)", x, y, z, ok)
-	}
-	if mac.wpReadCount != 2 {
-		t.Fatalf("readCount after file change = %d, want 2", mac.wpReadCount)
-	}
-
-	// Injected in-memory nav.WaypointStore bypasses disk completely.
 	store, err := nav.NewWaypointStore("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Add("realm:1", "base", 50, 64, 50, 0); err != nil {
+	if _, err := store.Add("realm:1", "base", 10, 64, 10, 0); err != nil {
 		t.Fatal(err)
 	}
-	mac.SetWaypointStore(store, "realm:1")
-	now = now.Add(10 * time.Second)
-	x, y, z, ok = env.Waypoint("base")
-	if !ok || x != 50 || y != 64 || z != 50 {
-		t.Fatalf("store Waypoint(base) = (%v,%v,%v,%v), want (50,64,50,true)", x, y, z, ok)
+	if _, err := store.Add("realm:2", "base", 50, 70, -5, 0); err != nil {
+		t.Fatal(err)
 	}
-	if mac.wpReadCount != 2 {
-		t.Fatalf("store lookup touched disk: readCount=%d, want 2", mac.wpReadCount)
+	if _, err := store.Add("realm:2", "fort", 1, 40, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	mac.SetWaypointStore(store, "realm:2")
+	if x, y, z, ok := env.Waypoint("BASE"); !ok || x != 50 || y != 70 || z != -5 {
+		t.Fatalf("Waypoint(base) = (%v,%v,%v,%v), want realm:2's (50,70,-5,true)", x, y, z, ok)
+	}
+	if _, _, _, ok := env.Waypoint("fort"); ok {
+		t.Fatal("nether waypoint matched in the overworld")
+	}
+	mac.SetWaypointStore(store, "realm:3")
+	if _, _, _, ok := env.Waypoint("base"); ok {
+		t.Fatal("another world's waypoint matched")
 	}
 }
 

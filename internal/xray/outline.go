@@ -273,31 +273,12 @@ func ScanLevelChunkPayload(payload []byte, dim, chunkX, chunkZ int32, count int)
 }
 
 func scanOneSubChunk(r *bytes.Buffer, chunkX, fallbackSubY, chunkZ int32, forceSubY bool) ([]TargetBlock, int32, error) {
-	ver, err := r.ReadByte()
+	subY, layers, err := ReadSubChunkHeader(r, fallbackSubY)
 	if err != nil {
 		return nil, fallbackSubY, err
 	}
-	layers := byte(1)
-	subY := fallbackSubY
-	switch ver {
-	case 1:
-	case 8:
-		l, err := r.ReadByte()
-		if err != nil {
-			return nil, subY, fmt.Errorf("truncated v8 header")
-		}
-		layers = l
-	case 9:
-		hdr := r.Next(2)
-		if len(hdr) != 2 {
-			return nil, subY, fmt.Errorf("truncated v9 header")
-		}
-		layers = hdr[0]
-		if !forceSubY {
-			subY = int32(int8(hdr[1]))
-		}
-	default:
-		return nil, subY, fmt.Errorf("unknown sub-chunk version %d", ver)
+	if forceSubY {
+		subY = fallbackSubY
 	}
 
 	var found []TargetBlock
@@ -750,12 +731,6 @@ func VisibleBlockFaces(px, py, pz float32, bx, by, bz int32, hiddenMask uint8, a
 		return nil
 	}
 	return out[:n]
-}
-
-// BlockFaces returns either all 6 cube faces (allSix=true) or the front-facing cube faces
-// visible from viewer eye position (px, py, pz) for block (bx, by, bz).
-func BlockFaces(px, py, pz float32, bx, by, bz int32, allSix bool) []BlockFaceSpec {
-	return VisibleBlockFaces(px, py, pz, bx, by, bz, 0, allSix)
 }
 
 // MakeBlockBoxShape builds a depth-tested 12-edge 3D wireframe cube around one block.

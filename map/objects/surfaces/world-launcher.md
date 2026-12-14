@@ -3,7 +3,7 @@ type: object
 cluster: surfaces
 universe: live
 status: verified
-verified_date: 2026-12-06
+verified_date: 2026-12-14
 entity: internal/launcher/server.go
 description: Local HTTP API and embedded vanilla-JS World Launcher SPA at 127.0.0.1:8787
 ---
@@ -20,11 +20,11 @@ The **World Launcher** (`internal/launcher`) is the loopback-only HTTP server an
 
 - Split workspace: `ui.js` moves the `#view-*` sections into 1 to 3 panes. The layout rules (`normalizeLayout`, `placeView`, `openView`, `dragSizes`) live in `internal/launcher/web/core.js` and are tested in `ui_core_test.mjs`. Visibility is checked per view with `isViewVisible(name)`, not a single current tab. The layout is saved under localStorage `ui.layout`.
 - Shell routes: `/`, `/mods`, `/map`, `/more`, `/autobuild` (plus legacy aliases `/hacks`, `/control`, `/map.html`, `/social.html`, `/macros.html`, `/settings`).
-- Core APIs (`internal/launcher/server.go:215-241`): `/api/realms`, `/api/worlds`, `/api/status`, `/api/health`, `/api/modules`, `/api/logs`, `/api/realm/play`, `/api/world/play`, `/api/minecraft/open`, `/api/bridge/recover`, `/api/hack/toggle`, `/api/hack/set`, `/api/command`, `/api/feed`, `/api/live`, `/api/presets`, `/api/targets`, `/api/players`, `/api/chat*`, `/api/macros*`, `/api/binds`, `/api/shutdown`.
+- Core APIs (`internal/launcher/server.go:203-229`): `/api/realms`, `/api/worlds`, `/api/status`, `/api/health`, `/api/modules`, `/api/logs`, `/api/realm/play`, `/api/world/play`, `/api/minecraft/open`, `/api/bridge/recover`, `/api/hack/toggle`, `/api/hack/set`, `/api/command`, `/api/feed`, `/api/live`, `/api/presets`, `/api/targets`, `/api/players`, `/api/chat*`, `/api/macros*`, `/api/binds`, `/api/shutdown`.
 - Sub-routers: `autobuild_api.go` (`/api/autobuild/*`), `world_api.go` (`/api/map*`, `/api/world/waypoints*`), `end_cities.go` (End City seed finder).
-- Strict JSON decoding (`decode` at `internal/launcher/server.go:624-632`): requires `application/json`, `DisallowUnknownFields()`, 1 KiB body cap on standard POSTs.
+- Strict JSON decoding (`decode` at `internal/launcher/server.go:612-620`): requires `application/json`, `DisallowUnknownFields()`, 1 KiB body cap on standard POSTs.
 
-Citations: `internal/launcher/server.go:29-72`, `internal/launcher/server.go:185-241`, `internal/launcher/server.go:624-632`, `internal/launcher/health.go:12-45`, `internal/launcher/autobuild_api.go:25-31`.
+Citations: `internal/launcher/server.go:29-72`, `internal/launcher/server.go:185-229`, `internal/launcher/server.go:612-620`, `internal/launcher/health.go:12-45`, `internal/launcher/autobuild_api.go:25-31`.
 
 ## Connected to
 

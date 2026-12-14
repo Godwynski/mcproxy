@@ -1,6 +1,7 @@
 package hack
 
 import (
+	"mcproxy/internal/nav"
 	"os"
 	"path/filepath"
 	"strings"
@@ -168,6 +169,11 @@ func TestMacroModWaypointConditionAndReload(t *testing.T) {
 	w.Self.Pos = mgl32.Vec3{12, 64 + EyeHeight, 10} // feet at (12, 64, 10), dist 2 from home
 
 	mac := NewMacroWithClock(func() time.Time { return now })
+	store, err := nav.NewWaypointStore(filepath.Join(dir, "waypoints.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mac.SetWaypointStore(store, "realm:1") // as relay.handle does for the joined world
 	dummy := newTestDummyMod("dummy")
 	mgr := NewManager(ctx, w, filepath.Join(dir, "hacks.json"), []Module{mac, dummy})
 	if err := mgr.SetEnabled("macro", true); err != nil {

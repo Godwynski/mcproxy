@@ -12,8 +12,8 @@ func nametagsCollectShapes(t *testing.T, pks []packet.Packet) []protocol.Primiti
 	t.Helper()
 	var out []protocol.PrimitiveShape
 	for _, pk := range sentTo[*packet.PrimitiveShapes](pks) {
-		if len(pk.Shapes) > nametagsMaxPerPacket {
-			t.Fatalf("packet has %d shapes, want <= %d", len(pk.Shapes), nametagsMaxPerPacket)
+		if len(pk.Shapes) > shapesMaxPerPacket {
+			t.Fatalf("packet has %d shapes, want <= %d", len(pk.Shapes), shapesMaxPerPacket)
 		}
 		out = append(out, pk.Shapes...)
 	}

@@ -141,7 +141,7 @@ func TestAutoTotemFiltersItemStackResponse(t *testing.T) {
 	}
 
 	// Packet containing only our response -> dropped completely.
-	out, drop := m.OnServerPacket(ctx, w, &packet.ItemStackResponse{
+	out, drop := serverInv(ctx, w, &packet.ItemStackResponse{
 		Responses: []protocol.ItemStackResponse{{RequestID: -1001}},
 	})
 	if !drop || out != nil {
@@ -155,7 +155,7 @@ func TestAutoTotemFiltersItemStackResponse(t *testing.T) {
 	}
 
 	// Mixed response: ours (-1003) and client's (-3) -> ours stripped, client's kept.
-	out, drop = m.OnServerPacket(ctx, w, &packet.ItemStackResponse{
+	out, drop = serverInv(ctx, w, &packet.ItemStackResponse{
 		Responses: []protocol.ItemStackResponse{
 			{RequestID: -3},
 			{RequestID: -1003},
@@ -171,7 +171,7 @@ func TestAutoTotemFiltersItemStackResponse(t *testing.T) {
 
 	// Unrelated response -> untouched.
 	orig := &packet.ItemStackResponse{Responses: []protocol.ItemStackResponse{{RequestID: -5}}}
-	out, drop = m.OnServerPacket(ctx, w, orig)
+	out, drop = serverInv(ctx, w, orig)
 	if drop || out != orig {
 		t.Fatalf("expected unrelated response untouched")
 	}

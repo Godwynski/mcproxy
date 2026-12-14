@@ -3,7 +3,7 @@ type: object
 cluster: relay
 universe: live
 status: verified
-verified_date: 2026-12-09
+verified_date: 2026-12-14
 entity: internal/proxy/relay.go
 description: Top-level Bedrock listener, session registry, reconnect policy, and World Launcher runtime provider
 ---
@@ -23,7 +23,7 @@ description: Top-level Bedrock listener, session registry, reconnect policy, and
 - Auto-reconnect: bounded per XUID (`maxAutoReconnects = 3` per 2 min window) using `supervise.Backoff`.
 - Runtime bridges: exposes `RunCommand`, `RunBind`, `HealthSnapshot`, `ActiveModuleCatalog`, `WorldWaypoints`, and `AutoBuildStatus`/`AutoBuildControl` to `internal/launcher`.
 
-Citations: `internal/proxy/relay.go:45-85`, `internal/proxy/relay.go:264-307`, `internal/proxy/relay.go:414`, `internal/proxy/relay.go:496`, `internal/proxy/relay.go:562`, `internal/proxy/nethernet.go:17-58`, `internal/proxy/world_bridge.go:16-52`.
+Citations: `internal/proxy/relay.go:45-85`, `internal/proxy/relay.go:258-301`, `internal/proxy/relay.go:408`, `internal/proxy/relay.go:490`, `internal/proxy/relay.go:556`, `internal/proxy/nethernet.go:17-58`, `internal/proxy/world_bridge.go:16-52`.
 
 ## Connected to
 

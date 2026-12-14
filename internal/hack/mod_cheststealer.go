@@ -15,9 +15,7 @@ type ChestStealer struct {
 	valuables *BoolSetting
 	autoclose *BoolSetting
 
-	nextID  int32
-	ticks   int
-	pending map[int32]bool
+	ticks int
 }
 
 func init() { Register(func() Module { return NewChestStealer() }) }
@@ -30,8 +28,6 @@ func NewChestStealer() *ChestStealer {
 		delay:     b.Int("delay", "Delay (ticks)", 2, 1, 20),
 		valuables: b.Bool("valuables", "Valuables only", false),
 		autoclose: b.Bool("autoclose", "Auto close", false),
-		nextID:    -3001,
-		pending:   map[int32]bool{},
 	}
 }
 
@@ -41,32 +37,8 @@ func (m *ChestStealer) OnDisable(Ctx, *World) error {
 }
 
 func (m *ChestStealer) OnServerPacket(_ Ctx, _ *World, pk packet.Packet) (packet.Packet, bool) {
-	switch p := pk.(type) {
-	case *packet.ContainerClose:
+	if _, ok := pk.(*packet.ContainerClose); ok {
 		m.ticks = 0
-		return pk, false
-	case *packet.ItemStackResponse:
-		if len(m.pending) == 0 {
-			return pk, false
-		}
-		var kept []protocol.ItemStackResponse
-		changed := false
-		for _, r := range p.Responses {
-			if m.pending[r.RequestID] {
-				delete(m.pending, r.RequestID)
-				changed = true
-				continue
-			}
-			kept = append(kept, r)
-		}
-		if !changed {
-			return pk, false
-		}
-		if len(kept) == 0 {
-			return nil, true
-		}
-		p.Responses = kept
-		return p, false
 	}
 	return pk, false
 }
@@ -111,12 +83,7 @@ func (m *ChestStealer) OnTick(ctx Ctx, w *World) error {
 		dstContainer = protocol.ContainerHotBar
 	}
 
-	reqID := m.nextID
-	m.nextID -= 2
-	if m.pending == nil {
-		m.pending = map[int32]bool{}
-	}
-	m.pending[reqID] = true
+	reqID := w.Inv.NextRequestID()
 	m.ticks = m.delay.Value - 1
 
 	act := &protocol.PlaceStackRequestAction{}
@@ -156,6 +123,21 @@ func (m *ChestStealer) OnTick(ctx Ctx, w *World) error {
 	}
 	c.Content[srcSlot] = newSrc
 	w.Inventory[dstSlot] = newDst
+	w.Inv.Expect(reqID, func(r protocol.ItemStackResponse) {
+		if r.Status == protocol.ItemStackResponseStatusOK {
+			w.applyStackSlots(ctx, r)
+			return
+		}
+		// Undo only slots that still show this move; a later move may have changed them since.
+		if w.Container == c && srcSlot < len(c.Content) && sameStack(c.Content[srcSlot], newSrc) {
+			c.Content[srcSlot] = src
+			_ = ctx.SendToClient(&packet.InventorySlot{WindowID: uint32(c.WindowID), Slot: uint32(srcSlot), NewItem: src})
+		}
+		if dstSlot < len(w.Inventory) && sameStack(w.Inventory[dstSlot], newDst) {
+			w.Inventory[dstSlot] = dst
+			_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(dstSlot), NewItem: dst})
+		}
+	})
 
 	if err := ctx.SendToClient(&packet.InventorySlot{
 		WindowID: uint32(c.WindowID),
@@ -229,4 +211,9 @@ func cheststealerIsValuable(name string, it protocol.ItemInstance) bool {
 		}
 	}
 	return false
+}
+
+// sameStack reports whether a slot still holds exactly the predicted stack.
+func sameStack(a, b protocol.ItemInstance) bool {
+	return a.StackNetworkID == b.StackNetworkID && a.Stack.NetworkID == b.Stack.NetworkID && a.Stack.Count == b.Stack.Count
 }

@@ -490,7 +490,8 @@ type waypointExportData struct {
 	Waypoints []Waypoint `json:"waypoints"`
 }
 
-// ResolveDataFile resolves name strictly inside dataDir, rejecting path traversal and adding .json if omitted.
+// ResolveDataFile resolves name strictly inside dataDir/exports, rejecting path traversal and adding
+// .json if omitted. The subfolder keeps an export named "waypoints" or "hacks" off the live data files.
 func ResolveDataFile(dataDir, name string) (string, error) {
 	if strings.TrimSpace(dataDir) == "" {
 		return "", errors.New("nav: data directory unavailable")
@@ -510,7 +511,7 @@ func ResolveDataFile(dataDir, name string) (string, error) {
 	if !strings.HasSuffix(strings.ToLower(name), ".json") {
 		name += ".json"
 	}
-	absDir, err := filepath.Abs(dataDir)
+	absDir, err := filepath.Abs(filepath.Join(dataDir, "exports"))
 	if err != nil {
 		return "", err
 	}

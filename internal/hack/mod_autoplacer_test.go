@@ -279,3 +279,65 @@ func TestAutoPlacerStackRolloverAndAutoFinish(t *testing.T) {
 		t.Fatal("AutoPlacer should auto-disable once box is completely filled")
 	}
 }
+
+func TestAutoPlacerRestockRollbackAndConfirm(t *testing.T) {
+	w := placerTestWorld(protocol.BlockPos{0, 64, 0}, nil)
+	openTestUserInventory(w)
+	bricks := blockItem(10, 32)
+	bricks.StackNetworkID = 77
+	w.Inventory[20] = bricks
+	ctx := &fakeCtx{}
+	ap := NewAutoPlacer()
+
+	if !ap.restockFromMain(ctx, w, "minecraft:stone_bricks") {
+		t.Fatal("restock not sent")
+	}
+	reqs := sentTo[*packet.ItemStackRequest](ctx.toServer)
+	if len(reqs) != 1 {
+		t.Fatalf("want 1 stack request, got %d", len(reqs))
+	}
+	id := reqs[0].Requests[0].RequestID
+	if w.Inventory[0].StackNetworkID != 77 || w.Inventory[20].Stack.Count != 0 {
+		t.Fatalf("move not applied locally: hotbar=%+v main=%+v", w.Inventory[0], w.Inventory[20])
+	}
+
+	// Rejected: both slots go back and are resent; the client's own response in the same packet is kept.
+	ctx.toClient = nil
+	out, drop := serverInv(ctx, w, &packet.ItemStackResponse{Responses: []protocol.ItemStackResponse{
+		{RequestID: -3}, {RequestID: id, Status: protocol.ItemStackResponseStatusError},
+	}})
+	if kept := out.(*packet.ItemStackResponse).Responses; drop || len(kept) != 1 || kept[0].RequestID != -3 {
+		t.Fatalf("want only the client's response kept, got drop=%v %+v", drop, out)
+	}
+	if w.Inventory[20].StackNetworkID != 77 || w.Inventory[0].Stack.Count != 0 {
+		t.Fatalf("rollback failed: hotbar=%+v main=%+v", w.Inventory[0], w.Inventory[20])
+	}
+	if n := len(sentTo[*packet.InventorySlot](ctx.toClient)); n != 2 {
+		t.Fatalf("client not resynced: %d slot packets", n)
+	}
+	if ap.restockCD == 0 || len(ap.restockPend) != 0 {
+		t.Fatalf("after rejection want cooldown and nothing pending, got cd=%d pending=%d", ap.restockCD, len(ap.restockPend))
+	}
+
+	// Accepted: the response is swallowed and the server's stack ID is applied.
+	ap.restockCD = 0
+	ctx.toServer = nil
+	if !ap.restockFromMain(ctx, w, "minecraft:stone_bricks") {
+		t.Fatal("second restock not sent")
+	}
+	id = sentTo[*packet.ItemStackRequest](ctx.toServer)[0].Requests[0].RequestID
+	out, drop = serverInv(ctx, w, &packet.ItemStackResponse{Responses: []protocol.ItemStackResponse{{
+		RequestID: id,
+		Status:    protocol.ItemStackResponseStatusOK,
+		ContainerInfo: []protocol.StackResponseContainerInfo{{
+			Container: protocol.FullContainerName{ContainerID: protocol.ContainerHotBar},
+			SlotInfo:  []protocol.StackResponseSlotInfo{{Slot: 0, Count: 32, StackNetworkID: 90}},
+		}},
+	}}})
+	if !drop || out != nil {
+		t.Fatalf("our OK response must be dropped, got drop=%v %+v", drop, out)
+	}
+	if w.Inventory[0].StackNetworkID != 90 || w.Inventory[0].Stack.Count != 32 || len(ap.restockPend) != 0 {
+		t.Fatalf("confirm not applied: hotbar=%+v pending=%d", w.Inventory[0], len(ap.restockPend))
+	}
+}

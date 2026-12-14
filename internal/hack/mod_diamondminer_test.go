@@ -21,15 +21,25 @@ type fakeMinerWalker struct {
 	keys    string // last Mode "keys" request ("" = released or not in key mode)
 }
 
-// HoldForwardWith records key-mode requests like the MuMu walker.
+// HoldForwardWith records key-mode requests like the MuMu walker. Keys and held change together:
+// the miner sends from a goroutine, and a half-applied release would read as "forward, no keys".
 func (w *fakeMinerWalker) HoldForwardWith(req WalkRequest) error {
 	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.keys = ""
 	if req.Mode == "keys" && req.On {
 		w.keys = req.Keys
 	}
-	w.mu.Unlock()
-	return w.HoldForward(req.On)
+	w.held = req.On
+	w.history = append(w.history, req.On)
+	return nil
+}
+
+// pressed reads held and keys as one press, like the game sees it.
+func (w *fakeMinerWalker) pressed() (bool, string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.held, w.keys
 }
 
 func (w *fakeMinerWalker) Keys() string {
@@ -246,9 +256,13 @@ func (e *minerTestEnv) step() {
 	}
 
 	// Kinematic driver: advance feet 1 cell along current yaw when forward is held and destination is clear.
-	if !e.freezeMove && e.walker != nil && e.walker.Held() {
+	held, keys := false, ""
+	if e.walker != nil {
+		held, keys = e.walker.pressed()
+	}
+	if !e.freezeMove && held {
 		moveYaw := reportedYaw
-		if keys := e.walker.Keys(); keys != "" {
+		if keys != "" {
 			// Key mode: the player walks along the key direction relative to the camera.
 			for _, c := range keyCombos {
 				if strings.Trim(keys, "J") == c.keys {
@@ -628,7 +642,8 @@ func TestDiamondMinerWalkerlessCommandsHomeAndAsync(t *testing.T) {
 
 	_, _ = envAsync.mgr.Command(".miner sethome")
 	_, _ = envAsync.mgr.Command(".miner start")
-	deadline := time.Now().Add(2 * time.Second)
+	// Generous: the race detector slows the background planner several times over.
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) && envAsync.block(ore) != "minecraft:air" {
 		envAsync.step()
 		time.Sleep(time.Millisecond)
@@ -643,13 +658,13 @@ func TestDiamondMinerWalkerlessCommandsHomeAndAsync(t *testing.T) {
 	})
 	// .miner home returns player back to (0,-58,0) and halts.
 	_, _ = envAsync.mgr.Command(".miner home")
-	deadline = time.Now().Add(2 * time.Second)
+	deadline = time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) && envAsync.mod.state != minerStateHalted {
 		envAsync.step()
 		time.Sleep(time.Millisecond)
 	}
 	if envAsync.feet != (miner.Pos{X: 0, Y: -58, Z: 0}) || envAsync.mod.state != minerStateHalted {
-		t.Fatalf(".miner home ended at feet=%+v state=%s, want (0,-58,0) halted", envAsync.feet, envAsync.mod.state)
+		t.Fatalf(".miner home ended at feet=%+v state=%s, want (0,-58,0) halted; said %q", envAsync.feet, envAsync.mod.state, envAsync.ctx.saidCopy())
 	}
 	// Verify stale-generation plan results are discarded.
 	staleGen := envAsync.mod.planGen - 1

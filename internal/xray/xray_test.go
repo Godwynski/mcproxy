@@ -34,14 +34,14 @@ func TestHashStateOrderIrrelevantAndDistinct(t *testing.T) {
 }
 
 func TestBlock(t *testing.T) {
-	if Block(stone) != glass {
+	if DefaultFilter().Block(stone) != glass {
 		t.Error("stone not hidden")
 	}
-	if Block(Hash("minecraft:deepslate", map[string]any{"pillar_axis": "y"})) != glass {
+	if DefaultFilter().Block(Hash("minecraft:deepslate", map[string]any{"pillar_axis": "y"})) != glass {
 		t.Error("deepslate not hidden")
 	}
 	for _, id := range []uint32{diamond, water, glass, Hash("minecraft:air", nil)} {
-		if Block(id) != id {
+		if DefaultFilter().Block(id) != id {
 			t.Errorf("block %#x should pass through", id)
 		}
 	}
@@ -81,7 +81,7 @@ func TestSubChunksRewritesPalettes(t *testing.T) {
 		[]byte{1}, layer(3, diamond, glass, water),
 		trailer,
 	)
-	got, err := SubChunks(in, 3)
+	got, err := DefaultFilter().SubChunks(in, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestSubChunksRewritesPalettes(t *testing.T) {
 
 func TestSubChunksZeroCountIsCopy(t *testing.T) {
 	in := []byte{1, 2, 3}
-	got, err := SubChunks(in, 0)
+	got, err := DefaultFilter().SubChunks(in, 0)
 	if err != nil || !bytes.Equal(got, in) {
 		t.Fatalf("got %x, %v", got, err)
 	}
@@ -125,7 +125,7 @@ func TestSubChunksErrors(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := SubChunks(tc.in, tc.count)
+			_, err := DefaultFilter().SubChunks(tc.in, tc.count)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want containing %q", err, tc.want)
 			}
@@ -255,8 +255,8 @@ func TestPresetsAndCustomOreFiltering(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, id := range allFillers {
-			if got := f.Block(id); got != GlassID() {
-				t.Fatalf("filler %#x -> %#x, want glass %#x", id, got, GlassID())
+			if got := f.Block(id); got != glass {
+				t.Fatalf("filler %#x -> %#x, want glass %#x", id, got, glass)
 			}
 		}
 		for _, id := range append(append([]uint32(nil), overworldOres...), netherOres...) {
@@ -282,12 +282,12 @@ func TestPresetsAndCustomOreFiltering(t *testing.T) {
 			}
 		}
 		for _, id := range netherOres {
-			if got := f.Block(id); got != GlassID() {
+			if got := f.Block(id); got != glass {
 				t.Fatalf("overworld preset did not hide nether ore %#x", id)
 			}
 		}
 		for _, id := range allFillers {
-			if got := f.Block(id); got != GlassID() {
+			if got := f.Block(id); got != glass {
 				t.Fatalf("overworld preset did not hide filler %#x", id)
 			}
 		}
@@ -309,7 +309,7 @@ func TestPresetsAndCustomOreFiltering(t *testing.T) {
 			}
 		}
 		for _, id := range overworldOres {
-			if got := f.Block(id); got != GlassID() {
+			if got := f.Block(id); got != glass {
 				t.Fatalf("nether preset did not hide overworld ore %#x", id)
 			}
 		}
@@ -348,7 +348,7 @@ func TestPresetsAndCustomOreFiltering(t *testing.T) {
 			Hash("minecraft:nether_gold_ore", nil),
 			Hash("minecraft:quartz_ore", nil),
 		} {
-			if got := f.Block(id); got != GlassID() {
+			if got := f.Block(id); got != glass {
 				t.Fatalf("unselected ore %#x was not hidden", id)
 			}
 		}
@@ -371,10 +371,10 @@ func TestPresetsAndCustomOreFiltering(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if f.Block(Hash("minecraft:coal_ore", nil)) != GlassID() {
+		if f.Block(Hash("minecraft:coal_ore", nil)) != glass {
 			t.Fatal("overridden coal_ore should be hidden")
 		}
-		if f.Block(Hash("minecraft:deepslate_copper_ore", nil)) != GlassID() {
+		if f.Block(Hash("minecraft:deepslate_copper_ore", nil)) != glass {
 			t.Fatal("overridden deepslate_copper_ore should be hidden")
 		}
 		if f.Block(Hash("minecraft:ancient_debris", nil)) != Hash("minecraft:ancient_debris", nil) {
@@ -410,7 +410,7 @@ func TestPresetsAndCustomOreFiltering(t *testing.T) {
 		if none.Config().Preset != PresetCustom {
 			t.Fatalf("empty SelectedOres preset = %q, want %q", none.Config().Preset, PresetCustom)
 		}
-		if none.Block(Hash("minecraft:diamond_ore", nil)) != GlassID() {
+		if none.Block(Hash("minecraft:diamond_ore", nil)) != glass {
 			t.Fatal("empty custom selection should hide diamond_ore")
 		}
 		if none.Block(water) != water {
@@ -442,10 +442,10 @@ func TestSubChunksAllValidBitWidths(t *testing.T) {
 			var in, want []byte
 			if bits == 0 {
 				in = join([]byte{9, 1, 0x00}, layer(0, iron))
-				want = join([]byte{9, 1, 0x00}, layer(0, GlassID()))
+				want = join([]byte{9, 1, 0x00}, layer(0, glass))
 			} else {
 				in = join([]byte{9, 2, 0x01}, layer(bits, stone, iron, diamond, custom), layer(0, water))
-				want = join([]byte{9, 2, 0x01}, layer(bits, GlassID(), GlassID(), diamond, custom), layer(0, water))
+				want = join([]byte{9, 2, 0x01}, layer(bits, glass, glass, diamond, custom), layer(0, water))
 			}
 			orig := bytes.Clone(in)
 			got, err := f.SubChunks(in, 1)
@@ -487,7 +487,7 @@ func TestFilterPacketConsistency(t *testing.T) {
 			t.Fatal(err)
 		}
 		out := outPk.(*packet.LevelChunk)
-		want := join([]byte{9, 2, 0x00}, layer(2, GlassID(), GlassID(), diamond, chest), layer(0, water), []byte{0xDE, 0xAD})
+		want := join([]byte{9, 2, 0x00}, layer(2, glass, glass, diamond, chest), layer(0, water), []byte{0xDE, 0xAD})
 		if !bytes.Equal(out.RawPayload, want) {
 			t.Fatal("filtered LevelChunk payload mismatch")
 		}
@@ -573,7 +573,7 @@ func TestFilterPacketConsistency(t *testing.T) {
 		}
 		out := outPk.(*packet.SubChunk)
 		got0, _ := out.SubChunkEntries[0].RawPayload.Value()
-		want0 := join([]byte{9, 1, 0x00}, layer(2, GlassID(), GlassID(), diamond, water))
+		want0 := join([]byte{9, 1, 0x00}, layer(2, glass, glass, diamond, water))
 		if !bytes.Equal(got0, want0) {
 			t.Fatal("valid sub-chunk entry was not rewritten")
 		}
@@ -593,7 +593,7 @@ func TestFilterPacketConsistency(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if outUB.(*packet.UpdateBlock).NewBlockRuntimeID != GlassID() {
+		if outUB.(*packet.UpdateBlock).NewBlockRuntimeID != glass {
 			t.Fatal("UpdateBlock unselected ore not mapped to glass")
 		}
 		if ub.NewBlockRuntimeID != coal {
@@ -623,13 +623,13 @@ func TestFilterPacketConsistency(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := outUSB.(*packet.UpdateSubChunkBlocks)
-		wantBlocks := []uint32{GlassID(), GlassID(), diamond, chest}
+		wantBlocks := []uint32{glass, glass, diamond, chest}
 		for i, w := range wantBlocks {
 			if got.Blocks[i].BlockRuntimeID != w {
 				t.Fatalf("Blocks[%d] = %#x, want %#x", i, got.Blocks[i].BlockRuntimeID, w)
 			}
 		}
-		if got.Extra[0].BlockRuntimeID != water || got.Extra[1].BlockRuntimeID != GlassID() {
+		if got.Extra[0].BlockRuntimeID != water || got.Extra[1].BlockRuntimeID != glass {
 			t.Fatalf("Extra layer mismatch: %+v", got.Extra)
 		}
 		if usb.Blocks[0].BlockRuntimeID != stone || usb.Extra[1].BlockRuntimeID != coal {
@@ -667,8 +667,8 @@ func TestThroughWallsAllowlistMode(t *testing.T) {
 		Hash("minecraft:raw_copper_block", nil),
 	}
 	for _, id := range hidden {
-		if got := f.Block(id); got != GlassID() {
-			t.Fatalf("ThroughWalls should replace %#x with glass (%#x), got %#x", id, GlassID(), got)
+		if got := f.Block(id); got != glass {
+			t.Fatalf("ThroughWalls should replace %#x with glass (%#x), got %#x", id, glass, got)
 		}
 	}
 
@@ -734,5 +734,29 @@ func TestBlockNameResolvesBedrockInfiniburnAndVanillaStates(t *testing.T) {
 	drip := Hash("minecraft:pointed_dripstone", map[string]any{"dripstone_thickness": "tip", "hanging": false})
 	if name, ok := BlockName(drip); !ok || name != "minecraft:pointed_dripstone" {
 		t.Fatalf("BlockName(pointed_dripstone) = (%q, %v), want (minecraft:pointed_dripstone, true)", name, ok)
+	}
+}
+
+// A v9 sub-chunk with zero layers is empty: the filter passes it through and lookups read air.
+func TestZeroLayerSubChunkIsAir(t *testing.T) {
+	empty := []byte{9, 0, 0xFE} // version 9, 0 layers, y index -2
+	y, layers, err := ReadSubChunkHeader(bytes.NewBuffer(empty), 5)
+	if err != nil || layers != 0 || y != -2 {
+		t.Fatalf("header = (%d, %d, %v), want (-2, 0, nil)", y, layers, err)
+	}
+	f, err := NewFilter(Config{Preset: PresetAll})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.SubChunks(empty, 1)
+	if err != nil || !bytes.Equal(out, empty) {
+		t.Fatalf("filter = (%x, %v), want unchanged %x", out, err, empty)
+	}
+	if _, id, err := readSubChunkBlock(bytes.NewBuffer(empty), 0, 0); err != nil || id != airBlockID {
+		t.Fatalf("block = (%d, %v), want air", id, err)
+	}
+	ids := subChunkSource{raw: empty, baseY: 0, count: 1, exactY: true}.decode(-2)
+	if ids == nil || ids[0] != airBlockID || ids[4095] != airBlockID {
+		t.Fatal("decoded zero-layer sub-chunk is not all air")
 	}
 }

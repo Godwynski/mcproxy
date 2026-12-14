@@ -260,7 +260,7 @@ func (b *AutoBuilder) transferStorage(ctx Ctx, w *World) bool {
 			action.Source = protocol.StackRequestSlotInfo{Container: c.StackContainer(), Slot: byte(i), StackNetworkID: stack.StackNetworkID}
 			action.Destination = minerSlotInfo(dst, w.Inventory[dst])
 			move := &builderInventoryMove{
-				id: b.takeRequestID(), deadline: b.tick + 80, inventory: map[byte]protocol.ItemInstance{byte(dst): stack},
+				id: w.Inv.NextRequestID(), deadline: b.tick + 80, inventory: map[byte]protocol.ItemInstance{byte(dst): stack},
 				container: map[byte]protocol.ItemInstance{byte(i): stack}, window: c.WindowID,
 			}
 			if b.job.Config.ReturnUnused && w.Inventory[dst].Stack.Count == 0 {
@@ -271,7 +271,7 @@ func (b *AutoBuilder) transferStorage(ctx Ctx, w *World) bool {
 					}
 				}
 			}
-			if !b.sendBuilderTransfer(ctx, move, action) {
+			if !b.sendBuilderTransfer(ctx, w, move, action) {
 				return false
 			}
 			b.activity = "Restocking " + material.ItemName

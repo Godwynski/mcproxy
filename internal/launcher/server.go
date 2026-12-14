@@ -182,19 +182,7 @@ type handler struct {
 	launch       sync.Mutex
 }
 
-func New(addr string, gamePort int, directory realmDirectory, device device) (http.Handler, error) {
-	return NewWithRuntime(addr, gamePort, directory, device, nil)
-}
-
-func NewWithRuntime(addr string, gamePort int, directory realmDirectory, device device, runtime RuntimeProvider) (http.Handler, error) {
-	return NewWithLogs(addr, gamePort, directory, device, runtime, nil)
-}
-
-func NewWithLogs(addr string, gamePort int, directory realmDirectory, device device, runtime RuntimeProvider, logs *LogBuffer) (http.Handler, error) {
-	return NewWithShutdown(addr, gamePort, directory, device, runtime, logs, nil)
-}
-
-func NewWithShutdown(addr string, gamePort int, directory realmDirectory, device device, runtime RuntimeProvider, logs *LogBuffer, onShutdown func()) (http.Handler, error) {
+func New(addr string, gamePort int, directory realmDirectory, device device, runtime RuntimeProvider, logs *LogBuffer, onShutdown func()) (http.Handler, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil || host != "127.0.0.1" {
 		return nil, fmt.Errorf("launcher address must be 127.0.0.1:port")

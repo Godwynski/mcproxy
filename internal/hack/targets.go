@@ -55,14 +55,6 @@ type targetFilter struct {
 	blacklist     *StringSetting
 }
 
-func (b *Base) targetSettings(players, hostile, passive bool) targetFilter {
-	return targetFilter{
-		players: b.Bool("players", "Players", players),
-		hostile: b.Bool("hostile", "Hostile mobs", hostile),
-		passive: b.Bool("passive", "Passive mobs", passive),
-	}
-}
-
 func (b *Base) richTargetSettings(opts targetOpts) targetFilter {
 	return targetFilter{
 		rng:           b.Float("range", "Range", opts.rangeDef, opts.rangeMin, opts.rangeMax, opts.rangeStep),

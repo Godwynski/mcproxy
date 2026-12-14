@@ -1,7 +1,6 @@
 package hack
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -16,14 +15,6 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-const macroWaypointStatInterval = 2 * time.Second
-
-type cachedWaypoint struct {
-	Name      string
-	X, Y, Z   float64
-	Dimension int32
-}
-
 // MacroMod hosts the macro.Engine inside a hack session and runs steps from OnTick.
 type MacroMod struct {
 	*Base
@@ -31,21 +22,13 @@ type MacroMod struct {
 	clock          func() time.Time
 	mgr            *Manager
 	macrosPath     string
-	waypointsPath  string
 	loaded         bool
 	commandRunner  func(line string) error
 	waypointLookup func(name string) (float64, float64, float64, bool)
 
-	wpMu        sync.Mutex
-	wpStore     *nav.WaypointStore
-	wpTargetID  string
-	wpLastStat  time.Time
-	wpModTime   time.Time
-	wpSize      int64
-	wpHasFile   bool
-	wpCache     []cachedWaypoint
-	wpReadCount int // test observability for cache hits
-	wpStatCount int // test observability for stat throttling
+	wpMu       sync.Mutex
+	wpStore    *nav.WaypointStore
+	wpTargetID string
 
 	chatMu       sync.Mutex
 	lastChatSent time.Time
@@ -70,7 +53,7 @@ func NewMacroWithClock(clock func() time.Time) *MacroMod {
 	}
 }
 
-// SetWaypointStore injects an in-memory nav.WaypointStore for waypoint condition lookups.
+// SetWaypointStore sets the waypoint store and the world (target) that waypoint conditions read.
 func (m *MacroMod) SetWaypointStore(store *nav.WaypointStore, targetID string) {
 	m.wpMu.Lock()
 	m.wpStore = store
@@ -83,7 +66,6 @@ func (m *MacroMod) setConfigDir(dir string) {
 		return
 	}
 	m.macrosPath = filepath.Join(dir, "macros.json")
-	m.waypointsPath = filepath.Join(dir, "waypoints.json")
 	_ = m.Reload()
 }
 
@@ -259,17 +241,13 @@ func (e macroEnv) Waypoint(name string) (float64, float64, float64, bool) {
 	store := e.mod.wpStore
 	targetID := e.mod.wpTargetID
 	e.mod.wpMu.Unlock()
-	if store != nil {
-		if wp, ok := store.Find(targetID, name); ok && wp.Dimension == dim {
-			return float64(wp.X), float64(wp.Y), float64(wp.Z), true
-		}
+	if store == nil {
 		return 0, 0, 0, false
 	}
-
-	if e.mod.waypointsPath == "" {
-		return 0, 0, 0, false
+	if wp, ok := store.Find(targetID, name); ok && wp.Dimension == dim {
+		return float64(wp.X), float64(wp.Y), float64(wp.Z), true
 	}
-	return e.mod.lookupCachedWaypoint(name, dim)
+	return 0, 0, 0, false
 }
 
 func (m *MacroMod) now() time.Time {
@@ -277,65 +255,6 @@ func (m *MacroMod) now() time.Time {
 		return m.clock()
 	}
 	return time.Now()
-}
-
-func (m *MacroMod) lookupCachedWaypoint(name string, dim int32) (float64, float64, float64, bool) {
-	now := m.now()
-	m.wpMu.Lock()
-	defer m.wpMu.Unlock()
-
-	needStat := m.wpLastStat.IsZero() || now.Sub(m.wpLastStat) >= macroWaypointStatInterval
-	if needStat {
-		m.wpLastStat = now
-		m.wpStatCount++
-		info, err := os.Stat(m.waypointsPath)
-		if err != nil {
-			m.wpHasFile = false
-			m.wpCache = nil
-		} else if !m.wpHasFile || !info.ModTime().Equal(m.wpModTime) || info.Size() != m.wpSize {
-			m.wpReadCount++
-			data, rerr := os.ReadFile(m.waypointsPath)
-			if rerr != nil {
-				m.wpHasFile = false
-				m.wpCache = nil
-			} else {
-				var wf struct {
-					Targets map[string][]struct {
-						Name      string  `json:"name"`
-						X         float32 `json:"x"`
-						Y         float32 `json:"y"`
-						Z         float32 `json:"z"`
-						Dimension int32   `json:"dimension"`
-					} `json:"targets"`
-				}
-				if json.Unmarshal(data, &wf) == nil {
-					var parsed []cachedWaypoint
-					for _, list := range wf.Targets {
-						for _, wp := range list {
-							parsed = append(parsed, cachedWaypoint{
-								Name:      wp.Name,
-								X:         float64(wp.X),
-								Y:         float64(wp.Y),
-								Z:         float64(wp.Z),
-								Dimension: wp.Dimension,
-							})
-						}
-					}
-					m.wpCache = parsed
-					m.wpModTime = info.ModTime()
-					m.wpSize = info.Size()
-					m.wpHasFile = true
-				}
-			}
-		}
-	}
-
-	for _, wp := range m.wpCache {
-		if wp.Dimension == dim && strings.EqualFold(wp.Name, name) {
-			return wp.X, wp.Y, wp.Z, true
-		}
-	}
-	return 0, 0, 0, false
 }
 
 func (e macroEnv) SendChat(msg string) error {

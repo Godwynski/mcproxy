@@ -19,7 +19,6 @@ const (
 	blockespFaceBaseNS     uint64  = 0x4246 // 0x4246..0x424B for faces 0..5
 	blockespFrameNS        uint64  = uint64(0x424C) << 48
 	blockespIDMask         uint64  = 0x0000FFFFFFFFFFFF
-	blockespMaxPerPacket           = 128
 	blockespCadence                = 6
 	blockespLODDist        float32 = 20
 	blockespBoxDist        float32 = 32
@@ -274,10 +273,10 @@ func (m *BlockESP) OnDisable(ctx Ctx, _ *World) error {
 	}
 	removals := make([]protocol.PrimitiveShape, 0, len(m.active))
 	for id := range m.active {
-		removals = append(removals, blockespRemoveShape(id))
+		removals = append(removals, removeShape(id))
 	}
 	clear(m.active)
-	return blockespSendBatched(ctx, removals)
+	return sendShapesBatched(ctx, removals)
 }
 
 func (m *BlockESP) OnServerPacket(_ Ctx, _ *World, pk packet.Packet) (packet.Packet, bool) {
@@ -632,7 +631,7 @@ func (m *BlockESP) OnTick(ctx Ctx, w *World) error {
 	var delta []protocol.PrimitiveShape
 	for id := range m.active {
 		if _, keep := desired[id]; !keep {
-			delta = append(delta, blockespRemoveShape(id))
+			delta = append(delta, removeShape(id))
 			delete(m.active, id)
 		}
 	}
@@ -647,7 +646,7 @@ func (m *BlockESP) OnTick(ctx Ctx, w *World) error {
 	m.lastEvalLimit = limit
 	m.lastEvalLavaSurface = lavaSurface
 	m.lastEvalLavaOcean = lavaOcean
-	return blockespSendBatched(ctx, delta)
+	return sendShapesBatched(ctx, delta)
 }
 
 func (m *BlockESP) clearActive(ctx Ctx) error {
@@ -656,10 +655,10 @@ func (m *BlockESP) clearActive(ctx Ctx) error {
 	}
 	removals := make([]protocol.PrimitiveShape, 0, len(m.active))
 	for id := range m.active {
-		removals = append(removals, blockespRemoveShape(id))
+		removals = append(removals, removeShape(id))
 	}
 	clear(m.active)
-	return blockespSendBatched(ctx, removals)
+	return sendShapesBatched(ctx, removals)
 }
 
 var sixDirs = [6][3]int32{
@@ -722,25 +721,6 @@ func blockespPackID(ns uint64, dim, x, y, z int32) uint64 {
 	uz := uint64(uint32(z)) & 0xFFFF
 	ud := uint64(uint32(dim+1)) & 0x3
 	return ns | ((ud << 46) | (ux << 27) | (uy << 16) | uz)
-}
-
-func blockespRemoveShape(id uint64) protocol.PrimitiveShape {
-	return protocol.PrimitiveShape{
-		NetworkID:      id,
-		ExtraShapeData: &protocol.LastShape{},
-	}
-}
-
-func blockespSendBatched(ctx Ctx, shapes []protocol.PrimitiveShape) error {
-	for i := 0; i < len(shapes); i += blockespMaxPerPacket {
-		end := min(i+blockespMaxPerPacket, len(shapes))
-		chunk := make([]protocol.PrimitiveShape, end-i)
-		copy(chunk, shapes[i:end])
-		if err := ctx.SendToClient(&packet.PrimitiveShapes{Shapes: chunk}); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func valueOrNone(s string) string {

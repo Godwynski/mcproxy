@@ -25,7 +25,7 @@ Copy `config.example.json` to `config.json` and configure either a Realm or a di
 
 | Field | Default | Notes |
 | --- | --- | --- |
-| `listen_addr` | `127.0.0.1:19132` | Local bind address. Must be `127.0.0.1:<port>` for `nethernet`. |
+| `listen_addr` | `127.0.0.1:19132` | Local bind address. Must be `127.0.0.1:<port>` for `nethernet` and a loopback address for `raknet` (the proxy joins as your account, so it must not be reachable from the network). |
 | `listen_transport` | `nethernet` (for `realm`) / `raknet` (for `remote_addr`) | `nethernet` for Bedrock 1.26.66 Realms; `raknet` for legacy direct servers. |
 | `realm` | — | Realm name. Set `realm` **or** `remote_addr`, not both. |
 | `remote_addr` | — | Direct server `host:port`. |
@@ -221,7 +221,7 @@ All `.` commands are intercepted locally and never sent to the server or Realm c
 | `.panic` | Turn all hack modules off, stop all running macros, and clear local overrides |
 | `.xray` / `.xray storage` / `.xray search <block>` | Toggle ore/chest frames, storage-only frames, or custom block search |
 | `.wp add\|list\|del\|select\|near\|beacons` | Manage waypoints, nearest-5 guidance, and beacons (alias: `.waypoint`) |
-| `.wp export [file]` / `.wp import <file>` | Export or import waypoints JSON inside the app data dir |
+| `.wp export [file]` / `.wp import <file>` | Export or import waypoints JSON in the app data dir's `exports` folder |
 | `.death` | Show last death coordinates |
 | `.find <item>` | Fuzzy-search indexed chests with total match count |
 | `.vein` / `.tunnel <n>` / `.chop stop` | Vein miner, tunneller, and treechop controls |

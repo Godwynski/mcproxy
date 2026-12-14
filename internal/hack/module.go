@@ -10,6 +10,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
@@ -71,7 +72,7 @@ type Commander interface {
 // Base implements the boring parts of Module. Construct with NewBase.
 type Base struct {
 	id, name, category, desc string
-	enabled                  bool
+	enabled                  atomic.Bool // read by web handlers without the manager lock
 	settings                 []Setting
 }
 
@@ -85,8 +86,8 @@ func (b *Base) Name() string        { return b.name }
 func (b *Base) Category() string    { return b.category }
 func (b *Base) Description() string { return b.desc }
 func (b *Base) Settings() []Setting { return b.settings }
-func (b *Base) Enabled() bool       { return b.enabled }
-func (b *Base) setEnabled(v bool)   { b.enabled = v }
+func (b *Base) Enabled() bool       { return b.enabled.Load() }
+func (b *Base) setEnabled(v bool)   { b.enabled.Store(v) }
 
 func (b *Base) OnEnable(Ctx, *World) error  { return nil }
 func (b *Base) OnDisable(Ctx, *World) error { return nil }

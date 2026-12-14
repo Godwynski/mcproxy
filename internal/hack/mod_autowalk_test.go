@@ -48,8 +48,10 @@ func waitDisabled(t *testing.T, m *Manager, id string) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if mod, _ := m.Module(id); !mod.Enabled() {
-			return
+		for _, info := range m.Infos() { // under the manager lock: the whole toggle has finished
+			if info.ID == id && !info.Enabled {
+				return
+			}
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -75,8 +77,8 @@ func TestAutoWalkHoldsKeyAndStopsWhenPlayerReleasesW(t *testing.T) {
 		t.Fatal(err)
 	}
 	fw.last(t, true)
-	if countSaid(ctx.said, "AutoWalk on") != 1 {
-		t.Fatalf("no feedback: %v", ctx.said)
+	if countSaid(ctx.saidCopy(), "AutoWalk on") != 1 {
+		t.Fatalf("no feedback: %v", ctx.saidCopy())
 	}
 	pos := m.World().Self.Pos
 	// Before forward input shows up (adb latency) nothing stops it.
@@ -114,8 +116,8 @@ func TestAutoWalkStopsOnBackKey(t *testing.T) {
 func TestAutoWalkPacketModeInjectsForward(t *testing.T) {
 	m, _, ctx := newWalkMgr(t, nil)
 	_ = m.SetEnabled("autowalk", true)
-	if countSaid(ctx.said, "packet mode") != 1 {
-		t.Fatalf("packet-mode warning missing: %v", ctx.said)
+	if countSaid(ctx.saidCopy(), "packet mode") != 1 {
+		t.Fatalf("packet-mode warning missing: %v", ctx.saidCopy())
 	}
 	out, _ := m.HandleClient(authInput(m.World().Self.Pos, 1))
 	p := out.(*packet.PlayerAuthInput)
@@ -270,8 +272,8 @@ func TestAutoWalkPacketModeSettingBypassesWalker(t *testing.T) {
 	if err := m.SetEnabled("autowalk", true); err != nil {
 		t.Fatal(err)
 	}
-	if countSaid(ctx.said, "packet mode") != 1 {
-		t.Fatalf("expected packet mode message, got %v", ctx.said)
+	if countSaid(ctx.saidCopy(), "packet mode") != 1 {
+		t.Fatalf("expected packet mode message, got %v", ctx.saidCopy())
 	}
 	out, _ := m.HandleClient(authInput(m.World().Self.Pos, 1))
 	p := out.(*packet.PlayerAuthInput)
@@ -295,8 +297,8 @@ func TestAutoWalkDeviceErrorAutoDisablesAndReportsToChat(t *testing.T) {
 	if aw.Enabled() {
 		t.Fatal("AutoWalk stayed enabled after device error")
 	}
-	if countSaid(ctx.said, "AutoWalk error: adb offline") != 1 {
-		t.Fatalf("expected chat error feedback, got %v", ctx.said)
+	if countSaid(ctx.saidCopy(), "AutoWalk error: adb offline") != 1 {
+		t.Fatalf("expected chat error feedback, got %v", ctx.saidCopy())
 	}
 }
 

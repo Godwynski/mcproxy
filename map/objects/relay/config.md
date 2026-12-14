@@ -3,7 +3,7 @@ type: object
 cluster: relay
 universe: live
 status: verified
-verified_date: 2026-12-06
+verified_date: 2026-12-14
 entity: internal/config/config.go
 description: Startup config.json, hot-reload watcher, per-target WorldProfile store, and Microsoft OAuth token cache
 ---
@@ -22,7 +22,7 @@ Splitting startup/static routing (`config.json`) from mutable per-world UI prefe
 - `config.ProfileStore`: atomic JSON store (`fsutil`) mapping `targetID` -> `WorldProfile` (X-ray style/preset/ores, HUD, favorites).
 - `auth.TokenSource`: loads/refreshes Microsoft Live OAuth token, prints device-code prompt on first run, enforces regular file + Windows ACL (`protectTokenFile`), saves atomically via temp+rename.
 
-Citations: `internal/config/config.go:14-34`, `internal/config/config.go:37-120`, `internal/config/profiles.go:22-50`, `internal/config/profiles.go:125-191`, `internal/config/reload.go:12-54`, `internal/auth/token.go:20-60`.
+Citations: `internal/config/config.go:14-34`, `internal/config/config.go:37-120`, `internal/config/profiles.go:23-51`, `internal/config/profiles.go:126-192`, `internal/config/reload.go:12-54`, `internal/auth/token.go:20-60`.
 
 ## Connected to
 

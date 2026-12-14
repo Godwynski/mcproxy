@@ -1,9 +1,8 @@
 package hack
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
+	"log/slog"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -85,16 +84,12 @@ type friendsFile struct {
 }
 
 // LoadFriends loads friends from a JSON file, replacing the in-memory set when the file exists.
+// An unparseable file is moved to friends.json.bad; an error means it could not be moved and
+// the caller must not save over it.
 func LoadFriends(path string) error {
-	if path == "" {
-		return nil
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
 	var f friendsFile
-	if err := json.Unmarshal(data, &f); err != nil {
+	ok, err := fsutil.ReadJSON(path, &f)
+	if err != nil || !ok {
 		return err
 	}
 	next := make(map[string]bool, len(f.Friends))
@@ -135,7 +130,10 @@ func (m *FriendsModule) setConfigDir(dir string) {
 		return
 	}
 	m.path = filepath.Join(dir, "friends.json")
-	_ = LoadFriends(m.path)
+	if err := LoadFriends(m.path); err != nil {
+		slog.Warn("friends list unreadable; not saving friend changes this session", "err", err)
+		m.path = "" // SaveFriends("") writes nothing
+	}
 }
 
 func (m *FriendsModule) Commands() []string { return []string{".friend"} }

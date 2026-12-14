@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -90,8 +91,9 @@ func (l Library) List() ([]LibraryEntry, error) {
 			continue
 		}
 		item, err := l.entry(id)
-		if err != nil {
-			return nil, err
+		if err != nil { // one damaged entry must not hide the rest of the library
+			slog.Warn("skipping unreadable structure library entry", "id", id, "err", err)
+			continue
 		}
 		items = append(items, item)
 	}

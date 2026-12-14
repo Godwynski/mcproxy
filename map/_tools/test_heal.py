@@ -72,6 +72,15 @@ class HealTest(unittest.TestCase):
         self.run_heal()
         self.assertIn("`internal/foo/a.go:7`", self.card.read_text(encoding="utf-8"))
 
+    def test_chained_relocations_do_not_merge_citations(self):
+        # A moves onto B's old line while B moves further: each must keep its own line.
+        self.put_card(card(cite="A `internal/foo/a.go:3`, B `internal/foo/a.go:7`"))
+        self.run_heal()
+        self.src.write_text("//\n//\n//\n//\n" + GO, encoding="utf-8")
+        r = self.run_heal()
+        self.assertTrue(r["healthy"], r)
+        self.assertIn("A `internal/foo/a.go:7`, B `internal/foo/a.go:11`", self.card.read_text(encoding="utf-8"))
+
     # drift
     def test_changed_cited_lines_flip_card_to_stale(self):
         self.run_heal()

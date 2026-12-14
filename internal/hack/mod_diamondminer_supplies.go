@@ -61,7 +61,6 @@ const (
 	minerDropIntervalTicks = 200 // at most one junk drop per 10 s, in case a stack is picked up again
 	minerInvRetryTicks     = 100 // wait after a rejected inventory request
 	minerInvMaxFails       = 3   // stop moving items after this many rejections
-	minerSupplyNextID      = -5001
 )
 
 type minerSlotUndo struct {
@@ -88,7 +87,6 @@ type minerSupplies struct {
 	lastHealth float32
 	resume     minerState // state to return to after a supplies pause (0 = decide from the plan)
 
-	nextID   int32
 	pending  map[int32][]minerSlotUndo
 	fails    int
 	saidFail bool
@@ -104,8 +102,8 @@ func (s *minerSupplies) reset(w *World) {
 	if w != nil {
 		w.Self.setSlotBorrow(slotBorrowMiner, false)
 	}
-	pending, nextID, fails, said := s.pending, s.nextID, s.fails, s.saidFail
-	*s = minerSupplies{pending: pending, nextID: nextID, fails: fails, saidFail: said}
+	pending, fails, said := s.pending, s.fails, s.saidFail
+	*s = minerSupplies{pending: pending, fails: fails, saidFail: said}
 }
 
 func minerFoodOf(name string) (minerFoodInfo, bool) {
@@ -164,12 +162,8 @@ func minerHasFood(w *World) bool {
 	return false
 }
 
-// minerJunkSlot picks the junk stack to drop: the biggest, main inventory before hotbar, never the held
-// slot and never the last stack of filler blocks.
-func minerJunkSlot(w *World) (int, bool) {
-	return minerJunkSlotWith(w, false)
-}
-
+// minerJunkSlotWith picks the junk stack to drop: the biggest, main inventory before hotbar, never the held
+// slot and never the last stack of filler blocks. allowMobPlant adds the opt-in mob/plant drops.
 func minerJunkSlotWith(w *World, allowMobPlant bool) (int, bool) {
 	fillers := 0
 	for i := 0; i < min(36, len(w.Inventory)); i++ {
@@ -554,14 +548,10 @@ func (m *DiamondMiner) sendStackRequest(ctx Ctx, w *World, act protocol.StackReq
 		return false
 	}
 	s := &m.sup
-	if s.nextID == 0 {
-		s.nextID = minerSupplyNextID
-	}
 	if s.pending == nil {
 		s.pending = map[int32][]minerSlotUndo{}
 	}
-	id := s.nextID
-	s.nextID -= 2
+	id := w.Inv.NextRequestID()
 	var undo []minerSlotUndo
 	for slot, it := range next {
 		undo = append(undo, minerSlotUndo{slot, w.Inventory[slot]})
@@ -570,7 +560,18 @@ func (m *DiamondMiner) sendStackRequest(ctx Ctx, w *World, act protocol.StackReq
 	}
 	s.pending[id] = undo
 	req := protocol.ItemStackRequest{RequestID: id, Actions: []protocol.StackRequestAction{act}}
-	if err := w.Inv.Send(ctx, w.Self.RuntimeID, req, func() { m.stackFailed(ctx, w, id, "inventory did not open") }); err != nil {
+	done := func(r protocol.ItemStackResponse) {
+		if r.Status != protocol.ItemStackResponseStatusOK {
+			m.stackFailed(ctx, w, id, fmt.Sprintf("status %d", r.Status))
+			return
+		}
+		if _, mine := s.pending[id]; mine {
+			delete(s.pending, id)
+			s.fails = 0
+			w.applyStackSlots(ctx, r) // success fixes up the stack IDs
+		}
+	}
+	if err := w.Inv.Send(ctx, w.Self.RuntimeID, req, func() { m.stackFailed(ctx, w, id, "inventory did not open") }, done); err != nil {
 		m.stackFailed(ctx, w, id, "send failed")
 		return false
 	}
@@ -667,60 +668,4 @@ func (m *DiamondMiner) stagePick(ctx Ctx, w *World) bool {
 		return false
 	}
 	return m.stageToHotbar(ctx, w, slot)
-}
-
-// supplyResponse consumes the server's answers to the miner's own item stack requests: success fixes up
-// the stack IDs, failure undoes the local move.
-func (m *DiamondMiner) supplyResponse(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool, bool) {
-	s := &m.sup
-	p, ok := pk.(*packet.ItemStackResponse)
-	if !ok || len(s.pending) == 0 {
-		return pk, false, false
-	}
-	var kept []protocol.ItemStackResponse
-	for _, r := range p.Responses {
-		undo, mine := s.pending[r.RequestID]
-		if !mine {
-			kept = append(kept, r)
-			continue
-		}
-		delete(s.pending, r.RequestID)
-		if r.Status == protocol.ItemStackResponseStatusOK {
-			s.fails = 0
-			for _, c := range r.ContainerInfo {
-				id := c.Container.ContainerID
-				if id != protocol.ContainerHotBar && id != protocol.ContainerInventory && id != protocol.ContainerCombinedHotBarAndInventory {
-					continue
-				}
-				for _, si := range c.SlotInfo {
-					i := int(si.Slot)
-					if i >= len(w.Inventory) {
-						continue
-					}
-					it := w.Inventory[i]
-					if si.Count == 0 {
-						it = protocol.ItemInstance{}
-					} else {
-						it.StackNetworkID, it.Stack.Count = si.StackNetworkID, uint16(si.Count)
-					}
-					w.Inventory[i] = it
-					if ctx != nil {
-						_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(i), NewItem: it})
-					}
-				}
-			}
-			continue
-		}
-		s.pending[r.RequestID] = undo
-		m.stackFailed(ctx, w, r.RequestID, fmt.Sprintf("status %d", r.Status))
-	}
-	if len(kept) == len(p.Responses) {
-		return pk, false, false
-	}
-	if len(kept) == 0 {
-		return nil, true, true
-	}
-	q := *p
-	q.Responses = kept
-	return &q, false, true
 }

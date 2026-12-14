@@ -249,7 +249,7 @@ func (b *AutoBuilder) sendCraft(ctx Ctx, w *World, plan builderCraftPlan, atTabl
 		return false
 	}
 	recipe := plan.recipe
-	id := b.takeRequestID()
+	id := w.Inv.NextRequestID()
 	move := &builderInventoryMove{id: id, deadline: b.tick + 120, inventory: make(map[byte]protocol.ItemInstance)}
 	move.finished = func(ok bool) {
 		if ok {
@@ -289,12 +289,14 @@ func (b *AutoBuilder) sendCraft(ctx Ctx, w *World, plan builderCraftPlan, atTabl
 			b.addJobEvent("Crafting inventory did not open")
 		}
 	}
+	done := func(r protocol.ItemStackResponse) { b.finishMove(ctx, w, move, r) }
 	if atTable {
 		if err := ctx.SendToServer(&packet.ItemStackRequest{Requests: []protocol.ItemStackRequest{req}}); err != nil {
 			fail()
 			return false
 		}
-	} else if err := w.Inv.Send(ctx, w.Self.RuntimeID, req, fail); err != nil {
+		w.Inv.Expect(id, done)
+	} else if err := w.Inv.Send(ctx, w.Self.RuntimeID, req, fail, done); err != nil {
 		fail()
 		return false
 	}

@@ -1,7 +1,7 @@
 ---
 type: process
 status: verified
-verified_date: 2026-12-07
+verified_date: 2026-12-14
 description: Boot sequence from CLI flags and config.json through OAuth, listener, stores, keybinds, and World Launcher
 consumes: [../objects/relay/config.md, ../objects/relay/target.md]
 produces: [../objects/relay/proxy.md, ../objects/surfaces/world-launcher.md, ../objects/relay/mumu-bridge.md]

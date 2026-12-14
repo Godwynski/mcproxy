@@ -54,7 +54,7 @@ func autoBuildTestProxy(t *testing.T, dir string, target proxy.Target) *proxy.Pr
 
 func autoBuildTestHandler(t *testing.T, p *proxy.Proxy) http.Handler {
 	t.Helper()
-	h, err := NewWithRuntime(autoBuildTestHost, 19135, NoRealms{}, nil, p)
+	h, err := New(autoBuildTestHost, 19135, NoRealms{}, nil, p, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

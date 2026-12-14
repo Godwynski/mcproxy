@@ -13,8 +13,8 @@ func itemespCollectShapes(t *testing.T, pks []packet.Packet) []protocol.Primitiv
 	t.Helper()
 	var out []protocol.PrimitiveShape
 	for _, pk := range sentTo[*packet.PrimitiveShapes](pks) {
-		if len(pk.Shapes) > itemespMaxPerPacket {
-			t.Fatalf("packet has %d shapes, want <= %d", len(pk.Shapes), itemespMaxPerPacket)
+		if len(pk.Shapes) > shapesMaxPerPacket {
+			t.Fatalf("packet has %d shapes, want <= %d", len(pk.Shapes), shapesMaxPerPacket)
 		}
 		out = append(out, pk.Shapes...)
 	}

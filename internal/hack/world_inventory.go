@@ -217,6 +217,36 @@ func (w *World) observeStackRequestClient(p *packet.ItemStackRequest) {
 	}
 }
 
+// applyStackSlots copies the counts and stack IDs from an accepted response to a module's own request
+// into the main inventory and shows them to the client, whose next request must use the new stack IDs.
+func (w *World) applyStackSlots(ctx Ctx, r protocol.ItemStackResponse) {
+	for _, c := range r.ContainerInfo {
+		switch c.Container.ContainerID {
+		case protocol.ContainerHotBar, protocol.ContainerInventory, protocol.ContainerCombinedHotBarAndInventory:
+		default:
+			continue
+		}
+		for _, si := range c.SlotInfo {
+			i := int(si.Slot)
+			if i >= len(w.Inventory) {
+				continue
+			}
+			it := w.Inventory[i]
+			if si.Count == 0 {
+				it = protocol.ItemInstance{}
+			} else if it.Stack.NetworkID == 0 {
+				continue // the item type is unknown here; the server's InventorySlot will bring it
+			} else {
+				it.StackNetworkID, it.Stack.Count = si.StackNetworkID, uint16(si.Count)
+			}
+			w.Inventory[i] = it
+			if ctx != nil {
+				_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(i), NewItem: it})
+			}
+		}
+	}
+}
+
 // observeStackResponseServer reconciles client-initiated ItemStackRequests against the server's
 // response: updates StackNetworkID/Count on OK, or rolls back touched slots on rejection.
 func (w *World) observeStackResponseServer(p *packet.ItemStackResponse) {

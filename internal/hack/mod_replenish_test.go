@@ -56,7 +56,7 @@ func TestAutoReplenishRefillsAndSwallowsResponse(t *testing.T) {
 			{Status: protocol.ItemStackResponseStatusOK, RequestID: 999},
 		},
 	}
-	out, drop := m.OnServerPacket(ctx, w, resp)
+	out, drop := serverInv(ctx, w, resp)
 	if drop {
 		t.Fatalf("mixed response should not be fully dropped")
 	}

@@ -567,3 +567,23 @@ func TestAutoBuilderKnowsHardnessOfCommonPlayerBlocks(t *testing.T) {
 		t.Fatal("chest leaked into the shared hardness table")
 	}
 }
+
+// Web handlers (e.g. Proxy.MacroRun) read Enabled without the manager lock while the tick
+// goroutine toggles modules. Run with -race to check.
+func TestEnabledReadableWhileToggled(t *testing.T) {
+	mod := NewAutoSprint()
+	m := NewManager(&fakeCtx{}, testWorld(), "", []Module{mod})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 200 {
+			_ = mod.Enabled()
+		}
+	}()
+	for i := range 200 {
+		if err := m.SetEnabled("autosprint", i%2 == 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	<-done
+}

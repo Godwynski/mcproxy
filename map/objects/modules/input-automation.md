@@ -3,7 +3,7 @@ type: object
 cluster: modules
 universe: live
 status: verified
-verified_date: 2026-12-06
+verified_date: 2026-12-14
 entity: internal/keybind/store.go
 description: Windows PC hotkeys, in-game double-tap-sneak gesture, and deterministic tick-driven macro engine
 ---
@@ -18,11 +18,11 @@ Windows hotkeys (`hook_windows.go`) only fire when `keybind.MuMuInFront()` is tr
 
 ## Shape
 
-- `keybind.Store`: atomic JSON (`%APPDATA%/mcproxy/binds.json`) storing `Keys map[string]string` (defaults: `F12` `.panic`, `F6` `killaura`, `F7` `.xray`, `F8` `treechop`, `F9` `autowalk`) and `SneakDoubleTap` (default `autowalk`).
+- `keybind.Store`: atomic JSON (`%APPDATA%/mcproxy/binds.json`) storing `Keys map[string]string` (defaults: `F12` `.panic`, `F6` `killaura`, `F7` `.xray`, `F8` `treechop`, `F9` `autowalk`) and `SneakDoubleTap` (default `autowalk`). A file that fails to parse is moved to `binds.json.bad`; one that cannot be read or moved is never written this run.
 - `keybind.Matcher` + `SneakDoubleTap`: matches key combos via Windows low-level hook (`cmd/proxy/main.go:195-208`) and observes Bedrock sneak flags in `proxy.session`.
 - `macro.Engine`: stack-based stepper supporting repeats, waits, health-threshold latches, and interval triggers; bridged via `internal/proxy/macro_bridge.go` and `internal/hack/mod_macro.go`.
 
-Citations: `internal/keybind/store.go:16-60`, `internal/keybind/matcher.go:5`, `internal/keybind/gesture.go:6`, `internal/macro/engine.go:11-60`, `internal/macro/types.go:62-67`, `cmd/proxy/main.go:195-208`.
+Citations: `internal/keybind/store.go:16-68`, `internal/keybind/matcher.go:5`, `internal/keybind/gesture.go:6`, `internal/macro/engine.go:11-60`, `internal/macro/types.go:62-67`, `cmd/proxy/main.go:195-208`.
 
 ## Connected to
 

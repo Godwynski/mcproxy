@@ -70,7 +70,7 @@ func TestSocialAPIEndpointsAndValidation(t *testing.T) {
 			{Seq: 2, Time: ts.Add(time.Second), Type: "chat", Sender: "Bob", Message: "muted msg", Muted: true},
 		},
 	}
-	h, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt)
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestSocialAPIEndpointsAndValidation(t *testing.T) {
 	}
 
 	// Launcher without runtime -> 503
-	plain, _ := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{})
+	plain, _ := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, nil, nil, nil)
 	if w := getReq(plain, "/api/players"); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("no proxy /api/players: %d", w.Code)
 	}

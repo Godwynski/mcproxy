@@ -73,7 +73,7 @@ func TestLauncherPresetsAndTargetsAPI(t *testing.T) {
 		},
 		active: "main",
 	}
-	h, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt)
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestLauncherPresetsAndTargetsAPI(t *testing.T) {
 	}
 
 	// Without preset runtime: GET/POST /api/presets -> 503, GET /api/targets -> 200 empty.
-	plain, _ := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{})
+	plain, _ := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, nil, nil, nil)
 	req = httptest.NewRequest(http.MethodGet, local+"/api/presets", nil)
 	w = httptest.NewRecorder()
 	plain.ServeHTTP(w, req)
@@ -167,7 +167,7 @@ func TestLauncherPresetsAndTargetsAPI(t *testing.T) {
 			{Name: "mining", Enabled: []string{"fastmine", "xray"}},
 		},
 	}
-	hs, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, sumRT)
+	hs, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, sumRT, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestPresetListStillWorksWhenPreviewIsUnavailable(t *testing.T) {
 		presetFixtureRuntime: &presetFixtureRuntime{presets: map[string]bool{"Mining": true}},
 		detailsErr:           errors.New("details unavailable"),
 	}
-	h, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt)
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

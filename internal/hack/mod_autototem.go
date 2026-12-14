@@ -10,7 +10,6 @@ const autototemItemName = "minecraft:totem_of_undying"
 // AutoTotem moves a totem of undying from the inventory into an empty offhand.
 type AutoTotem struct {
 	*Base
-	nextID   int32
 	cooldown int
 	pending  map[int32]func()
 }
@@ -21,7 +20,6 @@ func init() { Register(func() Module { return NewAutoTotem() }) }
 func NewAutoTotem() *AutoTotem {
 	return &AutoTotem{
 		Base:    NewBase("autototem", "AutoTotem", CatCombat, "Automatically moves a totem of undying into an empty offhand."),
-		nextID:  -1001,
 		pending: map[int32]func(){},
 	}
 }
@@ -29,34 +27,6 @@ func NewAutoTotem() *AutoTotem {
 func (m *AutoTotem) OnDisable(Ctx, *World) error {
 	m.cooldown = 0
 	return nil
-}
-
-func (m *AutoTotem) OnServerPacket(_ Ctx, _ *World, pk packet.Packet) (packet.Packet, bool) {
-	p, ok := pk.(*packet.ItemStackResponse)
-	if !ok || len(m.pending) == 0 {
-		return pk, false
-	}
-	var kept []protocol.ItemStackResponse
-	changed := false
-	for _, r := range p.Responses {
-		if undo, ok := m.pending[r.RequestID]; ok {
-			delete(m.pending, r.RequestID)
-			if r.Status != protocol.ItemStackResponseStatusOK {
-				undo()
-			}
-			changed = true
-			continue
-		}
-		kept = append(kept, r)
-	}
-	if !changed {
-		return pk, false
-	}
-	if len(kept) == 0 {
-		return nil, true
-	}
-	p.Responses = kept
-	return p, false
 }
 
 func (m *AutoTotem) OnTick(ctx Ctx, w *World) error {
@@ -91,8 +61,7 @@ func (m *AutoTotem) OnTick(ctx Ctx, w *World) error {
 	if slot < 9 {
 		srcContainer = protocol.ContainerHotBar
 	}
-	reqID := m.nextID
-	m.nextID -= 2
+	reqID := w.Inv.NextRequestID()
 	if m.pending == nil {
 		m.pending = map[int32]func(){}
 	}
@@ -117,7 +86,18 @@ func (m *AutoTotem) OnTick(ctx Ctx, w *World) error {
 		_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDOffHand, Slot: 0})
 	}
 	m.pending[reqID] = undo
-	if err := w.Inv.Send(ctx, w.Self.RuntimeID, protocol.ItemStackRequest{RequestID: reqID, Actions: []protocol.StackRequestAction{act}}, undo); err != nil {
+	done := func(r protocol.ItemStackResponse) {
+		if _, mine := m.pending[reqID]; !mine {
+			return
+		}
+		if r.Status != protocol.ItemStackResponseStatusOK {
+			undo()
+			return
+		}
+		delete(m.pending, reqID)
+		w.applyStackSlots(ctx, r)
+	}
+	if err := w.Inv.Send(ctx, w.Self.RuntimeID, protocol.ItemStackRequest{RequestID: reqID, Actions: []protocol.StackRequestAction{act}}, undo, done); err != nil {
 		delete(m.pending, reqID)
 		return err
 	}

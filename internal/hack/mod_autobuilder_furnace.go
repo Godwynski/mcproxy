@@ -236,7 +236,7 @@ func (b *AutoBuilder) furnaceTransfer(ctx Ctx, w *World, c *OpenContainer, playe
 		requestAction, candidate = transfer, furnace
 	}
 	move := &builderInventoryMove{
-		id: b.takeRequestID(), deadline: b.tick + 80, window: c.WindowID,
+		id: w.Inv.NextRequestID(), deadline: b.tick + 80, window: c.WindowID,
 		inventory: map[byte]protocol.ItemInstance{byte(playerSlot): candidate},
 		container: map[byte]protocol.ItemInstance{byte(furnaceSlot): candidate},
 		finished: func(ok bool) {
@@ -250,7 +250,7 @@ func (b *AutoBuilder) furnaceTransfer(ctx Ctx, w *World, c *OpenContainer, playe
 			}
 		},
 	}
-	if !b.sendBuilderTransfer(ctx, move, requestAction) {
+	if !b.sendBuilderTransfer(ctx, w, move, requestAction) {
 		b.refuseFurnace(ctx, w, "Could not send a furnace slot transfer")
 	}
 }

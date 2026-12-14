@@ -258,12 +258,8 @@ func (m *DiamondMiner) handleManualInput(ctx Ctx, w *World, p *packet.PlayerAuth
 	return true
 }
 
-// findStandableFootprint returns a standable cell overlapping the player's 0.6-wide hitbox
+// findStandableFootprintWith returns a standable cell overlapping the player's 0.6-wide hitbox
 // (or an adjacent cardinal cell if the player is standing on a non-standable block like sculk).
-func findStandableFootprint(w *World, feet mgl32.Vec3) (miner.Pos, bool) {
-	return findStandableFootprintWith(w, feet, false)
-}
-
 func findStandableFootprintWith(w *World, feet mgl32.Vec3, unsafe bool) (miner.Pos, bool) {
 	if w == nil {
 		return miner.Pos{}, false

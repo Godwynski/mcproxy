@@ -22,7 +22,7 @@ description: Frame-based X-ray ore/storage outlines, bounded ChunkCache, block-h
 - `ChunkCache`: thread-safe LRU of `ChunkKey` columns + `SubChunkKey` sub-chunks + indexed `targets` map; also answers `SubChunkRequest` replays and provides `BlockAt` lookups.
 - `OutlineTracker` & `Visuals`: manages client-side 3D debug-shape wireframe boxes and auto night-vision visuals, synced on chunk/block updates and dimension changes.
 
-Citations: `internal/xray/xray.go:27-85`, `internal/xray/cache.go:13-83`, `internal/xray/cache.go:518-536`, `internal/xray/outline.go:412-423`, `internal/xray/visuals.go:18-36`, `internal/proxy/session.go:493-522`.
+Citations: `internal/xray/xray.go:26-84`, `internal/xray/cache.go:13-83`, `internal/xray/cache.go:518-536`, `internal/xray/outline.go:393-404`, `internal/xray/visuals.go:18-36`, `internal/proxy/session.go:493-522`.
 
 ## Connected to
 

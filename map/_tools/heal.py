@@ -147,6 +147,7 @@ def heal(map_root, repo, write_files=True):
             if old is not None and status == "verified" and not drift:
                 report["reanchored"].append(rel)
         else:
+            renames = {}
             for key, want in old.get("cites", {}).items():
                 path, rng = key.rsplit(":", 1)
                 a, _, b = rng.partition("-")
@@ -161,12 +162,17 @@ def heal(map_root, repo, write_files=True):
                 moved = relocate(lines, a, b, want)
                 if moved:
                     new_key = cite_key(path, *moved)
-                    text = text.replace(f"`{key}`", f"`{new_key}`")
+                    renames[key] = new_key
                     cites[new_key] = want
                     report["relocated"].append(f"{rel}: {key} -> {new_key}")
                 else:
                     drift.append(f"`{key}` changed")
                     cites[key] = want  # keep the old anchor so the drift stays visible
+            if renames:  # one pass, so a cite moved onto another's old line is not renamed twice
+                def rename(m):
+                    key = cite_key(m.group(1), int(m.group(2)), int(m.group(3) or m.group(2)))
+                    return f"`{renames[key]}`" if key in renames else m.group(0)
+                text = CITE.sub(rename, text)
 
         if drift and status == "verified":
             text = STATUS.sub("status: stale", text, count=1)

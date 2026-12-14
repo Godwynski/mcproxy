@@ -95,7 +95,7 @@ func TestWaypointEditingKeepsIdentityAndRespectsTargetAndOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 	rt := &waypointEditorFixture{worldFixtureRuntime: &worldFixtureRuntime{targetID: "realm:1", store: store}}
-	h, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt)
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestWorldAPI_WaypointsChestsAndMap(t *testing.T) {
 		player:         nav.Snapshot{HasPosition: true, X: 10, Y: 71, Z: 20, Yaw: 90, Dimension: 0},
 	}
 
-	h, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 7}, &fixtureDevice{}, rt)
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 7}, &fixtureDevice{}, rt, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +325,7 @@ func TestWorldAPI_WaypointsChestsAndMap(t *testing.T) {
 	}
 
 	// 5. Off/unavailable path: launcher without worldProvider returns 503.
-	plain, _ := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{})
+	plain, _ := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, nil, nil, nil)
 	for _, path := range []string{"/api/waypoints", "/api/chests?q=diamond", "/api/map.png", "/api/map/meta"} {
 		req := httptest.NewRequest(http.MethodGet, local+path, nil)
 		r := httptest.NewRecorder()

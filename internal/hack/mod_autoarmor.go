@@ -37,7 +37,6 @@ type AutoArmor struct {
 	*Base
 	delay      *IntSetting
 	keepElytra *BoolSetting
-	nextID     int32
 	ticks      int
 	pending    map[int32]autoarmorSwap
 }
@@ -51,7 +50,6 @@ func NewAutoArmor() *AutoArmor {
 		Base:       b,
 		delay:      b.Int("delay", "Delay (ticks)", 10, 2, 40),
 		keepElytra: b.Bool("keepelytra", "Keep elytra", true),
-		nextID:     -2001,
 		pending:    map[int32]autoarmorSwap{},
 	}
 }
@@ -59,35 +57,6 @@ func NewAutoArmor() *AutoArmor {
 func (m *AutoArmor) OnDisable(Ctx, *World) error {
 	m.ticks = 0
 	return nil
-}
-
-func (m *AutoArmor) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
-	p, ok := pk.(*packet.ItemStackResponse)
-	if !ok || len(m.pending) == 0 {
-		return pk, false
-	}
-	var kept []protocol.ItemStackResponse
-	changed := false
-	for _, r := range p.Responses {
-		sw, mine := m.pending[r.RequestID]
-		if !mine {
-			kept = append(kept, r)
-			continue
-		}
-		delete(m.pending, r.RequestID)
-		changed = true
-		if r.Status != protocol.ItemStackResponseStatusOK {
-			m.rollback(ctx, w, sw)
-		}
-	}
-	if !changed {
-		return pk, false
-	}
-	if len(kept) == 0 {
-		return nil, true
-	}
-	p.Responses = kept
-	return p, false
 }
 
 func (m *AutoArmor) rollback(ctx Ctx, w *World, sw autoarmorSwap) {
@@ -158,14 +127,22 @@ func (m *AutoArmor) swap(ctx Ctx, w *World, slot, invSlot int) error {
 		act = a
 	}
 
-	reqID := m.nextID
-	m.nextID -= 2
-	if err := w.Inv.Send(ctx, w.Self.RuntimeID, protocol.ItemStackRequest{RequestID: reqID, Actions: []protocol.StackRequestAction{act}}, func() {
-		if sw, ok := m.pending[reqID]; ok {
-			delete(m.pending, reqID)
+	reqID := w.Inv.NextRequestID()
+	finish := func(ok bool, r protocol.ItemStackResponse) {
+		sw, mine := m.pending[reqID]
+		if !mine {
+			return
+		}
+		delete(m.pending, reqID)
+		if ok {
+			w.applyStackSlots(ctx, r)
+		} else {
 			m.rollback(ctx, w, sw)
 		}
-	}); err != nil {
+	}
+	if err := w.Inv.Send(ctx, w.Self.RuntimeID, protocol.ItemStackRequest{RequestID: reqID, Actions: []protocol.StackRequestAction{act}},
+		func() { finish(false, protocol.ItemStackResponse{}) },
+		func(r protocol.ItemStackResponse) { finish(r.Status == protocol.ItemStackResponseStatusOK, r) }); err != nil {
 		return err
 	}
 	if m.pending == nil {

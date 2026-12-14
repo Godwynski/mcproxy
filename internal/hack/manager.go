@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -78,16 +77,17 @@ func sortModules(mods []Module) {
 
 // Manager runs a session's modules.
 type Manager struct {
-	mu      sync.Mutex
-	ctx     Ctx
-	world   *World
-	modules []Module
-	byID    map[string]Module
-	path    string // config file; "" = no persistence
-	presets map[string]savedFile
-	stop    chan struct{}
-	stopped bool
-	errs    map[string]time.Time // throttles repeated module error messages
+	mu       sync.Mutex
+	ctx      Ctx
+	world    *World
+	modules  []Module
+	byID     map[string]Module
+	path     string // config file; "" = no persistence
+	keepFile bool   // path could not be read: never overwrite it this session
+	presets  map[string]savedFile
+	stop     chan struct{}
+	stopped  bool
+	errs     map[string]time.Time // throttles repeated module error messages
 
 	tickGID  atomic.Uint64 // goroutine ID currently inside tickOnce (0 when not ticking)
 	queueMu  sync.Mutex
@@ -357,15 +357,6 @@ func (m *Manager) HandleServer(pk packet.Packet) (packet.Packet, bool) {
 	m.world.ObserveServer(pk)
 	for _, mod := range m.modules {
 		if !mod.Enabled() {
-			if handler, ok := mod.(interface {
-				handlePendingServer(Ctx, *World, packet.Packet) (packet.Packet, bool)
-			}); ok {
-				out, drop := handler.handlePendingServer(m.ctx, m.world, pk)
-				if drop {
-					return nil, true
-				}
-				pk = out
-			}
 			if obs, ok := mod.(passiveServerObserver); ok {
 				if err := safeCall(func() error { obs.observeServerPacket(m.world, pk); return nil }); err != nil {
 					m.report(mod, err)
@@ -504,35 +495,18 @@ func (m *Manager) load() []string {
 		return nil
 	}
 	hacksFileMu.Lock()
-	data, err := os.ReadFile(m.path)
+	f, err := readSavedFileLocked(m.path)
 	hacksFileMu.Unlock()
 	if err != nil {
+		m.keepFile = true
+		slog.Warn("hack settings unreadable; using defaults and not saving this session", "path", m.path, "err", err)
 		return nil
 	}
-	var f savedFile
-	if json.Unmarshal(data, &f) != nil {
-		return nil
-	}
-	var enabled []string
-	for _, mod := range m.modules {
-		sm, ok := f.Modules[mod.ID()]
-		if !ok {
-			continue
-		}
-		for _, s := range mod.Settings() {
-			if v, ok := sm.Settings[s.ID()]; ok {
-				_ = s.Set(v)
-			}
-		}
-		if sm.Enabled {
-			enabled = append(enabled, mod.ID())
-		}
-	}
-	return enabled
+	return applySaved(m.modules, f)
 }
 
 func (m *Manager) saveLocked() {
-	if m.path == "" || m.stopped {
+	if m.path == "" || m.stopped || m.keepFile {
 		return
 	}
 	f := snapshotModules(m.modules)

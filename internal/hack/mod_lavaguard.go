@@ -102,11 +102,11 @@ func (m *LavaGuard) OnDisable(ctx Ctx, _ *World) error {
 	if len(m.activeIDs) > 0 {
 		removals := make([]protocol.PrimitiveShape, 0, len(m.activeIDs))
 		for id := range m.activeIDs {
-			removals = append(removals, blockespRemoveShape(id))
+			removals = append(removals, removeShape(id))
 		}
 		clear(m.activeIDs)
 		clear(m.highlights)
-		if err := blockespSendBatched(ctx, removals); err != nil && firstErr == nil {
+		if err := sendShapesBatched(ctx, removals); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	} else {
@@ -397,7 +397,7 @@ func (m *LavaGuard) syncHighlights(ctx Ctx, w *World) error {
 	var delta []protocol.PrimitiveShape
 	for id := range m.activeIDs {
 		if _, keep := desired[id]; !keep {
-			delta = append(delta, blockespRemoveShape(id))
+			delta = append(delta, removeShape(id))
 			delete(m.activeIDs, id)
 		}
 	}
@@ -407,7 +407,7 @@ func (m *LavaGuard) syncHighlights(ctx Ctx, w *World) error {
 			m.activeIDs[id] = struct{}{}
 		}
 	}
-	return blockespSendBatched(ctx, delta)
+	return sendShapesBatched(ctx, delta)
 }
 
 func isBreakBlockAction(act int32) bool {

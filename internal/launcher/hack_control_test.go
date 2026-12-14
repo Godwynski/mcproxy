@@ -58,7 +58,7 @@ func postJSON(h http.Handler, path, origin, body string) *httptest.ResponseRecor
 func TestLauncherTogglesAndTunesHacks(t *testing.T) {
 	const local = "http://127.0.0.1:8787"
 	rt := &controlRuntime{fixtureRuntime: fixtureRuntime{sessions: 1}}
-	h, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt)
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestLauncherTogglesAndTunesHacks(t *testing.T) {
 	}
 
 	// A launcher without a running proxy reports that instead of crashing.
-	plain, _ := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{})
+	plain, _ := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, nil, nil, nil)
 	if w := postJSON(plain, "/api/hack/toggle", local, `{"id":"killaura","on":true}`); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("no proxy: %d %s", w.Code, w.Body.String())
 	}
@@ -130,7 +130,7 @@ func TestLauncherOfflineHackConfigAndInGameFlag(t *testing.T) {
 	t.Cleanup(func() { _ = p.Close() })
 	p.SetHacksPath(filepath.Join(t.TempDir(), "hacks.json"))
 
-	h, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, p)
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, p, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

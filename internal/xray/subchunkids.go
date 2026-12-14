@@ -177,13 +177,18 @@ func (src subChunkSource) decode(targetY int32) *[4096]uint32 {
 	}
 	r := bytes.NewBuffer(src.raw)
 	for i := int32(0); i < src.count; i++ {
-		y, layers, err := readSubChunkHeader(r, src.baseY+i)
+		y, layers, err := ReadSubChunkHeader(r, src.baseY+i)
 		if err != nil {
 			return nil
 		}
 		var ids *[4096]uint32
 		if src.exactY || y == targetY {
 			ids = new([4096]uint32)
+		}
+		if layers == 0 && ids != nil {
+			for i := range ids {
+				ids[i] = airBlockID
+			}
 		}
 		for layer := byte(0); layer < layers; layer++ {
 			var dest *[4096]uint32
@@ -238,7 +243,9 @@ func decodeStorageIDs(r *bytes.Buffer, ids *[4096]uint32) bool {
 	return true
 }
 
-func readSubChunkHeader(r *bytes.Buffer, fallbackY int32) (int32, byte, error) {
+// ReadSubChunkHeader consumes a v1/v8/v9 sub-chunk header from r and returns its Y index (v9
+// carries one; otherwise fallbackY) and its layer count. Every sub-chunk decoder uses this.
+func ReadSubChunkHeader(r *bytes.Buffer, fallbackY int32) (int32, byte, error) {
 	ver, err := r.ReadByte()
 	if err != nil {
 		return fallbackY, 0, err
@@ -248,21 +255,18 @@ func readSubChunkHeader(r *bytes.Buffer, fallbackY int32) (int32, byte, error) {
 	case 1:
 	case 8:
 		if layers, err = r.ReadByte(); err != nil {
-			return subY, 0, fmt.Errorf("truncated v8 header")
+			return subY, 0, fmt.Errorf("truncated header")
 		}
 	case 9:
 		hdr := r.Next(2)
 		if len(hdr) != 2 {
-			return subY, 0, fmt.Errorf("truncated v9 header")
+			return subY, 0, fmt.Errorf("truncated header")
 		}
 		layers, subY = hdr[0], int32(int8(hdr[1]))
 	default:
-		return subY, 0, fmt.Errorf("unknown sub-chunk version %d", ver)
+		return subY, 0, fmt.Errorf("unknown version %d", ver)
 	}
-	if layers == 0 {
-		return subY, 0, fmt.Errorf("sub-chunk has no layers")
-	}
-	return subY, layers, nil
+	return subY, layers, nil // zero layers: an empty (all-air) sub-chunk
 }
 
 func readStoragePrefix(r *bytes.Buffer) (bits, perWord int, n int32, data []byte, err error) {

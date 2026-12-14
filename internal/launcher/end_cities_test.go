@@ -11,7 +11,7 @@ import (
 func TestEndCityPredictions(t *testing.T) {
 	const local = "http://127.0.0.1:8787"
 	const endpoint = "/api/map/end-cities?seed=6396214517958105095"
-	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{}, &fixtureDevice{})
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{}, &fixtureDevice{}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

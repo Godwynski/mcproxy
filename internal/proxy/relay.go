@@ -146,12 +146,6 @@ func (p *Proxy) nextAutoReconnect(xuid string) (int, bool) {
 	return len(recent), true
 }
 
-// allowAutoReconnect records an attempt and reports whether the player is still under the limit.
-func (p *Proxy) allowAutoReconnect(xuid string) bool {
-	_, ok := p.nextAutoReconnect(xuid)
-	return ok
-}
-
 // isReconnectableError distinguishes transport failures (reconnect) from deliberate kicks,
 // client write errors, and session panics (no reconnect).
 func isReconnectableError(err error) bool {
@@ -809,6 +803,11 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 		if mod, ok := s.hacks.Module("chestindex"); ok {
 			if ci, ok := mod.(*hack.ChestIndex); ok && target.ID != "" {
 				ci.SetTarget(target.ID)
+			}
+		}
+		if mod, ok := s.hacks.Module("macro"); ok {
+			if mm, ok := mod.(*hack.MacroMod); ok && waypoints != nil {
+				mm.SetWaypointStore(waypoints, target.ID)
 			}
 		}
 		s.hacks.Start()

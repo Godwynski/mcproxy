@@ -427,11 +427,11 @@ func TestMinerKeepsTheLastFillerStack(t *testing.T) {
 	w := testWorld()
 	registerSupplyItems(w)
 	w.Inventory[10] = item(tCobbledDsl, 64)
-	if _, ok := minerJunkSlot(w); ok {
+	if _, ok := minerJunkSlotWith(w, false); ok {
 		t.Fatalf("would drop the only filler stack")
 	}
 	w.Inventory[11] = item(tCobbledDsl, 30)
-	if s, ok := minerJunkSlot(w); !ok || s != 10 {
+	if s, ok := minerJunkSlotWith(w, false); !ok || s != 10 {
 		t.Fatalf("junk slot %d %v, want the bigger stack 10", s, ok)
 	}
 }
@@ -692,7 +692,7 @@ func TestMinerNeverThrowsAwayNamedStacks(t *testing.T) {
 	w.Inventory[10] = named
 	w.Inventory[11] = item(tCobbledDsl, 20)
 	w.Inventory[12] = item(tCobbledDsl, 10)
-	if s, ok := minerJunkSlot(w); !ok || s != 11 {
+	if s, ok := minerJunkSlotWith(w, false); !ok || s != 11 {
 		t.Fatalf("junk slot %d %v, want the biggest plain stack 11, never the named 64", s, ok)
 	}
 }
