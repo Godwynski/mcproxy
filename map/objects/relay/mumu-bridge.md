@@ -3,14 +3,14 @@ type: object
 cluster: relay
 universe: live
 status: verified
-verified_date: 2026-12-06
+verified_date: 2026-12-14
 entity: internal/launcher/mumu.go
 description: MuMu Android ADB bridge, TCP signaling reverse, UDP gameplay relay binary, watchdog, and input walker
 ---
 
 # MuMu Bridge (`launcher.MuMu`, `BridgeWatchdog`, `cmd/mumu-relay`)
 
-`launcher.MuMu` manages the ADB link to MuMu Player (`127.0.0.1:16416`), sets up TCP signaling reverse + the in-guest `mumu-relay` UDP forwarder, launches Minecraft deep links, and implements `hack.Walker` for AutoWalk/Miner movement input.
+`launcher.MuMu` manages the ADB link to MuMu Player (configured serial, default `127.0.0.1:16416`, with auto-discovery fallback), sets up TCP signaling reverse + the in-guest `mumu-relay` UDP forwarder, launches Minecraft deep links, and implements `hack.Walker` for AutoWalk/Miner movement input.
 
 ## Why this shape
 
@@ -18,12 +18,13 @@ NetherNet requires both HTTP/TCP signaling and WebRTC/UDP gameplay on the same l
 
 ## Shape
 
+- `MuMu.connect` / `serial()`: tries the cached `activeSerial`, then the configured `Serial`, then online `adb devices` (loopback, then `emulator-*`, then others), then MuMu 12 default ports `16384/16416/16448/16480`; the first ready one becomes `activeSerial` (under `serialMu`) and every later `adb -s` call uses it.
 - `MuMu`: serializes bridge checks/repairs via `bridgeMu`/`bridgeOp`; checks three probes (`ADBConnected`, `TCPReverse`, `UDPRelay`) returning `BridgeHealth`.
 - `BridgeWatchdog`: polls bridge health on `-mumu-watchdog` (default `15s`) and auto-repairs only when `CanRecover()` is true (`ActiveSessions() == 0`).
 - Input injection (`mumu_keys.go`): holds keyboard/touch input inside MuMu via persistent ADB shell for `AutoWalk` and `DiamondMiner` (`p.SetWalker(device)` even when `-launcher` is off).
 - `cmd/mumu-relay` + `internal/udprelay`: minimal UDP forwarder deployed to `/data/local/tmp/mumu-relay`.
 
-Citations: `internal/launcher/mumu.go:20-51`, `internal/launcher/mumu.go:261`, `internal/launcher/bridge_health.go:18-95`, `cmd/mumu-relay/main.go:13-27`, `internal/udprelay/relay.go:17`, `cmd/proxy/main.go:248-256`, `cmd/proxy/main.go:300-310`.
+Citations: `internal/launcher/mumu.go:20-78`, `internal/launcher/mumu.go:91-164`, `internal/launcher/mumu.go:346`, `internal/launcher/bridge_health.go:18-95`, `cmd/mumu-relay/main.go:13-27`, `internal/udprelay/relay.go:17`, `cmd/proxy/main.go:248-256`, `cmd/proxy/main.go:300-310`.
 
 ## Connected to
 
