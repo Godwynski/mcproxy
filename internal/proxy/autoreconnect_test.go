@@ -72,23 +72,24 @@ func TestAutoReconnectOnUpstreamDrop(t *testing.T) {
 
 func TestAutoReconnectLimit(t *testing.T) {
 	p, _, conns := joinFake(t)
+	allow := func(xuid string) bool { _, ok := p.nextAutoReconnect(xuid); return ok }
 	_ = conns
 	for i := 0; i < maxAutoReconnects; i++ {
-		if !p.allowAutoReconnect("x") {
+		if !allow("x") {
 			t.Fatalf("attempt %d denied", i+1)
 		}
 	}
-	if p.allowAutoReconnect("x") {
+	if allow("x") {
 		t.Fatal("4th attempt within window allowed")
 	}
-	if !p.allowAutoReconnect("other") {
+	if !allow("other") {
 		t.Fatal("limit must be per player")
 	}
 	old := autoReconnectWindow
 	autoReconnectWindow = time.Millisecond
 	defer func() { autoReconnectWindow = old }()
 	time.Sleep(5 * time.Millisecond)
-	if !p.allowAutoReconnect("x") {
+	if !allow("x") {
 		t.Fatal("window should have expired")
 	}
 }

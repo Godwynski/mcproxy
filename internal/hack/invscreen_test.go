@@ -27,8 +27,10 @@ func TestInvScreenSharedLifecycle(t *testing.T) {
 	w := testWorld()
 	ctx := &fakeCtx{}
 	m := NewManager(ctx, w, "", nil)
+	answered := map[int32]uint8{}
 	for _, id := range []int32{-1, -3} {
-		if err := w.Inv.Send(ctx, w.Self.RuntimeID, protocol.ItemStackRequest{RequestID: id}, nil); err != nil {
+		done := func(r protocol.ItemStackResponse) { answered[r.RequestID] = r.Status }
+		if err := w.Inv.Send(ctx, w.Self.RuntimeID, protocol.ItemStackRequest{RequestID: id}, nil, done); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -41,13 +43,24 @@ func TestInvScreenSharedLifecycle(t *testing.T) {
 	if len(ctx.toServer) != 3 {
 		t.Fatalf("requests not sent: %v", ctx.toServer)
 	}
-	if _, drop := m.HandleServer(&packet.ItemStackResponse{Responses: []protocol.ItemStackResponse{{RequestID: -1}}}); drop {
-		t.Fatal("response dropped")
+	// The client never sent -1, so its answer goes to the module and never to the client.
+	if _, drop := m.HandleServer(&packet.ItemStackResponse{Responses: []protocol.ItemStackResponse{{RequestID: -1, Status: 7}}}); !drop {
+		t.Fatal("answer to our own request leaked to the client")
+	}
+	if st, ok := answered[-1]; !ok || st != 7 {
+		t.Fatalf("done not called with the answer: %v", answered)
 	}
 	if len(ctx.toServer) != 3 {
 		t.Fatal("closed before all responses")
 	}
-	m.HandleServer(&packet.ItemStackResponse{Responses: []protocol.ItemStackResponse{{RequestID: -3}}})
+	// A packet mixing the client's answer with ours keeps only the client's.
+	out, drop := m.HandleServer(&packet.ItemStackResponse{Responses: []protocol.ItemStackResponse{{RequestID: 5}, {RequestID: -3}}})
+	if rs := out.(*packet.ItemStackResponse).Responses; drop || len(rs) != 1 || rs[0].RequestID != 5 {
+		t.Fatalf("mixed answers = %v drop=%v, want only the client's 5", out, drop)
+	}
+	if _, ok := answered[-3]; !ok {
+		t.Fatal("done not called for -3")
+	}
 	close, ok := ctx.toServer[3].(*packet.ContainerClose)
 	if !ok || close.WindowID != 7 || close.ContainerType != 0xf7 {
 		t.Fatalf("close = %#v", ctx.toServer[3])
@@ -65,7 +78,7 @@ func TestInvScreenUserAndTimeout(t *testing.T) {
 	if _, drop := m.HandleServer(&packet.ContainerOpen{WindowID: 9, ContainerType: 0xff}); drop {
 		t.Fatal("user open dropped")
 	}
-	if err := w.Inv.Send(ctx, 1, protocol.ItemStackRequest{RequestID: -1}, nil); err != nil {
+	if err := w.Inv.Send(ctx, 1, protocol.ItemStackRequest{RequestID: -1}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	m.HandleServer(&packet.ItemStackResponse{Responses: []protocol.ItemStackResponse{{RequestID: -1}}})
@@ -77,7 +90,7 @@ func TestInvScreenUserAndTimeout(t *testing.T) {
 		t.Fatal("user close dropped")
 	}
 	failed := 0
-	if err := w.Inv.Send(ctx, 1, protocol.ItemStackRequest{RequestID: -3}, func() { failed++ }); err != nil {
+	if err := w.Inv.Send(ctx, 1, protocol.ItemStackRequest{RequestID: -3}, func() { failed++ }, nil); err != nil {
 		t.Fatal(err)
 	}
 	for range 39 {
@@ -201,5 +214,37 @@ func TestInvScreenTimeoutRollsBackArmorAndReplenish(t *testing.T) {
 	}
 	if len(armor.pending) != 0 || len(refill.pending) != 0 {
 		t.Fatal("pending requests retained")
+	}
+}
+
+// An answer that arrives after its module was turned off is still kept from the client and still
+// undoes the module's local move.
+func TestStackAnswerAfterModuleDisabled(t *testing.T) {
+	w := testWorld()
+	openTestUserInventory(w)
+	totem := item(10, 1)
+	w.Inventory[14] = totem
+	ctx := &fakeCtx{}
+	mod := NewAutoTotem()
+	m := NewManager(ctx, w, "", []Module{mod})
+	if err := m.SetEnabled("autototem", true); err != nil {
+		t.Fatal(err)
+	}
+	m.tickOnce()
+	reqs := sentTo[*packet.ItemStackRequest](ctx.toServer)
+	if len(reqs) != 1 || w.Offhand.Stack.Count != 1 {
+		t.Fatalf("totem move not sent/predicted: %d requests, offhand=%+v", len(reqs), w.Offhand)
+	}
+	if err := m.SetEnabled("autototem", false); err != nil {
+		t.Fatal(err)
+	}
+	_, drop := m.HandleServer(&packet.ItemStackResponse{Responses: []protocol.ItemStackResponse{
+		{RequestID: reqs[0].Requests[0].RequestID, Status: protocol.ItemStackResponseStatusError},
+	}})
+	if !drop {
+		t.Fatal("answer for a disabled module's request leaked to the client")
+	}
+	if w.Offhand.Stack.Count != 0 || w.Inventory[14].Stack.Count != 1 {
+		t.Fatalf("rejected move not undone: offhand=%+v slot14=%+v", w.Offhand, w.Inventory[14])
 	}
 }

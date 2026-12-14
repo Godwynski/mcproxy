@@ -12,8 +12,8 @@ func tracersCollectShapes(t *testing.T, pks []packet.Packet) []protocol.Primitiv
 	t.Helper()
 	var out []protocol.PrimitiveShape
 	for _, pk := range sentTo[*packet.PrimitiveShapes](pks) {
-		if len(pk.Shapes) > tracersMaxPerPacket {
-			t.Fatalf("packet has %d shapes, want <= %d", len(pk.Shapes), tracersMaxPerPacket)
+		if len(pk.Shapes) > shapesMaxPerPacket {
+			t.Fatalf("packet has %d shapes, want <= %d", len(pk.Shapes), shapesMaxPerPacket)
 		}
 		out = append(out, pk.Shapes...)
 	}

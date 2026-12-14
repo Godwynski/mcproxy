@@ -19,7 +19,6 @@ const (
 	storageespFaceBaseNS     uint64  = 0x5358 // 0x5358..0x535D for 6 world-locked faces
 	storageespIDMask         uint64  = 0x0000FFFFFFFFFFFF
 	storageespMaxShapes              = 120
-	storageespMaxPerPacket           = 128
 	storageespCadence                = 10
 	storageespScanMaxH               = 16
 	storageespScanMaxV               = 12
@@ -172,10 +171,10 @@ func (m *StorageESP) OnDisable(ctx Ctx, _ *World) error {
 	}
 	removals := make([]protocol.PrimitiveShape, 0, len(m.active))
 	for id := range m.active {
-		removals = append(removals, storageespRemoveShape(id))
+		removals = append(removals, removeShape(id))
 	}
 	clear(m.active)
-	return storageespSendBatched(ctx, removals)
+	return sendShapesBatched(ctx, removals)
 }
 
 func (m *StorageESP) totalSeen() int {
@@ -628,7 +627,7 @@ func (m *StorageESP) OnTick(ctx Ctx, w *World) error {
 	var delta []protocol.PrimitiveShape
 	for id := range m.active {
 		if _, keep := desired[id]; !keep {
-			delta = append(delta, storageespRemoveShape(id))
+			delta = append(delta, removeShape(id))
 			delete(m.active, id)
 		}
 	}
@@ -637,7 +636,7 @@ func (m *StorageESP) OnTick(ctx Ctx, w *World) error {
 		m.active[sh.NetworkID] = desired[sh.NetworkID]
 	}
 	m.dirty = false
-	return storageespSendBatched(ctx, delta)
+	return sendShapesBatched(ctx, delta)
 }
 
 func storageespKindFromBlock(name string) storageespKind {
@@ -724,20 +723,4 @@ func storageespWallID(boxID uint64) uint64 { return storageespWallNS | (boxID & 
 
 func storageespFaceID(boxID uint64, faceIdx uint8) uint64 {
 	return ((storageespFaceBaseNS + uint64(faceIdx)) << 48) | (boxID & storageespIDMask)
-}
-
-func storageespRemoveShape(id uint64) protocol.PrimitiveShape {
-	return protocol.PrimitiveShape{NetworkID: id, ExtraShapeData: &protocol.LastShape{}}
-}
-
-func storageespSendBatched(ctx Ctx, shapes []protocol.PrimitiveShape) error {
-	for i := 0; i < len(shapes); i += storageespMaxPerPacket {
-		end := min(i+storageespMaxPerPacket, len(shapes))
-		chunk := make([]protocol.PrimitiveShape, end-i)
-		copy(chunk, shapes[i:end])
-		if err := ctx.SendToClient(&packet.PrimitiveShapes{Shapes: chunk}); err != nil {
-			return err
-		}
-	}
-	return nil
 }

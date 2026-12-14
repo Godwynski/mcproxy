@@ -1,10 +1,8 @@
 package keybind
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -44,34 +42,26 @@ type Store struct {
 	index map[uint32]map[Mod]string
 }
 
-// Open loads path, falling back to Defaults when the file does not exist yet.
+// Open loads path, falling back to Defaults when the file does not exist yet. An unparseable
+// file is moved to binds.json.bad. On error the store keeps Defaults and never writes path.
 func Open(path string) (*Store, error) {
 	s := &Store{path: path, binds: Defaults()}
-	if path != "" {
-		data, err := os.ReadFile(path)
-		switch {
-		case errors.Is(err, os.ErrNotExist):
-		case err != nil:
-			s.reindex()
-			return s, err
-		default:
-			var b Binds
-			if err := json.Unmarshal(data, &b); err != nil {
-				s.reindex()
-				return s, fmt.Errorf("binds file %s: %w", path, err)
+	var b Binds
+	ok, err := fsutil.ReadJSON(path, &b)
+	if err != nil {
+		s.path = "" // saveLocked skips an empty path, so the user's file survives
+		s.reindex()
+		return s, fmt.Errorf("binds file %s: %w", path, err)
+	}
+	if ok {
+		clean := map[string]string{}
+		for k, a := range b.Keys {
+			if key, err := Normalize(k); err == nil && strings.TrimSpace(a) != "" {
+				clean[key] = strings.TrimSpace(a)
 			}
-			if b.Keys == nil {
-				b.Keys = map[string]string{}
-			}
-			clean := map[string]string{}
-			for k, a := range b.Keys {
-				if key, err := Normalize(k); err == nil && strings.TrimSpace(a) != "" {
-					clean[key] = strings.TrimSpace(a)
-				}
-			}
-			b.Keys = clean
-			s.binds = b
 		}
+		b.Keys = clean
+		s.binds = b
 	}
 	s.reindex()
 	return s, nil

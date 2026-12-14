@@ -133,7 +133,7 @@ func TestStoreUnbindAndErrors(t *testing.T) {
 	}
 }
 
-func TestStoreIgnoresInvalidSavedKeysAndReportsCorruptFile(t *testing.T) {
+func TestStoreIgnoresInvalidSavedKeysAndMovesCorruptFileAside(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "binds.json")
 	_ = os.WriteFile(path, []byte(`{"keys":{"f6":"killaura","bogus key":"fly","F7":""},"sneak_double_tap":""}`), 0o600)
@@ -148,11 +148,42 @@ func TestStoreIgnoresInvalidSavedKeysAndReportsCorruptFile(t *testing.T) {
 	bad := filepath.Join(dir, "bad.json")
 	_ = os.WriteFile(bad, []byte("{not json"), 0o600)
 	s, err = Open(bad)
-	if err == nil || !strings.Contains(err.Error(), "bad.json") {
-		t.Fatalf("corrupt file error = %v", err)
+	if err != nil {
+		t.Fatalf("corrupt file should be moved aside, got %v", err)
 	}
 	if s.Snapshot().Keys["F12"] != ".panic" {
 		t.Fatal("corrupt file should fall back to defaults")
+	}
+	if _, err := s.Bind("fly", "F9"); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := os.ReadFile(bad + ".bad"); err != nil || string(kept) != "{not json" {
+		t.Fatalf("corrupt file not kept intact: %q %v", kept, err)
+	}
+}
+
+// A damaged file that cannot be moved aside must never be replaced by a save.
+func TestStoreNeverWritesDamagedFileItCannotMove(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "binds.json")
+	damaged := []byte(`{"keys":{"F6":"killaura",}}`)
+	if err := os.WriteFile(path, damaged, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path+".bad", 0o700); err != nil { // blocks the move aside
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path+".bad", "keep"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err == nil || !strings.Contains(err.Error(), "binds.json") {
+		t.Fatalf("damaged file error = %v", err)
+	}
+	if _, err := s.Bind("fly", "F9"); err != nil {
+		t.Fatalf("bind after damaged load: %v", err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != string(damaged) {
+		t.Fatalf("damaged binds file was overwritten: %q %v", got, err)
 	}
 }
 

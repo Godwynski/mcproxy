@@ -119,7 +119,7 @@ func (b *AutoBuilder) depositIntoStorage(ctx Ctx, w *World) bool {
 		action.Count = byte(count)
 		action.Source = builderCombinedSlot(candidate.index, stack)
 		action.Destination = protocol.StackRequestSlotInfo{Container: c.StackContainer(), Slot: byte(dst), StackNetworkID: c.Content[dst].StackNetworkID}
-		move := &builderInventoryMove{id: b.takeRequestID(), deadline: b.tick + 80, window: c.WindowID,
+		move := &builderInventoryMove{id: w.Inv.NextRequestID(), deadline: b.tick + 80, window: c.WindowID,
 			inventory: map[byte]protocol.ItemInstance{byte(candidate.index): stack},
 			container: map[byte]protocol.ItemInstance{byte(dst): stack},
 			finished: func(ok bool) {
@@ -139,7 +139,7 @@ func (b *AutoBuilder) depositIntoStorage(ctx Ctx, w *World) bool {
 				_ = b.checkpoint()
 			},
 		}
-		if b.sendBuilderTransfer(ctx, move, action) {
+		if b.sendBuilderTransfer(ctx, w, move, action) {
 			b.activity = "Returning approved surplus to storage"
 			return true
 		}

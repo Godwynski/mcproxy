@@ -27,7 +27,7 @@ Citations: `internal/proxy/session.go:24-86`, `internal/proxy/session.go:101-111
 ## Connected to
 
 - **owns:** [../modules/hack-manager.md](../modules/hack-manager.md), [../world-view/xray.md](../world-view/xray.md) (`ChunkCache`, `Filter`, `OutlineTracker`, `Visuals`), [../world-view/worldmap.md](../world-view/worldmap.md), [../world-view/navigation.md](../world-view/navigation.md) (`Tracker`, `EntityIndex`, `beaconTracker`)
-- **owned-by:** [proxy.md](proxy.md) (`p.handle` at `internal/proxy/relay.go:599`)
+- **owned-by:** [proxy.md](proxy.md) (`p.handle` at `internal/proxy/relay.go:593`)
 - **joins:** [../surfaces/module-catalog.md](../surfaces/module-catalog.md), [../modules/input-automation.md](../modules/input-automation.md) (`macro_bridge.go`, `keybinds.go`), [../world-view/social.md](../world-view/social.md) (`social.go`)
 - **looks-like-but-is-not:** [../modules/hack-world.md](../modules/hack-world.md) (`hack.World` is the game state mirror inside `hack.Manager`, not the packet relay)
 

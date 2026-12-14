@@ -13,7 +13,6 @@ const replenishCooldownTicks = 8
 type AutoReplenish struct {
 	*Base
 	min      *IntSetting
-	nextID   int32
 	cooldown int
 	pending  map[int32]func()
 }
@@ -26,7 +25,6 @@ func NewAutoReplenish() *AutoReplenish {
 	return &AutoReplenish{
 		Base:    b,
 		min:     b.Int("min", "Min stack", 8, 1, 63),
-		nextID:  -3001,
 		pending: map[int32]func(){},
 	}
 }
@@ -34,34 +32,6 @@ func NewAutoReplenish() *AutoReplenish {
 func (m *AutoReplenish) OnDisable(Ctx, *World) error {
 	m.cooldown = 0
 	return nil
-}
-
-func (m *AutoReplenish) OnServerPacket(_ Ctx, _ *World, pk packet.Packet) (packet.Packet, bool) {
-	p, ok := pk.(*packet.ItemStackResponse)
-	if !ok || len(m.pending) == 0 {
-		return pk, false
-	}
-	var kept []protocol.ItemStackResponse
-	changed := false
-	for _, r := range p.Responses {
-		if undo, ok := m.pending[r.RequestID]; ok {
-			delete(m.pending, r.RequestID)
-			if r.Status != protocol.ItemStackResponseStatusOK {
-				undo()
-			}
-			changed = true
-			continue
-		}
-		kept = append(kept, r)
-	}
-	if !changed {
-		return pk, false
-	}
-	if len(kept) == 0 {
-		return nil, true
-	}
-	p.Responses = kept
-	return p, false
 }
 
 // itemMaxStack is the largest stack the game allows for an item (1, 16 or 64); 0 for an empty name.
@@ -149,8 +119,7 @@ func (m *AutoReplenish) OnTick(ctx Ctx, w *World) error {
 
 		src := w.Inventory[srcSlot]
 		move := min(int(src.Stack.Count), space)
-		reqID := m.nextID
-		m.nextID -= 2
+		reqID := w.Inv.NextRequestID()
 		if m.pending == nil {
 			m.pending = map[int32]func(){}
 		}
@@ -176,7 +145,18 @@ func (m *AutoReplenish) OnTick(ctx Ctx, w *World) error {
 			_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(dstSlot), NewItem: hb})
 		}
 		m.pending[reqID] = undo
-		if err := w.Inv.Send(ctx, w.Self.RuntimeID, protocol.ItemStackRequest{RequestID: reqID, Actions: []protocol.StackRequestAction{act}}, undo); err != nil {
+		done := func(r protocol.ItemStackResponse) {
+			if _, mine := m.pending[reqID]; !mine {
+				return
+			}
+			if r.Status != protocol.ItemStackResponseStatusOK {
+				undo()
+				return
+			}
+			delete(m.pending, reqID)
+			w.applyStackSlots(ctx, r)
+		}
+		if err := w.Inv.Send(ctx, w.Self.RuntimeID, protocol.ItemStackRequest{RequestID: reqID, Actions: []protocol.StackRequestAction{act}}, undo, done); err != nil {
 			delete(m.pending, reqID)
 			return err
 		}

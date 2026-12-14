@@ -26,7 +26,7 @@ import (
 )
 
 // MC_AUTOBUILD_CRAFT_BDS must point to a disposable NetherNet server on
-// loopback. Start a fresh flat world named CraftProbe2225 with offline Survival,
+// loopback. Start a fresh flat world named CraftProbe with offline Survival,
 // cheats disabled, and member permissions. Run with -v and use the dedicated
 // server console to provision the displayed logs, cobblestone, coal, and furnace.
 func TestAutoBuildBedrockMaterials(t *testing.T) {
@@ -67,11 +67,11 @@ func TestAutoBuildBedrockMaterials(t *testing.T) {
 		t.Helper()
 		player := connectBDSBuilder(t, p, dialer)
 		game := player.conn.GameData()
-		if player.conn.Proto().ID() != 2225 || game.WorldName != "CraftProbe2225" ||
+		if player.conn.Proto().ID() != protocol.CurrentProtocol || game.WorldName != "CraftProbe" ||
 			game.WorldGameMode != packet.GameTypeSurvival ||
 			(game.PlayerGameMode != packet.GameTypeSurvival && game.PlayerGameMode != packet.GameTypeDefault) ||
 			game.PlayerPermissions != 1 || !game.ServerAuthoritativeInventory || !game.UseBlockNetworkIDHashes {
-			t.Fatalf("expected protocol 2225, world CraftProbe2225, Survival, member, authoritative inventory and hashed blocks. Got protocol %d, world %q, modes %d/%d, permission %d, authoritative inventory %v, hashed blocks %v",
+			t.Fatalf("expected protocol %d, world CraftProbe, Survival, member, authoritative inventory and hashed blocks. Got protocol %d, world %q, modes %d/%d, permission %d, authoritative inventory %v, hashed blocks %v", protocol.CurrentProtocol,
 				player.conn.Proto().ID(), game.WorldName, game.WorldGameMode, game.PlayerGameMode, game.PlayerPermissions,
 				game.ServerAuthoritativeInventory, game.UseBlockNetworkIDHashes)
 		}

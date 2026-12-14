@@ -32,11 +32,11 @@ func TestLoadDefaults(t *testing.T) {
 }
 
 func TestLoadOverrides(t *testing.T) {
-	c, err := Load(write(t, `{"listen_addr":":19133","remote_addr":"1.2.3.4:19132","token_cache":"x/tok.json"}`))
+	c, err := Load(write(t, `{"listen_addr":"127.0.0.1:19133","remote_addr":"1.2.3.4:19132","token_cache":"x/tok.json"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.ListenAddr != ":19133" || c.RemoteAddr != "1.2.3.4:19132" || c.TokenCache != "x/tok.json" {
+	if c.ListenAddr != "127.0.0.1:19133" || c.RemoteAddr != "1.2.3.4:19132" || c.TokenCache != "x/tok.json" {
 		t.Fatalf("overrides not applied: %+v", c)
 	}
 }
@@ -53,7 +53,11 @@ func TestLoadRealm(t *testing.T) {
 
 func TestLoadListenTransport(t *testing.T) {
 	for _, tc := range []struct{ config, want, wantErr string }{
-		{`{"realm":"x","listen_transport":"raknet","listen_addr":":19132"}`, "raknet", ""},
+		{`{"realm":"x","listen_transport":"raknet","listen_addr":"127.0.0.1:19132"}`, "raknet", ""},
+		{`{"remote_addr":"a:1","listen_transport":"raknet","listen_addr":"[::1]:19132"}`, "raknet", ""},
+		{`{"remote_addr":"a:1","listen_transport":"raknet","listen_addr":":19132"}`, "", "loopback"},
+		{`{"remote_addr":"a:1","listen_transport":"raknet","listen_addr":"0.0.0.0:19132"}`, "", "loopback"},
+		{`{"remote_addr":"a:1","listen_transport":"raknet","listen_addr":"192.168.1.5:19132"}`, "", "loopback"},
 		{`{"remote_addr":"a:1","listen_transport":"nethernet","listen_addr":"127.0.0.1:19135"}`, "nethernet", ""},
 		{`{"realm":"x","listen_addr":"0.0.0.0:19135"}`, "", "127.0.0.1"},
 		{`{"realm":"x","listen_transport":"udp"}`, "", "listen_transport"},

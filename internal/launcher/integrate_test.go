@@ -18,7 +18,7 @@ func TestLauncherNavigationLightThemeAndMutationMiddleware(t *testing.T) {
 		path:           filepath.Join(dir, "macros.json"),
 		engine:         macro.NewEngine(nil),
 	}
-	h, err := NewWithRuntime(addr, 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt)
+	h, err := New(addr, 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

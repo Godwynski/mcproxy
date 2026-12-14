@@ -163,11 +163,6 @@ func TestBridgeWatchdogRecoversDegradedBridge(t *testing.T) {
 	if err != nil || h.Status != "healthy" || !reverseActive || !relayActive {
 		t.Fatalf("watchdog did not recover bridge: health=%+v err=%v rev=%v relay=%v", h, err, reverseActive, relayActive)
 	}
-	st := wd.Stats()
-	if st.Checks != 1 || st.Recoveries != 1 {
-		t.Fatalf("unexpected stats after recovery: %+v", st)
-	}
-
 	// Second check when already healthy should not re-run PrepareRealm.
 	before := len(calls)
 	h, err = wd.CheckOnce(t.Context())
@@ -178,9 +173,6 @@ func TestBridgeWatchdogRecoversDegradedBridge(t *testing.T) {
 		if strings.HasPrefix(c, "push ") || strings.HasPrefix(c, "reverse tcp:") {
 			t.Fatalf("healthy bridge unexpectedly triggered recovery command: %q", c)
 		}
-	}
-	if wd.Stats().Recoveries != 1 {
-		t.Fatalf("recoveries should stay 1, got %+v", wd.Stats())
 	}
 }
 
@@ -200,13 +192,16 @@ func TestBridgeWatchdogDisabledAndOfflineAndPeriodic(t *testing.T) {
 	}
 
 	// Offline device is reported without attempting recovery.
-	offline := &MuMu{Serial: "127.0.0.1:16416", run: func(context.Context, ...string) ([]byte, error) {
+	offline := &MuMu{Serial: "127.0.0.1:16416", run: func(_ context.Context, args ...string) ([]byte, error) {
+		if strings.Contains(strings.Join(args, " "), "reverse tcp:") {
+			t.Error("offline device must not be recovered")
+		}
 		return nil, errors.New("offline")
 	}}
 	wd := &BridgeWatchdog{Device: offline, Port: 19135, Interval: 10 * time.Millisecond}
 	h, err := wd.CheckOnce(t.Context())
-	if err != nil || h.Status != "offline" || wd.Stats().Recoveries != 0 {
-		t.Fatalf("unexpected offline check: health=%+v err=%v stats=%+v", h, err, wd.Stats())
+	if err != nil || h.Status != "offline" {
+		t.Fatalf("unexpected offline check: health=%+v err=%v", h, err)
 	}
 
 	// CanRecover=false defers recovery while degraded.
@@ -227,8 +222,8 @@ func TestBridgeWatchdogDisabledAndOfflineAndPeriodic(t *testing.T) {
 		CanRecover: func() bool { return false },
 	}
 	h, err = blocked.CheckOnce(t.Context())
-	if err != nil || h.Status != "degraded" || blocked.Stats().Recoveries != 0 {
-		t.Fatalf("unexpected blocked check: health=%+v err=%v stats=%+v", h, err, blocked.Stats())
+	if err != nil || h.Status != "degraded" {
+		t.Fatalf("unexpected blocked check: health=%+v err=%v", h, err)
 	}
 
 	// Periodic Run executes ticks and exits cleanly on cancel.
@@ -299,7 +294,7 @@ func TestMuMuOpenColdAndLauncherPlayColdStart(t *testing.T) {
 			var cmds []string
 			m := makeMuMu(&cmds)
 			rt := &fixtureRuntime{sessions: 0}
-			h, err := NewWithRuntime(addr, 19135, &fixtureRealms{id: 1}, m, rt)
+			h, err := New(addr, 19135, &fixtureRealms{id: 1}, m, rt, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -339,7 +334,7 @@ func TestMuMuOpenColdAndLauncherPlayColdStart(t *testing.T) {
 			var cmds []string
 			m := makeMuMu(&cmds)
 			rt := &fixtureRuntime{sessions: 1}
-			h, err := NewWithRuntime(addr, 19135, &fixtureRealms{id: 1}, m, rt)
+			h, err := New(addr, 19135, &fixtureRealms{id: 1}, m, rt, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

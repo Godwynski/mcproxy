@@ -21,11 +21,11 @@ Serializing bridge probes and repairs under `MuMu.bridgeMu`/`bridgeOp` prevents 
 
 ## Steps
 
-1. User clicks **Play in MuMu** (`POST /api/realm/play` at `internal/launcher/server.go:221`), which calls `RealmDirectory.Select(ctx, id)` (`internal/proxy/directory.go:57`, `internal/launcher/server.go:540-548`).
-2. Handler calls `device.PrepareRealm(ctx, port)` (`internal/launcher/server.go:549`, `internal/launcher/bridge_health.go:39`).
+1. User clicks **Play in MuMu** (`POST /api/realm/play` at `internal/launcher/server.go:209`), which calls `RealmDirectory.Select(ctx, id)` (`internal/proxy/directory.go:57`, `internal/launcher/server.go:528-536`).
+2. Handler calls `device.PrepareRealm(ctx, port)` (`internal/launcher/server.go:537`, `internal/launcher/bridge_health.go:39`).
 3. `MuMu.checkBridge` connects ADB (cached active serial, configured serial, then discovered `adb devices` / MuMu default ports), checks/restores `adb reverse tcp:<port>`, pushes `mumu-relay` if missing/stale, and starts `/data/local/tmp/mumu-relay` forwarding UDP to `10.0.2.2:<port>` (`internal/launcher/mumu.go:91-164`, `internal/launcher/bridge_health.go:55-95`).
-4. Handler opens `minecraft://connect/?serverUrl=127.0.0.1&serverPort=<port>` via `openLink` (using `OpenCold` when `ActiveSessions() == 0`) (`internal/launcher/server.go:551-552`, `internal/launcher/server.go:593-601`).
-5. In the background, `BridgeWatchdog.Run` probes health every `-mumu-watchdog` (`15s`) and repairs only while `ActiveSessions() == 0` (`cmd/proxy/main.go:248-256`, `internal/launcher/mumu.go:346`).
+4. Handler opens `minecraft://connect/?serverUrl=127.0.0.1&serverPort=<port>` via `openLink` (using `OpenCold` when `ActiveSessions() == 0`) (`internal/launcher/server.go:539-540`, `internal/launcher/server.go:581-589`).
+5. In the background, `BridgeWatchdog.Run` probes health every `-mumu-watchdog` (`15s`) and repairs only while `ActiveSessions() == 0` (`cmd/proxy/main.go:248-256`, `internal/launcher/mumu.go:337`).
 
 ## If you change this
 

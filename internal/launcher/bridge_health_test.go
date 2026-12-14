@@ -34,7 +34,7 @@ func TestHealthRequestsShareBridgeSnapshotUntilExpiry(t *testing.T) {
 				return []byte(bridgeTestRelay), nil
 			}
 		}}
-		h, err := New("127.0.0.1:8787", bridgeTestPort, &fixtureRealms{id: 1}, m)
+		h, err := New("127.0.0.1:8787", bridgeTestPort, &fixtureRealms{id: 1}, m, nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -104,7 +104,7 @@ func TestBridgeRecoverySharesWorkAcrossWatchdogAndLauncher(t *testing.T) {
 			}
 			return nil, nil
 		}}
-		h, err := New("127.0.0.1:8787", bridgeTestPort, &fixtureRealms{id: 1}, m)
+		h, err := New("127.0.0.1:8787", bridgeTestPort, &fixtureRealms{id: 1}, m, nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -279,7 +279,7 @@ func TestRecoveryRechecksForActiveGameAfterWaitingForProbe(t *testing.T) {
 			return nil, nil
 		}}
 		rt := &bridgeTestRuntime{}
-		h, err := NewWithRuntime("127.0.0.1:8787", bridgeTestPort, &fixtureRealms{id: 1}, m, rt)
+		h, err := New("127.0.0.1:8787", bridgeTestPort, &fixtureRealms{id: 1}, m, rt, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

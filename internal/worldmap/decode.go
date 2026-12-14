@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"mcproxy/internal/xray"
 
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 )
@@ -18,28 +19,12 @@ type columnTop struct {
 // Bedrock v1/v8/v9 serialised sub-chunk payload.
 func decodeSubChunkTops(r *bytes.Buffer, fallbackSubY int32, forceSubY bool, isAir func(uint32) bool) (int32, [256]columnTop, error) {
 	var tops [256]columnTop
-	ver, err := r.ReadByte()
+	subY, layers, err := xray.ReadSubChunkHeader(r, fallbackSubY)
 	if err != nil {
 		return fallbackSubY, tops, err
 	}
-	layers, subY := byte(1), fallbackSubY
-	switch ver {
-	case 1:
-	case 8:
-		if layers, err = r.ReadByte(); err != nil {
-			return subY, tops, fmt.Errorf("truncated v8 header")
-		}
-	case 9:
-		hdr := r.Next(2)
-		if len(hdr) != 2 {
-			return subY, tops, fmt.Errorf("truncated v9 header")
-		}
-		layers = hdr[0]
-		if !forceSubY {
-			subY = int32(int8(hdr[1]))
-		}
-	default:
-		return subY, tops, fmt.Errorf("unknown sub-chunk version %d", ver)
+	if forceSubY {
+		subY = fallbackSubY
 	}
 	for l := byte(0); l < layers; l++ {
 		if err := decodeStorageTops(r, subY, l == 0, isAir, &tops); err != nil {

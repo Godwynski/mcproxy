@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -22,6 +23,15 @@ func TestLibraryImportsListsAndReopensByDigest(t *testing.T) {
 	entries, err := library.List()
 	if err != nil || !reflect.DeepEqual(entries, []LibraryEntry{entry}) {
 		t.Fatalf("list: %+v, %v", entries, err)
+	}
+	// A damaged entry beside it is skipped, not allowed to empty the whole list.
+	damaged := strings.Repeat("a", 64)
+	if err := os.WriteFile(filepath.Join(library.Dir, damaged+".json"), []byte("{oops"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entries, err = library.List()
+	if err != nil || !reflect.DeepEqual(entries, []LibraryEntry{entry}) {
+		t.Fatalf("list with a damaged entry: %+v, %v", entries, err)
 	}
 	got, structure, err := library.Open(entry.ID)
 	if err != nil || got != entry || len(structure.Blocks) != 1 || structure.Blocks[0].X != 1 {

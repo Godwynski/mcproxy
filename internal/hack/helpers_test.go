@@ -17,6 +17,13 @@ type fakeCtx struct {
 	said     []string
 }
 
+// saidCopy reads what was said, for tests where a module's goroutine may still be talking.
+func (c *fakeCtx) saidCopy() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.said...)
+}
+
 func (c *fakeCtx) SendToServer(pk packet.Packet) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -87,4 +94,16 @@ func spawnMob(w *World, rt uint64, typ string, pos mgl32.Vec3) {
 func spawnPlayer(w *World, rt uint64, name string, pos mgl32.Vec3) {
 	w.ObserveServer(&packet.AddPlayer{EntityRuntimeID: rt, Username: name, Position: pos,
 		AbilityData: protocol.AbilityData{EntityUniqueID: int64(rt)}})
+}
+
+// setSyncForTest toggles synchronous planning and walker calls for deterministic tests.
+func (m *DiamondMiner) setSyncForTest(on bool) { m.syncTest = on }
+
+// serverInv feeds a server packet through the shared InvScreen, as Manager.HandleServer does
+// first: answers to the modules' own stack requests are handled there and never reach the client.
+func serverInv(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
+	if w.Inv.ObserveServer(ctx, pk) {
+		return nil, true
+	}
+	return pk, false
 }

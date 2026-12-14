@@ -135,11 +135,11 @@ func TestPlayerTrackerDebouncedNoPacketPathIO(t *testing.T) {
 func TestPlayerTrackerKeepsChangesWhenSaveFails(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "social_seen.json")
-	if err := os.Mkdir(path, 0o700); err != nil { // a directory where the file should go
-		t.Fatal(err)
-	}
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	tr := newPlayerTrackerWithDelay(path, func() time.Time { return now }, time.Hour)
+	if err := os.Mkdir(path, 0o700); err != nil { // a directory where the file should go, after load
+		t.Fatal(err)
+	}
 	tr.ApplyPlayerList([]PlayerEntry{{ActionType: ActionAdd, UUID: "u1", Name: "Alice"}}, "Me")
 	if err := tr.Flush(); err == nil {
 		t.Fatal("flush into a directory succeeded")
@@ -177,5 +177,60 @@ func TestDailyLoggerKeepsLinesWhenDiskFails(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(logs, "chat", "2026-12-08.log"))
 	if err != nil || !strings.Contains(string(data), "kept line") {
 		t.Fatalf("line lost after the retry: %v %q", err, data)
+	}
+}
+
+// pinDamaged writes damaged bytes to path and blocks path+".bad", so the file can be neither
+// parsed nor moved aside.
+func pinDamaged(t *testing.T, path string) []byte {
+	t.Helper()
+	damaged := []byte(`{"players": ["Alice",]}`)
+	if err := os.WriteFile(path, damaged, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path+".bad", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path+".bad", "keep"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return damaged
+}
+
+func TestDamagedMuteAndSeenFilesAreNeverReplaced(t *testing.T) {
+	now := func() time.Time { return time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC) }
+	for _, pinned := range []bool{false, true} {
+		dir := t.TempDir()
+		mutePath := filepath.Join(dir, "mutes.json")
+		seenPath := filepath.Join(dir, "social_seen.json")
+		damaged := []byte(`{"players": ["Alice",]}`)
+		if pinned {
+			pinDamaged(t, mutePath)
+			pinDamaged(t, seenPath)
+		} else {
+			for _, p := range []string{mutePath, seenPath} {
+				if err := os.WriteFile(p, damaged, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		ms := NewMuteStore(mutePath)
+		if _, err := ms.Mute("Bob"); err != nil {
+			t.Fatal(err)
+		}
+		tr := newPlayerTrackerWithDelay(seenPath, now, time.Hour)
+		tr.ApplyPlayerList([]PlayerEntry{{ActionType: ActionAdd, UUID: "u1", Name: "Bob"}}, "Me")
+		if err := tr.Close(); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{mutePath, seenPath} {
+			keep := p + ".bad"
+			if pinned {
+				keep = p
+			}
+			if got, err := os.ReadFile(keep); err != nil || string(got) != string(damaged) {
+				t.Fatalf("pinned=%v: damaged %s not kept at %s: %q %v", pinned, filepath.Base(p), keep, got, err)
+			}
+		}
 	}
 }

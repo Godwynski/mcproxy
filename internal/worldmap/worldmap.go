@@ -602,6 +602,17 @@ func (m *WorldMap) RenderPNG(dim, centerX, centerZ int32, width, height int, sca
 		return buf.Bytes(), err
 	}
 
+	// Every row maps its columns the same way: work out each column's tile and offset once.
+	type column struct {
+		tx int32
+		lx int
+	}
+	cols := make([]column, width)
+	for px := range cols {
+		wx := centerX + int32(math.Floor((float64(px)-halfW)/scale))
+		cols[px] = column{wx >> 8, int(wx & 255)}
+	}
+
 	m.mu.Lock()
 	var lastKey tileKey
 	var lastTile *mapTile
@@ -612,12 +623,9 @@ func (m *WorldMap) RenderPNG(dim, centerX, centerZ int32, width, height int, sca
 		wz := centerZ + int32(math.Floor((float64(py)-halfH)/scale))
 		tz := wz >> 8
 		lz := int(wz & 255)
-		for px := 0; px < width; px++ {
-			wx := centerX + int32(math.Floor((float64(px)-halfW)/scale))
-			tx := wx >> 8
-			lx := int(wx & 255)
-
-			key := tileKey{dim: dim, tx: tx, tz: tz}
+		for px, col := range cols {
+			lx := col.lx
+			key := tileKey{dim: dim, tx: col.tx, tz: tz}
 			if !hasLast || key != lastKey {
 				lastTile = nil
 				if !missing[key] {
@@ -641,11 +649,15 @@ func (m *WorldMap) RenderPNG(dim, centerX, centerZ int32, width, height int, sca
 	m.mu.Unlock()
 
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, out); err != nil {
+	if err := mapEncoder.Encode(&buf, out); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
 }
+
+// mapEncoder trades a slightly larger PNG for a faster encode: the map is re-rendered every
+// few seconds and served over loopback.
+var mapEncoder = png.Encoder{CompressionLevel: png.BestSpeed}
 
 func fillBackground(img *image.NRGBA) {
 	b := img.Bounds()

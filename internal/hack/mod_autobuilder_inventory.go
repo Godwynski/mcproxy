@@ -36,42 +36,23 @@ type builderInventoryMove struct {
 	finished  func(bool)
 }
 
-func (m *AutoBuilder) takeRequestID() int32 {
-	id := m.nextReqID
-	m.nextReqID -= 2
-	return id
+// finishMove settles the server's answer to move's request. The answer arrives even after a pause or
+// emergency stop; InvScreen keeps it from the client either way.
+func (m *AutoBuilder) finishMove(ctx Ctx, w *World, move *builderInventoryMove, r protocol.ItemStackResponse) {
+	if m.pendingInv != move {
+		return
+	}
+	m.pendingInv = nil
+	ok := r.Status == protocol.ItemStackResponseStatusOK
+	if ok {
+		move.apply(ctx, w, r)
+	}
+	if move.finished != nil {
+		move.finished(ok)
+	}
 }
 
-// A sent request outlives a pause or emergency stop. Keep reconciling that request without
-// scheduling new actions so the client does not see an unsolicited server response.
-func (m *AutoBuilder) handlePendingServer(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
-	p, ok := pk.(*packet.ItemStackResponse)
-	move := m.pendingInv
-	if !ok || move == nil {
-		return pk, false
-	}
-	for i, response := range p.Responses {
-		if response.RequestID != move.id {
-			continue
-		}
-		m.pendingInv = nil
-		if response.Status == protocol.ItemStackResponseStatusOK {
-			move.apply(ctx, w, response)
-		}
-		if move.finished != nil {
-			move.finished(response.Status == protocol.ItemStackResponseStatusOK)
-		}
-		if len(p.Responses) == 1 {
-			return nil, true
-		}
-		out := *p
-		out.Responses = append(append([]protocol.ItemStackResponse(nil), p.Responses[:i]...), p.Responses[i+1:]...)
-		return &out, false
-	}
-	return pk, false
-}
-
-func (b *AutoBuilder) sendBuilderTransfer(ctx Ctx, move *builderInventoryMove, action protocol.StackRequestAction) bool {
+func (b *AutoBuilder) sendBuilderTransfer(ctx Ctx, w *World, move *builderInventoryMove, action protocol.StackRequestAction) bool {
 	if b.pendingInv != nil || ctx == nil {
 		return false
 	}
@@ -80,6 +61,7 @@ func (b *AutoBuilder) sendBuilderTransfer(ctx Ctx, move *builderInventoryMove, a
 		return false
 	}
 	b.pendingInv = move
+	w.Inv.Expect(move.id, func(r protocol.ItemStackResponse) { b.finishMove(ctx, w, move, r) })
 	return true
 }
 

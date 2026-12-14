@@ -14,7 +14,7 @@ description: Player join/leave/last-seen tracker, daily chat logger with ring bu
 
 ## Why this shape
 
-Disk I/O is kept completely off the packet path: `PlayerTracker` and `DailyLogger` debounce writes in the background, and `activeTrackers` (`internal/social/players.go:48-51`) lets offline readers (`LoadPersistedPlayers`) flush a live debounced tracker for the same path before reading disk so the World Launcher never sees stale rosters.
+Disk I/O is kept completely off the packet path: `PlayerTracker` and `DailyLogger` debounce writes in the background, and `activeTrackers` (`internal/social/players.go:47-50`) lets offline readers (`LoadPersistedPlayers`) flush a live debounced tracker for the same path before reading disk so the World Launcher never sees stale rosters.
 
 ## Shape
 
@@ -22,7 +22,7 @@ Disk I/O is kept completely off the packet path: `PlayerTracker` and `DailyLogge
 - `RingBuffer` & `DailyLogger` (`chatlog.go`): keeps recent chat in memory for the web UI and appends daily rotated log files with size caps.
 - `MuteStore` (`mute.go`): persists muted player names/XUIDs for client-side chat filtering.
 
-Citations: `internal/social/players.go:16-81`, `internal/social/chatlog.go:45`, `internal/social/chatlog.go:116-120`, `internal/social/mute.go:23`.
+Citations: `internal/social/players.go:15-80`, `internal/social/chatlog.go:45`, `internal/social/chatlog.go:116-120`, `internal/social/mute.go:23`.
 
 ## Connected to
 

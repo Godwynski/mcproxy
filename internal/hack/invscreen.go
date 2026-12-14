@@ -8,6 +8,7 @@ import (
 type invQueued struct {
 	req  protocol.ItemStackRequest
 	fail func()
+	done func(protocol.ItemStackResponse)
 }
 type InvScreen struct {
 	state       int // 0 closed, 1 opening, 2 ours, 3 user's
@@ -17,13 +18,38 @@ type InvScreen struct {
 	queue       []invQueued
 	pending     map[int32]bool
 	closeAcks   map[byte]int
+	nextReq     int32
+	results     map[int32]func(protocol.ItemStackResponse)
 }
 
-func (s *InvScreen) Send(ctx Ctx, self uint64, req protocol.ItemStackRequest, fail func()) error {
+// NextRequestID returns a stack request ID that no other module in this session is using.
+// Odd and negative like the client's own IDs, but far below them.
+func (s *InvScreen) NextRequestID() int32 {
+	if s.nextReq == 0 {
+		s.nextReq = -1001
+	}
+	id := s.nextReq
+	s.nextReq -= 2
+	return id
+}
+
+// Expect hands the server's answer to request id to done (which may be nil) and keeps the answer
+// from the client, which never sent the request. Send calls it; call it after sending directly.
+func (s *InvScreen) Expect(id int32, done func(protocol.ItemStackResponse)) {
+	if s.results == nil {
+		s.results = map[int32]func(protocol.ItemStackResponse){}
+	}
+	s.results[id] = done
+}
+
+// Send sends req through the player's inventory screen, opening it first when needed. fail runs
+// if req is never sent; done gets the server's answer (see Expect).
+func (s *InvScreen) Send(ctx Ctx, self uint64, req protocol.ItemStackRequest, fail func(), done func(protocol.ItemStackResponse)) error {
 	if s.state == 2 || s.state == 3 {
 		if err := ctx.SendToServer(&packet.ItemStackRequest{Requests: []protocol.ItemStackRequest{req}}); err != nil {
 			return err
 		}
+		s.Expect(req.RequestID, done)
 		if s.state == 2 {
 			if s.pending == nil {
 				s.pending = map[int32]bool{}
@@ -39,7 +65,7 @@ func (s *InvScreen) Send(ctx Ctx, self uint64, req protocol.ItemStackRequest, fa
 		s.state = 1
 		s.wait = 0
 	}
-	s.queue = append(s.queue, invQueued{req, fail})
+	s.queue = append(s.queue, invQueued{req, fail, done})
 	return nil
 }
 
@@ -107,17 +133,31 @@ func (s *InvScreen) ObserveServer(ctx Ctx, pk packet.Packet) bool {
 		queue := s.queue
 		s.queue = nil
 		for _, q := range queue {
-			if err := s.Send(ctx, 0, q.req, q.fail); err != nil && q.fail != nil {
+			if err := s.Send(ctx, 0, q.req, q.fail, q.done); err != nil && q.fail != nil {
 				q.fail()
 			}
 		}
 		s.closeIfDone(ctx)
 		return ours
 	case *packet.ItemStackResponse:
+		var kept []protocol.ItemStackResponse
 		for _, r := range p.Responses {
 			delete(s.pending, r.RequestID)
+			done, ours := s.results[r.RequestID]
+			if !ours {
+				kept = append(kept, r)
+				continue
+			}
+			delete(s.results, r.RequestID)
+			if done != nil {
+				done(r)
+			}
 		}
 		s.closeIfDone(ctx)
+		if len(kept) == 0 {
+			return len(p.Responses) > 0
+		}
+		p.Responses = kept
 	case *packet.ContainerClose:
 		if s.closeAcks[p.WindowID] > 0 {
 			s.closeAcks[p.WindowID]--

@@ -13,12 +13,11 @@ import (
 )
 
 const (
-	espNamespace    uint64  = uint64(0x4553) << 48
-	espWallNS       uint64  = uint64(0x4557) << 48
-	espIDMask       uint64  = 0x0000FFFFFFFFFFFF
-	espMaxShapes            = 96
-	espMaxPerPacket         = 128
-	espMoveThresh   float32 = 0.05
+	espNamespace  uint64  = uint64(0x4553) << 48
+	espWallNS     uint64  = uint64(0x4557) << 48
+	espIDMask     uint64  = 0x0000FFFFFFFFFFFF
+	espMaxShapes          = 96
+	espMoveThresh float32 = 0.05
 )
 
 var (
@@ -97,13 +96,13 @@ func (m *ESP) OnDisable(ctx Ctx, _ *World) error {
 	}
 	removals := make([]protocol.PrimitiveShape, 0, len(m.drawn)*2)
 	for id, d := range m.drawn {
-		removals = append(removals, espRemoveShape(id))
+		removals = append(removals, removeShape(id))
 		if d.walls {
-			removals = append(removals, espRemoveShape(espWallID(id)))
+			removals = append(removals, removeShape(espWallID(id)))
 		}
 	}
 	clear(m.drawn)
-	return espSendBatched(ctx, removals)
+	return sendShapesBatched(ctx, removals)
 }
 
 func (m *ESP) OnServerPacket(_ Ctx, _ *World, pk packet.Packet) (packet.Packet, bool) {
@@ -146,7 +145,7 @@ func (m *ESP) OnTick(ctx Ctx, w *World) error {
 
 		prev, ok := m.drawn[id]
 		if ok && prev.walls && !walls {
-			updates = append(updates, espRemoveShape(espWallID(id)))
+			updates = append(updates, removeShape(espWallID(id)))
 		}
 		moved := !ok || (attachID == 0 && loc.Sub(prev.pos).Len() > espMoveThresh)
 		changed := !ok || prev.dim != dim || prev.col != col || prev.bound != bound || prev.walls != walls || prev.attached != attachID || moved
@@ -175,15 +174,15 @@ func (m *ESP) OnTick(ctx Ctx, w *World) error {
 	var delta []protocol.PrimitiveShape
 	for id, d := range m.drawn {
 		if _, keep := keepIDs[id]; !keep {
-			delta = append(delta, espRemoveShape(id))
+			delta = append(delta, removeShape(id))
 			if d.walls {
-				delta = append(delta, espRemoveShape(espWallID(id)))
+				delta = append(delta, removeShape(espWallID(id)))
 			}
 			delete(m.drawn, id)
 		}
 	}
 	delta = append(delta, updates...)
-	return espSendBatched(ctx, delta)
+	return sendShapesBatched(ctx, delta)
 }
 
 func (m *ESP) espKeep(e *Entity) bool {
@@ -385,23 +384,4 @@ func espEntityColor(e *Entity) color.RGBA {
 	default:
 		return espColorPassive
 	}
-}
-
-func espRemoveShape(id uint64) protocol.PrimitiveShape {
-	return protocol.PrimitiveShape{
-		NetworkID:      id,
-		ExtraShapeData: &protocol.LastShape{},
-	}
-}
-
-func espSendBatched(ctx Ctx, shapes []protocol.PrimitiveShape) error {
-	for i := 0; i < len(shapes); i += espMaxPerPacket {
-		end := min(i+espMaxPerPacket, len(shapes))
-		chunk := make([]protocol.PrimitiveShape, end-i)
-		copy(chunk, shapes[i:end])
-		if err := ctx.SendToClient(&packet.PrimitiveShapes{Shapes: chunk}); err != nil {
-			return err
-		}
-	}
-	return nil
 }

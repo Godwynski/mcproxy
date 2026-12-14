@@ -295,9 +295,6 @@ func (m *DiamondMiner) setManager(mgr *Manager) { m.mgr = mgr }
 // LastProbe returns the results of the most recent `.miner probe` run.
 func (m *DiamondMiner) LastProbe() ProbeResults { return m.lastProbe }
 
-// setSyncForTest toggles synchronous planning and walker calls for deterministic tests.
-func (m *DiamondMiner) setSyncForTest(on bool) { m.syncTest = on }
-
 // sessionClose waits briefly for any pending walker release call on session disconnect.
 func (m *DiamondMiner) sessionClose() {
 	m.setForward(nil, nil, false)
@@ -574,9 +571,6 @@ func (m *DiamondMiner) statusLine(w *World) string {
 func (m *DiamondMiner) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
 	if m.pup != nil && m.pup.onServer(w, pk) {
 		return nil, true
-	}
-	if out, drop, handled := m.supplyResponse(ctx, w, pk); handled {
-		return out, drop
 	}
 	if m.probe != nil {
 		if minerToolsBusy(w) {
@@ -1521,10 +1515,6 @@ func (m *DiamondMiner) mayDigOwnFloor(feet, pos miner.Pos) bool {
 	}
 	step := m.plan.Steps[m.stepIdx]
 	return minerOvershotDown(feet, step) && pos == step.Feet
-}
-
-func minerStepSupported(w *World, feet miner.Pos) bool {
-	return minerStepSupportedWith(w, feet, false)
 }
 
 func minerStepSupportedWith(w *World, feet miner.Pos, unsafe bool) bool {

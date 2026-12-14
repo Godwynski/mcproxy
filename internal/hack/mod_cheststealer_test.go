@@ -223,3 +223,59 @@ func TestChestStealerRespectsSmallStackSizes(t *testing.T) {
 		}
 	}
 }
+
+// Replenish and ChestStealer both used to start at request ID -3001, so each could claim the other's response.
+func TestInventoryModulesUseDistinctRequestIDs(t *testing.T) {
+	ctx := &fakeCtx{}
+	w := testWorld()
+	openTestUserInventory(w)
+	rep, steal := NewAutoReplenish(), NewChestStealer()
+	_ = rep.OnEnable(ctx, w)
+	_ = steal.OnEnable(ctx, w)
+
+	w.Inventory[2] = item(13, 7)
+	w.Inventory[15] = item(13, 64)
+	_ = rep.OnTick(ctx, w)
+	openTestChest(w, 2, item(11, 1))
+	_ = steal.OnTick(ctx, w)
+
+	reqs := sentTo[*packet.ItemStackRequest](ctx.toServer)
+	if len(reqs) != 2 {
+		t.Fatalf("want one request from each module, got %d", len(reqs))
+	}
+	if a, b := reqs[0].Requests[0].RequestID, reqs[1].Requests[0].RequestID; a == b {
+		t.Fatalf("both modules sent request ID %d", a)
+	}
+}
+
+// A rejected steal puts both slots back; an accepted one is swallowed and keeps the move.
+func TestChestStealerRejectedMoveIsUndone(t *testing.T) {
+	ctx := &fakeCtx{}
+	w := testWorld()
+	steal := NewChestStealer()
+	_ = steal.OnEnable(ctx, w)
+	loot := item(11, 5)
+	openTestChest(w, 2, loot)
+	_ = steal.OnTick(ctx, w)
+	reqs := sentTo[*packet.ItemStackRequest](ctx.toServer)
+	if len(reqs) != 1 {
+		t.Fatalf("want 1 request, got %d", len(reqs))
+	}
+	dst := int(reqs[0].Requests[0].Actions[0].(*protocol.PlaceStackRequestAction).Destination.Slot)
+	if w.Container.Content[0].Stack.Count != 0 || w.Inventory[dst].Stack.Count != 5 {
+		t.Fatalf("move not predicted: chest=%+v inv=%+v", w.Container.Content[0], w.Inventory[dst])
+	}
+	ctx.toClient = nil
+	out, drop := serverInv(ctx, w, &packet.ItemStackResponse{Responses: []protocol.ItemStackResponse{
+		{RequestID: reqs[0].Requests[0].RequestID, Status: protocol.ItemStackResponseStatusError},
+	}})
+	if !drop || out != nil {
+		t.Fatal("answer to the stealer's request leaked to the client")
+	}
+	if w.Container.Content[0].Stack.Count != 5 || w.Inventory[dst].Stack.Count != 0 {
+		t.Fatalf("rejected move not undone: chest=%+v inv=%+v", w.Container.Content[0], w.Inventory[dst])
+	}
+	if n := len(sentTo[*packet.InventorySlot](ctx.toClient)); n != 2 {
+		t.Fatalf("client not resynced: %d slot packets", n)
+	}
+}

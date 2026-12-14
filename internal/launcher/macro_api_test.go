@@ -45,7 +45,7 @@ func TestMacroAPIWorkflowAndValidation(t *testing.T) {
 		engine:         macro.NewEngine(nil),
 	}
 
-	h, err := NewWithRuntime(addr, 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt)
+	h, err := New(addr, 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestMacroAPIWorkflowAndValidation(t *testing.T) {
 
 	// Fallback when runtime only implements hackController (e.g. proxy.Proxy): POST dispatches .macro commands.
 	hc := &controlRuntime{fixtureRuntime: fixtureRuntime{sessions: 1}}
-	hFallback, err := NewWithRuntime(addr, 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, hc)
+	hFallback, err := New(addr, 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, hc, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestMacroAPIWorkflowAndValidation(t *testing.T) {
 	}
 
 	// Fallback when no runtime is attached: POST /api/macros returns 503.
-	plain, _ := New(addr, 19135, &fixtureRealms{id: 1}, &fixtureDevice{})
+	plain, _ := New(addr, 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, nil, nil, nil)
 	if rec := postJSON(plain, "/api/macros", origin, `{"action":"reload"}`); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("no proxy POST: %d, want 503", rec.Code)
 	}

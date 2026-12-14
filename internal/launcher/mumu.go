@@ -332,15 +332,6 @@ func (m *MuMu) Worlds(ctx context.Context) ([]World, error) {
 	return worlds, nil
 }
 
-// WatchdogStats summarizes periodic MuMu bridge health checks and recoveries.
-type WatchdogStats struct {
-	Checks     int
-	Recoveries int
-	LastHealth BridgeHealth
-	LastError  string
-	LastCheck  time.Time
-}
-
 // BridgeWatchdog periodically checks MuMu's ADB reverse and UDP relay and recovers them when degraded.
 // It is a no-op when Device is nil, Device.Serial is empty, or Interval <= 0.
 type BridgeWatchdog struct {
@@ -350,21 +341,11 @@ type BridgeWatchdog struct {
 	Log        *slog.Logger
 	CanRecover func() bool
 	OnStatus   func(BridgeHealth, error)
-
-	mu    sync.RWMutex
-	stats WatchdogStats
 }
 
 // Enabled reports whether the watchdog has a configured MuMu device and positive check interval.
 func (w *BridgeWatchdog) Enabled() bool {
 	return w != nil && w.Device != nil && strings.TrimSpace(w.Device.Serial) != "" && w.Interval > 0 && w.Port > 0
-}
-
-// Stats returns a snapshot of the watchdog's counters and last observed bridge health.
-func (w *BridgeWatchdog) Stats() WatchdogStats {
-	w.mu.RLock()
-	defer w.mu.RUnlock()
-	return w.stats
 }
 
 // CheckOnce inspects bridge health and runs PrepareRealm when ADB is online but reverse or relay is missing.
@@ -374,7 +355,6 @@ func (w *BridgeWatchdog) CheckOnce(ctx context.Context) (BridgeHealth, error) {
 	}
 	health := w.Device.Health(ctx, w.Port)
 	var recErr error
-	recovered := false
 	if health.Status == "degraded" {
 		if w.CanRecover == nil || w.CanRecover() {
 			if w.Log != nil {
@@ -384,7 +364,6 @@ func (w *BridgeWatchdog) CheckOnce(ctx context.Context) (BridgeHealth, error) {
 			if errors.Is(recErr, errBridgeInUse) {
 				recErr = nil
 			} else if recErr == nil {
-				recovered = true
 				health = w.Device.Health(ctx, w.Port)
 				if w.Log != nil {
 					w.Log.Info("MuMu bridge recovered", "port", w.Port, "status", health.Status)
@@ -396,20 +375,6 @@ func (w *BridgeWatchdog) CheckOnce(ctx context.Context) (BridgeHealth, error) {
 	} else if health.Status == "offline" && w.Log != nil {
 		w.Log.Debug("MuMu bridge offline", "port", w.Port, "detail", health.Detail)
 	}
-
-	w.mu.Lock()
-	w.stats.Checks++
-	if recovered {
-		w.stats.Recoveries++
-	}
-	w.stats.LastHealth = health
-	w.stats.LastCheck = time.Now()
-	if recErr != nil {
-		w.stats.LastError = recErr.Error()
-	} else if health.Status == "healthy" {
-		w.stats.LastError = ""
-	}
-	w.mu.Unlock()
 
 	if w.OnStatus != nil {
 		w.OnStatus(health, recErr)

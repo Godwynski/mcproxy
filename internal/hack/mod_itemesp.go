@@ -13,17 +13,16 @@ import (
 )
 
 const (
-	itemespBoxNS        uint64  = uint64(0x4945) << 48
-	itemespWallNS       uint64  = uint64(0x4957) << 48
-	itemespLabelNS      uint64  = uint64(0x494C) << 48
-	itemespIDMask       uint64  = 0x0000FFFFFFFFFFFF
-	itemespMaxShapes            = 80
-	itemespMaxPerPacket         = 128
-	itemespCadence              = 4
-	itemespMoveThresh   float32 = 0.05
-	itemespFrame                = xray.BlockFrameText
-	itemespFrameScale   float32 = 0.95
-	itemespLabelScale   float32 = 0.75
+	itemespBoxNS      uint64  = uint64(0x4945) << 48
+	itemespWallNS     uint64  = uint64(0x4957) << 48
+	itemespLabelNS    uint64  = uint64(0x494C) << 48
+	itemespIDMask     uint64  = 0x0000FFFFFFFFFFFF
+	itemespMaxShapes          = 80
+	itemespCadence            = 4
+	itemespMoveThresh float32 = 0.05
+	itemespFrame              = xray.BlockFrameText
+	itemespFrameScale float32 = 0.95
+	itemespLabelScale float32 = 0.75
 )
 
 var (
@@ -79,16 +78,16 @@ func (m *ItemESP) OnDisable(ctx Ctx, _ *World) error {
 	}
 	removals := make([]protocol.PrimitiveShape, 0, len(m.drawn)*3)
 	for id, d := range m.drawn {
-		removals = append(removals, itemespRemoveShape(id))
+		removals = append(removals, removeShape(id))
 		if d.walls {
-			removals = append(removals, itemespRemoveShape(itemespWallID(id)))
+			removals = append(removals, removeShape(itemespWallID(id)))
 		}
 		if d.labels {
-			removals = append(removals, itemespRemoveShape(itemespLabelID(id)))
+			removals = append(removals, removeShape(itemespLabelID(id)))
 		}
 	}
 	clear(m.drawn)
-	return itemespSendBatched(ctx, removals)
+	return sendShapesBatched(ctx, removals)
 }
 
 func (m *ItemESP) OnServerPacket(_ Ctx, _ *World, pk packet.Packet) (packet.Packet, bool) {
@@ -135,10 +134,10 @@ func (m *ItemESP) OnTick(ctx Ctx, w *World) error {
 
 		prev, ok := m.drawn[id]
 		if ok && prev.walls && !walls {
-			updates = append(updates, itemespRemoveShape(itemespWallID(id)))
+			updates = append(updates, removeShape(itemespWallID(id)))
 		}
 		if ok && prev.labels && !labels {
-			updates = append(updates, itemespRemoveShape(itemespLabelID(id)))
+			updates = append(updates, removeShape(itemespLabelID(id)))
 		}
 		moved := !ok || (attachID == 0 && loc.Sub(prev.pos).Len() > itemespMoveThresh)
 		attachChanged := !ok || prev.attached != attachID
@@ -211,18 +210,18 @@ func (m *ItemESP) OnTick(ctx Ctx, w *World) error {
 	var delta []protocol.PrimitiveShape
 	for id, d := range m.drawn {
 		if _, keep := keepIDs[id]; !keep {
-			delta = append(delta, itemespRemoveShape(id))
+			delta = append(delta, removeShape(id))
 			if d.walls {
-				delta = append(delta, itemespRemoveShape(itemespWallID(id)))
+				delta = append(delta, removeShape(itemespWallID(id)))
 			}
 			if d.labels {
-				delta = append(delta, itemespRemoveShape(itemespLabelID(id)))
+				delta = append(delta, removeShape(itemespLabelID(id)))
 			}
 			delete(m.drawn, id)
 		}
 	}
 	delta = append(delta, updates...)
-	return itemespSendBatched(ctx, delta)
+	return sendShapesBatched(ctx, delta)
 }
 
 func itemespParseFilter(raw string) []string {
@@ -273,18 +272,3 @@ func itemespFormatLabel(w *World, e *Entity) string {
 func itemespShapeID(rt uint64) uint64    { return itemespBoxNS | (rt & itemespIDMask) }
 func itemespWallID(boxID uint64) uint64  { return itemespWallNS | (boxID & itemespIDMask) }
 func itemespLabelID(boxID uint64) uint64 { return itemespLabelNS | (boxID & itemespIDMask) }
-func itemespRemoveShape(id uint64) protocol.PrimitiveShape {
-	return protocol.PrimitiveShape{NetworkID: id, ExtraShapeData: &protocol.LastShape{}}
-}
-
-func itemespSendBatched(ctx Ctx, shapes []protocol.PrimitiveShape) error {
-	for i := 0; i < len(shapes); i += itemespMaxPerPacket {
-		end := min(i+itemespMaxPerPacket, len(shapes))
-		chunk := make([]protocol.PrimitiveShape, end-i)
-		copy(chunk, shapes[i:end])
-		if err := ctx.SendToClient(&packet.PrimitiveShapes{Shapes: chunk}); err != nil {
-			return err
-		}
-	}
-	return nil
-}

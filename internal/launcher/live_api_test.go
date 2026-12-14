@@ -50,7 +50,7 @@ func getJSON(t *testing.T, h http.Handler, path string, into any) int {
 func TestFeedReturnsOnlyNewerLines(t *testing.T) {
 	rt := &liveRuntime{fixtureRuntime: fixtureRuntime{sessions: 1},
 		lines: []proxy.FeedLine{{Seq: 1, Text: "a"}, {Seq: 2, Text: "b"}, {Seq: 3, Text: "c"}}}
-	h, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt)
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestFeedReturnsOnlyNewerLines(t *testing.T) {
 func TestLiveReportsStateOrNotInGame(t *testing.T) {
 	rt := &liveRuntime{fixtureRuntime: fixtureRuntime{sessions: 1},
 		state: hack.LiveState{Name: "steve", X: 1, Y: -58, Z: 3, Items: []hack.LiveItem{{Slot: 0, Name: "minecraft:diamond_pickaxe", Count: 1}}}}
-	h, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt)
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestLiveReportsStateOrNotInGame(t *testing.T) {
 }
 
 func TestLiveEndpointsNeedRunningProxy(t *testing.T) {
-	h, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, &fixtureRuntime{})
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, &fixtureRuntime{}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestLiveEndpointsNeedRunningProxy(t *testing.T) {
 
 func TestNoRealmsLauncherServesControlsForServerTargets(t *testing.T) {
 	rt := &liveRuntime{fixtureRuntime: fixtureRuntime{sessions: 1}, state: hack.LiveState{Name: "steve"}}
-	h, err := NewWithRuntime("127.0.0.1:8787", 19135, NoRealms{}, &fixtureDevice{}, rt)
+	h, err := New("127.0.0.1:8787", 19135, NoRealms{}, &fixtureDevice{}, rt, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

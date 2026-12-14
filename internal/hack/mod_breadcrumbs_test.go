@@ -12,8 +12,8 @@ func breadcrumbsCollectShapes(t *testing.T, pks []packet.Packet) []protocol.Prim
 	t.Helper()
 	var out []protocol.PrimitiveShape
 	for _, pk := range sentTo[*packet.PrimitiveShapes](pks) {
-		if len(pk.Shapes) > breadcrumbsMaxPerPacket {
-			t.Fatalf("packet has %d shapes, want <= %d", len(pk.Shapes), breadcrumbsMaxPerPacket)
+		if len(pk.Shapes) > shapesMaxPerPacket {
+			t.Fatalf("packet has %d shapes, want <= %d", len(pk.Shapes), shapesMaxPerPacket)
 		}
 		out = append(out, pk.Shapes...)
 	}

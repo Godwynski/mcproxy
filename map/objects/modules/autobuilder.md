@@ -3,7 +3,7 @@ type: object
 cluster: modules
 universe: live
 status: verified
-verified_date: 2026-12-08
+verified_date: 2026-12-14
 entity: internal/hack/mod_autobuilder.go
 description: Survival .mcstructure AutoBuilder module, NBT blueprint parser/library, and session-scoped HTTP control surface
 ---
@@ -24,7 +24,7 @@ Three layers stay strictly separated: `internal/mcstructure` parses/validates `.
 - Realm-safe timing: the relay calls `SetRealmTarget(target.IsRealm)` on session start; a Realm target forces the `realm_safe` setting on, widening the in-flight placement timeout from 12 to 30 ticks (`builderRealmInFlightTimeoutTicks`).
 - `internal/proxy/autobuild.go` + `internal/launcher/autobuild_api.go`: exposes `GET /api/autobuild`, `GET /api/autobuild/structures`, `GET /api/autobuild/preview`, `POST /api/autobuild/import`, `POST /api/autobuild/action`.
 
-Citations: `internal/mcstructure/parse.go:21-80`, `internal/mcstructure/upgrade.go:57-112`, `internal/mcstructure/library.go:22`, `internal/mcstructure/placement.go:7`, `internal/hack/mod_autobuilder.go:22-82`, `internal/hack/mod_autobuilder_batch.go:13-333`, `internal/hack/mod_autobuilder.go:265-277`, `internal/proxy/relay.go:797`, `internal/proxy/autobuild.go:17-60`, `internal/launcher/autobuild_api.go:17-31`.
+Citations: `internal/mcstructure/parse.go:21-80`, `internal/mcstructure/upgrade.go:57-112`, `internal/mcstructure/library.go:23`, `internal/mcstructure/placement.go:7`, `internal/hack/mod_autobuilder.go:22-81`, `internal/hack/mod_autobuilder_batch.go:13-333`, `internal/hack/mod_autobuilder.go:262-274`, `internal/proxy/relay.go:791`, `internal/proxy/autobuild.go:17-60`, `internal/launcher/autobuild_api.go:17-31`.
 
 ## Connected to
 

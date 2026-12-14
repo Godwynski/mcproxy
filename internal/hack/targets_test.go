@@ -17,7 +17,7 @@ func TestTargetCheckboxesCombineIndependently(t *testing.T) {
 	spawnMob(w, 5, "minecraft:item", mgl32.Vec3{0, 64, 2})
 	player, zombie, cow, item := w.Entities[2], w.Entities[3], w.Entities[4], w.Entities[5]
 
-	f := NewBase("t", "T", CatRender, "").targetSettings(false, false, false)
+	f := NewBase("t", "T", CatRender, "").richTargetSettings(targetOpts{rangeDef: 6, rangeMin: 1, rangeMax: 12, rangeStep: 0.5})
 	for mask := 0; mask < 8; mask++ {
 		f.players.Value, f.hostile.Value, f.passive.Value = mask&1 != 0, mask&2 != 0, mask&4 != 0
 		if got := f.match(player); got != f.players.Value {

@@ -138,7 +138,7 @@ func TestLauncherLogsEndpoint(t *testing.T) {
 	logger.Info("boot")
 	logger.Warn("bridge slow", "ms", 420)
 
-	h, err := NewWithLogs("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, nil, buf)
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, nil, buf, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestLauncherLogsEndpoint(t *testing.T) {
 	}
 
 	// Disabled / nil LogBuffer path returns empty array cleanly.
-	noLogs, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{})
+	noLogs, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestLauncherLogsEndpoint(t *testing.T) {
 
 func TestLauncherHostAndContentTypeMiddleware(t *testing.T) {
 	rt := &controlRuntime{fixtureRuntime: fixtureRuntime{sessions: 1}}
-	h, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt)
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

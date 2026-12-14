@@ -123,11 +123,11 @@ func (c *ChunkCache) RealClickedBlock(f *Filter, x, y, z int32, clientID uint32)
 // readSubChunkBlock consumes one serialised sub-chunk from r and returns its Y index and the
 // layer-0 block at storage index idx ((x<<8)|(z<<4)|y).
 func readSubChunkBlock(r *bytes.Buffer, fallbackY int32, idx int) (int32, uint32, error) {
-	subY, layers, err := readSubChunkHeader(r, fallbackY)
+	subY, layers, err := ReadSubChunkHeader(r, fallbackY)
 	if err != nil {
 		return subY, 0, err
 	}
-	var id uint32
+	id := uint32(airBlockID) // a sub-chunk with no layers is all air
 	for l := byte(0); l < layers; l++ {
 		got, err := readStorageBlock(r, idx)
 		if err != nil {
@@ -313,28 +313,12 @@ func (c *ChunkCache) BlocksMatchingWithIDNear(dim int32, px, py, pz, radius floa
 }
 
 func scanOneSubChunkMatching(r *bytes.Buffer, chunkX, fallbackSubY, chunkZ int32, forceSubY bool, match func(uint32) bool) (int32, []BlockMatch, error) {
-	ver, err := r.ReadByte()
+	subY, layers, err := ReadSubChunkHeader(r, fallbackSubY)
 	if err != nil {
 		return fallbackSubY, nil, err
 	}
-	layers, subY := byte(1), fallbackSubY
-	switch ver {
-	case 1:
-	case 8:
-		if layers, err = r.ReadByte(); err != nil {
-			return subY, nil, fmt.Errorf("truncated v8 header")
-		}
-	case 9:
-		hdr := r.Next(2)
-		if len(hdr) != 2 {
-			return subY, nil, fmt.Errorf("truncated v9 header")
-		}
-		layers = hdr[0]
-		if !forceSubY {
-			subY = int32(int8(hdr[1]))
-		}
-	default:
-		return subY, nil, fmt.Errorf("unknown sub-chunk version %d", ver)
+	if forceSubY {
+		subY = fallbackSubY
 	}
 	var out []BlockMatch
 	for l := byte(0); l < layers; l++ {

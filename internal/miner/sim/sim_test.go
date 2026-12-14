@@ -386,7 +386,7 @@ func TestPlannerBeatsStripOver20Seeds(t *testing.T) {
 	const ticks = 2 * 60 * 20
 	aDiamonds, cDiamonds := 0, 0
 	for seed := int64(0); seed < 20; seed++ {
-		a, c := Run(seed, Planner, ticks), Run(seed, Strip, ticks)
+		a, c := RunWithConfig(seed, Planner, ticks, DefaultConfig()), RunWithConfig(seed, Strip, ticks, DefaultConfig())
 		if a.Violations != 0 || a.Deaths != 0 {
 			t.Errorf("seed %d: planner hazard stats = %+v", seed, a)
 		}
@@ -412,7 +412,7 @@ func TestRunDeterministic(t *testing.T) {
 		}
 	}
 	for _, ticks := range []int{-1, 0} {
-		if got := Run(0, Planner, ticks); got != (Result{}) {
+		if got := RunWithConfig(0, Planner, ticks, DefaultConfig()); got != (Result{}) {
 			t.Fatalf("invalid budget returned %+v", got)
 		}
 	}

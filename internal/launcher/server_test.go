@@ -80,7 +80,7 @@ func (f *fixtureRuntime) ActiveModuleCatalog() []proxy.ModuleInfo {
 }
 
 func TestLauncherShowsRealmsAndLocalWorlds(t *testing.T) {
-	h, _ := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{})
+	h, _ := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, nil, nil, nil)
 	for _, tt := range []struct{ path, want string }{
 		{"/", `class="wordmark">mcproxy<`},
 		{"/api/realms", `"active_id":1`},
@@ -106,7 +106,7 @@ func TestLauncherModuleSearchAndStatusDiagnostics(t *testing.T) {
 		},
 	}
 	d := &fixtureDevice{health: &BridgeHealth{ADBConnected: true, TCPReverse: true, UDPRelay: false, Status: "degraded", Detail: "UDP relay missing"}}
-	h, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, d, rt)
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, d, rt, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestLauncherRequiresLoopbackAndValidPorts(t *testing.T) {
 		{"127.0.0.1:8787", 0},
 		{"127.0.0.1:8787", 65536},
 	} {
-		if _, err := New(test.address, test.port, &fixtureRealms{}, &fixtureDevice{}); err == nil {
+		if _, err := New(test.address, test.port, &fixtureRealms{}, &fixtureDevice{}, nil, nil, nil); err == nil {
 			t.Errorf("accepted launcher address %s and game port %d", test.address, test.port)
 		}
 	}
@@ -187,7 +187,7 @@ func TestLauncherPlayAndAccessChecks(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			d := &fixtureDevice{}
 			r := &fixtureRealms{id: 1}
-			h, _ := New("127.0.0.1:8787", 19135, r, d)
+			h, _ := New("127.0.0.1:8787", 19135, r, d, nil, nil, nil)
 			req := httptest.NewRequest(http.MethodPost, "http://"+tt.host+tt.path, strings.NewReader(tt.body))
 			req.Header.Set("Origin", tt.origin)
 			req.Header.Set("Content-Type", "application/json")
@@ -203,7 +203,7 @@ func TestLauncherPlayAndAccessChecks(t *testing.T) {
 func TestLauncherRecoversFromOfflineMuMu(t *testing.T) {
 	device := &fixtureDevice{err: errors.New("MuMu is offline")}
 	realms := &fixtureRealms{id: 1}
-	h, _ := New("127.0.0.1:8787", 19135, realms, device)
+	h, _ := New("127.0.0.1:8787", 19135, realms, device, nil, nil, nil)
 	r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8787/api/worlds", nil)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
@@ -221,7 +221,7 @@ func TestLauncherRecoversFromOfflineMuMu(t *testing.T) {
 }
 
 func TestLauncherListsHacksWithSettingsAndCommandGuide(t *testing.T) {
-	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{})
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestLauncherShutdownEndpoint(t *testing.T) {
 	const origin = "http://" + addr
 
 	// Without a wired callback, POST /api/shutdown returns 503.
-	unwired, err := New(addr, 19135, &fixtureRealms{id: 1}, &fixtureDevice{})
+	unwired, err := New(addr, 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +331,7 @@ func TestLauncherShutdownEndpoint(t *testing.T) {
 
 	var calls atomic.Int32
 	called := make(chan struct{}, 1)
-	h, err := NewWithShutdown(addr, 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, nil, nil, func() {
+	h, err := New(addr, 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, nil, nil, func() {
 		calls.Add(1)
 		select {
 		case called <- struct{}{}:
@@ -384,7 +384,7 @@ func TestLauncherShutdownEndpoint(t *testing.T) {
 }
 
 func TestLauncherDefaultsAndUTF8Charset(t *testing.T) {
-	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{})
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

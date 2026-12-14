@@ -372,7 +372,7 @@ func TestAutoBuilderAutoPullAndRollbackAndToolProtection(t *testing.T) {
 
 	// Simulate server rejecting the ItemStackRequest -> rollback restores planks to slot 8 & cobble to slot 12!
 	reqID := reqs[0].Requests[0].RequestID
-	_, drop := m.OnServerPacket(ctx, w, &packet.ItemStackResponse{
+	_, drop := serverInv(ctx, w, &packet.ItemStackResponse{
 		Responses: []protocol.ItemStackResponse{{RequestID: reqID, Status: protocol.ItemStackResponseStatusError}},
 	})
 	if !drop {

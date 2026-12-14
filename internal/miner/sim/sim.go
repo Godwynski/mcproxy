@@ -149,11 +149,7 @@ func findSpawn(w *world, heading miner.Pos) miner.Pos {
 	return spawn
 }
 
-// Run simulates one independent trial for the given tick budget.
-func Run(seed int64, strategy Strategy, ticks int) Result {
-	return RunWithConfig(seed, strategy, ticks, DefaultConfig())
-}
-
+// RunWithConfig simulates one independent trial for the given tick budget.
 func RunWithConfig(seed int64, strategy Strategy, ticks int, config Config) Result {
 	return run(seed, strategy, ticks, config, time.Now)
 }

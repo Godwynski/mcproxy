@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"mcproxy/internal/social"
 	"sync"
 	"time"
 )
@@ -28,9 +29,9 @@ func (f *feed) add(text string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.seq++
-	f.lines = append(f.lines, FeedLine{Seq: f.seq, Time: time.Now(), Text: stripFormatting(text)})
+	f.lines = append(f.lines, FeedLine{Seq: f.seq, Time: time.Now(), Text: social.StripFormatting(text)})
 	if len(f.lines) > feedCap {
-		f.lines = append([]FeedLine(nil), f.lines[len(f.lines)-feedCap:]...)
+		f.lines = f.lines[len(f.lines)-feedCap:] // reslice; append copies only when capacity runs out
 	}
 }
 
@@ -45,21 +46,4 @@ func (f *feed) since(after uint64) []FeedLine {
 		}
 	}
 	return out
-}
-
-// stripFormatting removes Minecraft § colour/format codes.
-func stripFormatting(s string) string {
-	out := make([]rune, 0, len(s))
-	skip := false
-	for _, r := range s {
-		switch {
-		case skip:
-			skip = false
-		case r == '§':
-			skip = true
-		default:
-			out = append(out, r)
-		}
-	}
-	return string(out)
 }

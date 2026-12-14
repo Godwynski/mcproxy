@@ -1,10 +1,8 @@
 package hack
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -22,18 +20,12 @@ func readSavedFileLocked(path string) (savedFile, error) {
 	if path == "" {
 		return f, nil
 	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return f, nil
-	}
+	ok, err := fsutil.ReadJSON(path, &f)
 	if err != nil {
-		return f, fmt.Errorf("read hack settings: %w", err)
+		return savedFile{Modules: map[string]savedModule{}}, fmt.Errorf("read hack settings: %w", err)
 	}
-	if err := json.Unmarshal(data, &f); err != nil {
-		return f, fmt.Errorf("parse hack settings: %w", err)
-	}
-	if f.Modules == nil {
-		f.Modules = map[string]savedModule{}
+	if !ok || f.Modules == nil {
+		f = savedFile{Modules: map[string]savedModule{}}
 	}
 	return f, nil
 }
@@ -70,21 +62,9 @@ func lookupModule(mods []Module, byID map[string]Module, id string) (Module, boo
 	return nil, false
 }
 
-// loadModulesFromFileLocked instantiates every registered module and applies saved settings
-// and non-transient enabled flags from path without triggering OnEnable side effects.
-func loadModulesFromFileLocked(path string) ([]Module, map[string]Module) {
-	mods := All()
-	byID := make(map[string]Module, len(mods))
-	for _, mod := range mods {
-		byID[mod.ID()] = mod
-	}
-	if path == "" {
-		return mods, byID
-	}
-	f, err := readSavedFileLocked(path)
-	if err != nil {
-		return mods, byID
-	}
+// applySaved sets saved settings on mods and returns the IDs that were saved as enabled.
+func applySaved(mods []Module, f savedFile) []string {
+	var enabled []string
 	for _, mod := range mods {
 		sm, ok := f.Modules[mod.ID()]
 		if !ok {
@@ -96,20 +76,33 @@ func loadModulesFromFileLocked(path string) ([]Module, map[string]Module) {
 			}
 		}
 		if sm.Enabled {
-			if _, transient := mod.(Transient); !transient {
-				mod.setEnabled(true)
-			}
+			enabled = append(enabled, mod.ID())
 		}
 	}
-	return mods, byID
+	return enabled
 }
 
-// SavedInfos describes every registered module with its persisted enabled state and settings
-// from path (falling back to defaults when the file does not exist). Transient modules are
-// always reported disabled because Start skips enabling them on join.
+// loadModulesFromFileLocked instantiates every registered module and applies saved settings
+// and non-transient enabled flags from path without triggering OnEnable side effects.
+// An error means path holds a file that could not be read and must not be overwritten.
+func loadModulesFromFileLocked(path string) ([]Module, map[string]Module, error) {
+	mods := All()
+	byID := make(map[string]Module, len(mods))
+	for _, mod := range mods {
+		byID[mod.ID()] = mod
+	}
+	f, err := readSavedFileLocked(path)
+	for _, id := range applySaved(mods, f) {
+		if _, transient := byID[id].(Transient); !transient {
+			byID[id].setEnabled(true)
+		}
+	}
+	return mods, byID, err
+}
+
 func SavedInfos(path string) []Info {
 	hacksFileMu.Lock()
-	mods, _ := loadModulesFromFileLocked(path)
+	mods, _, _ := loadModulesFromFileLocked(path) // read-only: defaults are fine to show
 	hacksFileMu.Unlock()
 	out := make([]Info, 0, len(mods))
 	for _, mod := range mods {
@@ -127,7 +120,10 @@ func SetEnabledFile(path, id string, on bool) error {
 	}
 	hacksFileMu.Lock()
 	defer hacksFileMu.Unlock()
-	mods, byID := loadModulesFromFileLocked(path)
+	mods, byID, err := loadModulesFromFileLocked(path)
+	if err != nil {
+		return err
+	}
 	mod, ok := lookupModule(mods, byID, id)
 	if !ok {
 		return fmt.Errorf("unknown module %q", id)
@@ -148,7 +144,10 @@ func SetSettingFile(path, id, setting, value string) error {
 	}
 	hacksFileMu.Lock()
 	defer hacksFileMu.Unlock()
-	mods, byID := loadModulesFromFileLocked(path)
+	mods, byID, err := loadModulesFromFileLocked(path)
+	if err != nil {
+		return err
+	}
 	mod, ok := lookupModule(mods, byID, id)
 	if !ok {
 		return fmt.Errorf("unknown module %q", id)
@@ -171,7 +170,10 @@ func PanicFile(path string) error {
 	}
 	hacksFileMu.Lock()
 	defer hacksFileMu.Unlock()
-	mods, _ := loadModulesFromFileLocked(path)
+	mods, _, err := loadModulesFromFileLocked(path)
+	if err != nil {
+		return err
+	}
 	for _, mod := range mods {
 		mod.setEnabled(false)
 	}
@@ -187,9 +189,12 @@ func SavePresetFile(hacksPath, name string) error {
 		return ErrNoConfigPath
 	}
 	hacksFileMu.Lock()
-	mods, _ := loadModulesFromFileLocked(hacksPath)
+	mods, _, err := loadModulesFromFileLocked(hacksPath)
 	snap := snapshotModules(mods)
 	hacksFileMu.Unlock()
+	if err != nil {
+		return err
+	}
 
 	p := PresetsPath(hacksPath)
 	presetFileMu.Lock()
@@ -226,7 +231,10 @@ func LoadPresetFile(hacksPath, name string) ([]string, error) {
 
 	hacksFileMu.Lock()
 	defer hacksFileMu.Unlock()
-	mods, byID := loadModulesFromFileLocked(hacksPath)
+	mods, byID, err := loadModulesFromFileLocked(hacksPath)
+	if err != nil {
+		return nil, err
+	}
 
 	var warnings []string
 	for id, sm := range snap.Modules {

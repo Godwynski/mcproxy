@@ -23,7 +23,6 @@ const (
 	placerMaxVolume     = 100_000
 	placerInFlightTicks = 20 // retry unconfirmed cell after 1 s
 	placerMaxPipeline   = 4
-	placerRestockNextID = -6001
 	placerWorldMinY     = -63
 	placerWorldMaxY     = 319
 
@@ -86,10 +85,6 @@ func (b *placerBox) setCorners(p, q protocol.BlockPos, dim int32) {
 	b.set, b.dim = true, dim
 	b.min = protocol.BlockPos{min(p[0], q[0]), min(p[1], q[1]), min(p[2], q[2])}
 	b.max = protocol.BlockPos{max(p[0], q[0]), max(p[1], q[1]), max(p[2], q[2])}
-}
-
-func (b *placerBox) contains(p protocol.BlockPos) bool {
-	return b.set && p[0] >= b.min[0] && p[0] <= b.max[0] && p[1] >= b.min[1] && p[1] <= b.max[1] && p[2] >= b.min[2] && p[2] <= b.max[2]
 }
 
 func (b *placerBox) isOuterWall(p protocol.BlockPos) bool {
@@ -178,9 +173,8 @@ type AutoPlacer struct {
 	checkTicks int
 
 	// Main-inventory -> hotbar restock state.
-	restockNextID int32
-	restockPend   map[int32][]placerUndo
-	restockCD     int
+	restockPend map[int32][]placerUndo
+	restockCD   int
 }
 
 func init() { Register(func() Module { return NewAutoPlacer() }) }
@@ -579,8 +573,6 @@ func (m *AutoPlacer) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (packet
 		for _, ch := range p.Blocks {
 			delete(m.inFlight, ch.BlockPos)
 		}
-	case *packet.ItemStackResponse:
-		return m.handleRestockResponse(ctx, w, p)
 	}
 	return pk, false
 }
@@ -817,20 +809,27 @@ func (m *AutoPlacer) restockFromMain(ctx Ctx, w *World, wantName string) bool {
 	} else {
 		act = &protocol.SwapStackRequestAction{Source: minerSlotInfo(src, from), Destination: minerSlotInfo(dst, to)}
 	}
-	if m.restockNextID == 0 {
-		m.restockNextID = placerRestockNextID
-	}
 	if m.restockPend == nil {
 		m.restockPend = make(map[int32][]placerUndo)
 	}
-	id := m.restockNextID
-	m.restockNextID -= 2
+	id := w.Inv.NextRequestID()
 	m.restockPend[id] = []placerUndo{{dst, w.Inventory[dst]}, {src, w.Inventory[src]}}
 	w.Inventory[dst], w.Inventory[src] = from, to
 	_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(dst), NewItem: from})
 	_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(src), NewItem: to})
 	req := protocol.ItemStackRequest{RequestID: id, Actions: []protocol.StackRequestAction{act}}
-	if err := w.Inv.Send(ctx, w.Self.RuntimeID, req, func() { m.undoRestock(ctx, w, id) }); err != nil {
+	done := func(r protocol.ItemStackResponse) {
+		if _, mine := m.restockPend[id]; !mine {
+			return
+		}
+		if r.Status != protocol.ItemStackResponseStatusOK {
+			m.undoRestock(ctx, w, id)
+			return
+		}
+		delete(m.restockPend, id)
+		w.applyStackSlots(ctx, r)
+	}
+	if err := w.Inv.Send(ctx, w.Self.RuntimeID, req, func() { m.undoRestock(ctx, w, id) }, done); err != nil {
 		m.undoRestock(ctx, w, id)
 		return false
 	}
@@ -852,55 +851,6 @@ func (m *AutoPlacer) undoRestock(ctx Ctx, w *World, id int32) {
 		}
 	}
 	m.restockCD = 40
-}
-
-func (m *AutoPlacer) handleRestockResponse(ctx Ctx, w *World, p *packet.ItemStackResponse) (packet.Packet, bool) {
-	if len(m.restockPend) == 0 {
-		return p, false
-	}
-	var kept []protocol.ItemStackResponse
-	for _, r := range p.Responses {
-		if _, mine := m.restockPend[r.RequestID]; !mine {
-			kept = append(kept, r)
-			continue
-		}
-		if r.Status != protocol.ItemStackResponseStatusOK {
-			m.undoRestock(ctx, w, r.RequestID)
-			continue
-		}
-		delete(m.restockPend, r.RequestID)
-		for _, c := range r.ContainerInfo {
-			cid := c.Container.ContainerID
-			if cid != protocol.ContainerHotBar && cid != protocol.ContainerInventory && cid != protocol.ContainerCombinedHotBarAndInventory {
-				continue
-			}
-			for _, si := range c.SlotInfo {
-				i := int(si.Slot)
-				if i >= len(w.Inventory) {
-					continue
-				}
-				it := w.Inventory[i]
-				if si.Count == 0 {
-					it = protocol.ItemInstance{}
-				} else {
-					it.StackNetworkID, it.Stack.Count = si.StackNetworkID, uint16(si.Count)
-				}
-				w.Inventory[i] = it
-				if ctx != nil {
-					_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(i), NewItem: it})
-				}
-			}
-		}
-	}
-	if len(kept) == len(p.Responses) {
-		return p, false
-	}
-	if len(kept) == 0 {
-		return nil, true
-	}
-	q := *p
-	q.Responses = kept
-	return &q, false
 }
 
 func placerFeetPos(w *World) protocol.BlockPos {

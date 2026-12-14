@@ -3,7 +3,9 @@ package fsutil
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -90,4 +92,30 @@ func WriteJSONAtomic(path string, v any, perm os.FileMode) error {
 		return fmt.Errorf("marshal json for %s: %w", path, err)
 	}
 	return WriteFileAtomic(path, data, perm)
+}
+
+// ReadJSON decodes path into v and reports whether v was loaded. A missing file is (false, nil).
+// A file that does not parse is renamed to path+".bad" and also gives (false, nil), so the caller
+// starts empty and its next save cannot replace the user's data. If that rename fails, the parse
+// error is returned and the caller must not write path. On false, v may hold partial data: discard it.
+func ReadJSON(path string, v any) (bool, error) {
+	if path == "" {
+		return false, nil
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := json.Unmarshal(data, v); err != nil {
+		bad := path + ".bad"
+		if rerr := os.Rename(path, bad); rerr != nil {
+			return false, fmt.Errorf("parse %s: %w", path, err)
+		}
+		slog.Warn("data file unreadable; moved aside", "path", path, "moved_to", bad, "err", err)
+		return false, nil
+	}
+	return true, nil
 }

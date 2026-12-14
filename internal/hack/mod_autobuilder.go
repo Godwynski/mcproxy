@@ -28,7 +28,6 @@ const (
 	// a batch can straddle server ticks, so a neighbour's air refresh may beat the cell's own result.
 	builderRefusalWindowTicks = 3
 	builderInvCooldownTicks          = 4
-	builderReqIDStart                = -7001
 	builderAutoLayerFallback         = 1
 
 	// Measured on BDS 1.26.66 (cmd/placebench): placements up to 7.6 blocks from the eye land,
@@ -151,7 +150,6 @@ type AutoBuilder struct {
 	completedAnnounced bool
 	gamemodeWarned     bool
 
-	nextReqID   int32
 	pendingInv  *builderInventoryMove
 	invCooldown int
 	maxAttempts *IntSetting
@@ -246,7 +244,6 @@ func NewAutoBuilder() *AutoBuilder {
 		inFlight:     map[mcstructure.Pos]builderInFlight{},
 		backoff:      map[mcstructure.Pos]uint64{},
 		attempts:     map[mcstructure.Pos]int{},
-		nextReqID:    builderReqIDStart,
 		maxAttempts:  b.Int("max_attempts", "Maximum Placement Attempts", 4, 1, 20),
 		activeShapes: map[uint64]builderShapeSig{},
 	}
@@ -464,8 +461,6 @@ func (m *AutoBuilder) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 		}
 	case *packet.InventoryContent, *packet.InventorySlot, *packet.InventoryTransaction:
 		m.uses.observe(w)
-	case *packet.ItemStackResponse:
-		return m.handlePendingServer(ctx, w, p)
 	}
 	return pk, false
 }
@@ -1382,7 +1377,7 @@ func (m *AutoBuilder) stageToHotbar(ctx Ctx, w *World, src int) bool {
 		nextFrom = to
 	}
 
-	move := &builderInventoryMove{id: m.takeRequestID(), deadline: m.tick + 120,
+	move := &builderInventoryMove{id: w.Inv.NextRequestID(), deadline: m.tick + 120,
 		inventory: map[byte]protocol.ItemInstance{byte(src): nextFrom, byte(dst): from}}
 	move.finished = func(ok bool) {
 		if ok {
@@ -1399,7 +1394,7 @@ func (m *AutoBuilder) stageToHotbar(ctx Ctx, w *World, src int) bool {
 	if err := w.Inv.Send(ctx, w.Self.RuntimeID, protocol.ItemStackRequest{
 		RequestID: move.id,
 		Actions:   []protocol.StackRequestAction{act},
-	}, fail); err != nil {
+	}, fail, func(r protocol.ItemStackResponse) { m.finishMove(ctx, w, move, r) }); err != nil {
 		fail()
 		return false
 	}

@@ -205,17 +205,18 @@ func TestAutoArmorResponseHandling(t *testing.T) {
 	m.setEnabled(true)
 	ctx := &fakeCtx{}
 	_ = m.OnTick(ctx, w)
+	firstID := sentTo[*packet.ItemStackRequest](ctx.toServer)[0].Requests[0].RequestID
 
 	// Unrelated response untouched.
 	orig := &packet.ItemStackResponse{Responses: []protocol.ItemStackResponse{{RequestID: -5}}}
-	if out, drop := m.OnServerPacket(ctx, w, orig); drop || out != orig {
+	if out, drop := serverInv(ctx, w, orig); drop || out != orig {
 		t.Fatalf("unrelated response must pass through")
 	}
 
 	// Rejection rolls back and resends real slots; mixed packet keeps the client's response.
 	ctx.toClient = nil
-	out, drop := m.OnServerPacket(ctx, w, &packet.ItemStackResponse{Responses: []protocol.ItemStackResponse{
-		{RequestID: -3}, {RequestID: -2001, Status: protocol.ItemStackResponseStatusError},
+	out, drop := serverInv(ctx, w, &packet.ItemStackResponse{Responses: []protocol.ItemStackResponse{
+		{RequestID: -3}, {RequestID: firstID, Status: protocol.ItemStackResponseStatusError},
 	}})
 	if drop || len(out.(*packet.ItemStackResponse).Responses) != 1 {
 		t.Fatalf("expected only client response kept")
@@ -234,7 +235,8 @@ func TestAutoArmorResponseHandling(t *testing.T) {
 	// Successful response is swallowed and keeps the optimistic state.
 	m.ticks = 0
 	_ = m.OnTick(ctx, w)
-	out, drop = m.OnServerPacket(ctx, w, &packet.ItemStackResponse{Responses: []protocol.ItemStackResponse{{RequestID: -2003}}})
+	secondID := sentTo[*packet.ItemStackRequest](ctx.toServer)[1].Requests[0].RequestID
+	out, drop = serverInv(ctx, w, &packet.ItemStackResponse{Responses: []protocol.ItemStackResponse{{RequestID: secondID}}})
 	if !drop || out != nil {
 		t.Fatalf("our OK response must be dropped")
 	}

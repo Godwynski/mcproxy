@@ -168,7 +168,7 @@ func main() {
 	p.SetDataDir(appDir)
 	binds, bindErr := keybind.Open(filepath.Join(appDir, "binds.json"))
 	if bindErr != nil {
-		log.Warn("keybinds file unreadable; using defaults until you change a bind", "err", bindErr)
+		log.Warn("keybinds file unreadable; using defaults and not saving bind changes this session", "err", bindErr)
 	}
 	p.SetBinds(binds)
 
@@ -222,7 +222,7 @@ func main() {
 		}
 		_, port, _ := net.SplitHostPort(p.Addr().String())
 		gamePort, _ := strconv.Atoi(port)
-		handler, err := launcher.NewWithShutdown(*launcherAddr, gamePort, realmsDir, device, p, logBuf, stop)
+		handler, err := launcher.New(*launcherAddr, gamePort, realmsDir, device, p, logBuf, stop)
 		if err != nil {
 			p.Close()
 			log.Error("World Launcher", "err", err)

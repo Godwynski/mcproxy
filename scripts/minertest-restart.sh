@@ -5,7 +5,8 @@ set -e
 cd "$(dirname "$0")/.."
 export MSYS_NO_PATHCONV=1
 A="adb -s 127.0.0.1:16416"
-powershell -NoProfile -Command "Stop-Process -Name proxy -Force -ErrorAction SilentlyContinue; Start-Sleep 2"
+# Graceful stop of this repo's proxy.exe only (saves settings); force-kills after 8s.
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/stop.ps1 >/dev/null
 START=$(wc -l < logs/proxy.log)
 sleep 1
 if [ "$1" != "nobuild" ]; then

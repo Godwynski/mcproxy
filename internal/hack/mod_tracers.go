@@ -9,12 +9,11 @@ import (
 )
 
 const (
-	tracersNamespace    uint64  = uint64(0x5452) << 48
-	tracersIDMask       uint64  = 0x0000FFFFFFFFFFFF
-	tracersMaxShapes            = 64
-	tracersMaxPerPacket         = 128
-	tracersMoveThresh   float32 = 0.1
-	tracersStartDist    float32 = 0.5
+	tracersNamespace  uint64  = uint64(0x5452) << 48
+	tracersIDMask     uint64  = 0x0000FFFFFFFFFFFF
+	tracersMaxShapes          = 64
+	tracersMoveThresh float32 = 0.1
+	tracersStartDist  float32 = 0.5
 )
 
 var (
@@ -71,10 +70,10 @@ func (m *Tracers) OnDisable(ctx Ctx, _ *World) error {
 	}
 	removals := make([]protocol.PrimitiveShape, 0, len(m.drawn))
 	for id := range m.drawn {
-		removals = append(removals, tracersRemoveShape(id))
+		removals = append(removals, removeShape(id))
 	}
 	clear(m.drawn)
-	return tracersSendBatched(ctx, removals)
+	return sendShapesBatched(ctx, removals)
 }
 
 func (m *Tracers) OnServerPacket(_ Ctx, _ *World, pk packet.Packet) (packet.Packet, bool) {
@@ -130,12 +129,12 @@ func (m *Tracers) OnTick(ctx Ctx, w *World) error {
 	var delta []protocol.PrimitiveShape
 	for id := range m.drawn {
 		if _, keep := keepIDs[id]; !keep {
-			delta = append(delta, tracersRemoveShape(id))
+			delta = append(delta, removeShape(id))
 			delete(m.drawn, id)
 		}
 	}
 	delta = append(delta, updates...)
-	return tracersSendBatched(ctx, delta)
+	return sendShapesBatched(ctx, delta)
 }
 
 func tracersShapeID(rt uint64) uint64 {
@@ -161,23 +160,4 @@ func tracersEntityColor(e *Entity) color.RGBA {
 	default:
 		return tracersColorPassive
 	}
-}
-
-func tracersRemoveShape(id uint64) protocol.PrimitiveShape {
-	return protocol.PrimitiveShape{
-		NetworkID:      id,
-		ExtraShapeData: &protocol.LastShape{},
-	}
-}
-
-func tracersSendBatched(ctx Ctx, shapes []protocol.PrimitiveShape) error {
-	for i := 0; i < len(shapes); i += tracersMaxPerPacket {
-		end := min(i+tracersMaxPerPacket, len(shapes))
-		chunk := make([]protocol.PrimitiveShape, end-i)
-		copy(chunk, shapes[i:end])
-		if err := ctx.SendToClient(&packet.PrimitiveShapes{Shapes: chunk}); err != nil {
-			return err
-		}
-	}
-	return nil
 }

@@ -8,7 +8,6 @@ package xray
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"hash/fnv"
 	"image/color"
@@ -529,9 +528,6 @@ func mustNewFilter(cfg Config) *Filter {
 	return f
 }
 
-// GlassID returns the network block ID hash of minecraft:glass.
-func GlassID() uint32 { return glass }
-
 // Presets returns a copy of the starter preset metadata list.
 func Presets() []PresetInfo {
 	return slices.Clone(starterPresets)
@@ -846,28 +842,12 @@ func (f *Filter) SubChunks(payload []byte, count int) ([]byte, error) {
 
 // subChunkInto copies one sub-chunk from r to w, mapping palettes through f.Block.
 func (f *Filter) subChunkInto(r, w *bytes.Buffer, i int) (int, error) {
-	ver, err := r.ReadByte()
+	raw := r.Bytes()
+	_, layers, err := ReadSubChunkHeader(r, 0)
 	if err != nil {
 		return 0, fmt.Errorf("sub-chunk %d: %w", i, err)
 	}
-	w.WriteByte(ver)
-	layers := byte(1)
-	switch ver {
-	case 1:
-	case 8, 9:
-		n := 1
-		if ver == 9 {
-			n = 2 // layer count + y index
-		}
-		hdr := r.Next(n)
-		if len(hdr) != n {
-			return 0, fmt.Errorf("sub-chunk %d: truncated header", i)
-		}
-		w.Write(hdr)
-		layers = hdr[0]
-	default:
-		return 0, fmt.Errorf("sub-chunk %d: unknown version %d", i, ver)
-	}
+	w.Write(raw[:len(raw)-r.Len()]) // the header passes through unchanged
 	for l := byte(0); l < layers; l++ {
 		if err := f.storage(r, w); err != nil {
 			return 0, fmt.Errorf("sub-chunk %d layer %d: %w", i, l, err)
@@ -947,38 +927,13 @@ func (f *Filter) mapBlockChanges(in []protocol.BlockChangeEntry) []protocol.Bloc
 
 // storage copies one paletted block storage, mapping its palette through f.Block.
 func (f *Filter) storage(r, w *bytes.Buffer) error {
-	head, err := r.ReadByte()
+	bits, _, n, data, err := readStoragePrefix(r)
 	if err != nil {
 		return err
 	}
-	if head&1 == 0 {
-		return errors.New("palette is NBT, not network IDs")
-	}
-	bits := int(head >> 1)
-	words := 0
-	switch bits {
-	case 0:
-	case 1, 2, 3, 4, 5, 6, 8, 16:
-		perWord := 32 / bits
-		words = (4096 + perWord - 1) / perWord
-	default:
-		return fmt.Errorf("invalid bits per block %d", bits)
-	}
-	data := r.Next(words * 4)
-	if len(data) != words*4 {
-		return errors.New("truncated block data")
-	}
-	w.WriteByte(head)
+	w.WriteByte(byte(bits<<1 | 1)) // network-ID palette flag
 	w.Write(data)
-
-	n := int32(1) // a 0-bit storage has one implicit palette entry
 	if bits != 0 {
-		if err := protocol.Varint32(r, &n); err != nil {
-			return fmt.Errorf("palette size: %w", err)
-		}
-		if n <= 0 || n > 4096 {
-			return fmt.Errorf("invalid palette size %d", n)
-		}
 		_ = protocol.WriteVarint32(w, n)
 	}
 	for range n {
@@ -1036,15 +991,4 @@ func Hash(name string, states map[string]any) uint32 {
 	h := fnv.New32a()
 	h.Write(b)
 	return h.Sum32()
-}
-
-// Block maps one block network ID using the default "all" preset filter.
-func Block(id uint32) uint32 {
-	return defaultFilter.Block(id)
-}
-
-// SubChunks rewrites the block palettes of the first count network-encoded sub-chunks
-// using the default "all" preset filter. payload is not modified.
-func SubChunks(payload []byte, count int) ([]byte, error) {
-	return defaultFilter.SubChunks(payload, count)
 }

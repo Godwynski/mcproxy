@@ -125,11 +125,15 @@ func Load(path string) (Config, error) {
 }
 
 func validateTransport(transport, listenAddr string) error {
+	host, _, _ := net.SplitHostPort(listenAddr)
 	switch transport {
 	case "raknet":
+		// The proxy joins the target on the signed-in account, so a LAN-reachable listener lets anyone play as you.
+		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+			return fmt.Errorf("listen_addr for RakNet must be a loopback address such as 127.0.0.1")
+		}
 		return nil
 	case "nethernet":
-		host, _, _ := net.SplitHostPort(listenAddr)
 		if host != "127.0.0.1" {
 			return fmt.Errorf("listen_addr for NetherNet must use 127.0.0.1")
 		}

@@ -1,8 +1,8 @@
 package social
 
 import (
-	"encoding/json"
-	"os"
+	"log/slog"
+	"mcproxy/internal/fsutil"
 	"sort"
 	"strings"
 	"sync"
@@ -123,15 +123,14 @@ func (s *MuteStore) load() {
 }
 
 func (s *MuteStore) loadLocked() {
-	if s.path == "" {
-		return
-	}
-	data, err := os.ReadFile(s.path)
-	if err != nil {
-		return
-	}
 	var f muteFile
-	if json.Unmarshal(data, &f) != nil {
+	ok, err := fsutil.ReadJSON(s.path, &f)
+	if err != nil {
+		slog.Warn("mute list unreadable; not saving it this session", "err", err)
+		s.path = "" // saveLocked skips an empty path
+		return
+	}
+	if !ok {
 		return
 	}
 	for _, p := range f.Players {

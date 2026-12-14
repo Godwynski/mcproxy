@@ -12,11 +12,10 @@ import (
 )
 
 const (
-	nametagsNamespace    uint64 = uint64(0x4E54) << 48
-	nametagsIDMask       uint64 = 0x0000FFFFFFFFFFFF
-	nametagsMaxShapes           = 80
-	nametagsMaxPerPacket        = 128
-	nametagsCadence             = 5
+	nametagsNamespace uint64 = uint64(0x4E54) << 48
+	nametagsIDMask    uint64 = 0x0000FFFFFFFFFFFF
+	nametagsMaxShapes        = 80
+	nametagsCadence          = 5
 )
 
 var (
@@ -72,10 +71,10 @@ func (m *Nametags) OnDisable(ctx Ctx, _ *World) error {
 	}
 	removals := make([]protocol.PrimitiveShape, 0, len(m.drawn))
 	for id := range m.drawn {
-		removals = append(removals, nametagsRemoveShape(id))
+		removals = append(removals, removeShape(id))
 	}
 	clear(m.drawn)
-	return nametagsSendBatched(ctx, removals)
+	return sendShapesBatched(ctx, removals)
 }
 
 func (m *Nametags) OnServerPacket(_ Ctx, _ *World, pk packet.Packet) (packet.Packet, bool) {
@@ -147,12 +146,12 @@ func (m *Nametags) OnTick(ctx Ctx, w *World) error {
 	var delta []protocol.PrimitiveShape
 	for id := range m.drawn {
 		if _, keep := keepIDs[id]; !keep {
-			delta = append(delta, nametagsRemoveShape(id))
+			delta = append(delta, removeShape(id))
 			delete(m.drawn, id)
 		}
 	}
 	delta = append(delta, updates...)
-	return nametagsSendBatched(ctx, delta)
+	return sendShapesBatched(ctx, delta)
 }
 
 func nametagsShapeID(rt uint64) uint64 {
@@ -181,23 +180,4 @@ func nametagsFormat(w *World, e *Entity) string {
 		return fmt.Sprintf("%s §c%d❤§r §7%dm", name, hp, dist)
 	}
 	return fmt.Sprintf("%s §7%dm", name, dist)
-}
-
-func nametagsRemoveShape(id uint64) protocol.PrimitiveShape {
-	return protocol.PrimitiveShape{
-		NetworkID:      id,
-		ExtraShapeData: &protocol.LastShape{},
-	}
-}
-
-func nametagsSendBatched(ctx Ctx, shapes []protocol.PrimitiveShape) error {
-	for i := 0; i < len(shapes); i += nametagsMaxPerPacket {
-		end := min(i+nametagsMaxPerPacket, len(shapes))
-		chunk := make([]protocol.PrimitiveShape, end-i)
-		copy(chunk, shapes[i:end])
-		if err := ctx.SendToClient(&packet.PrimitiveShapes{Shapes: chunk}); err != nil {
-			return err
-		}
-	}
-	return nil
 }

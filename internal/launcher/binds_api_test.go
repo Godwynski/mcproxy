@@ -43,7 +43,7 @@ func TestLauncherBindsAPI(t *testing.T) {
 	const local = "http://127.0.0.1:8787"
 	store, _ := keybind.Open("")
 	rt := &bindFixtureRuntime{fixtureRuntime: fixtureRuntime{sessions: 1}, store: store}
-	h, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt)
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestLauncherBindsAPI(t *testing.T) {
 }
 
 func TestLauncherBindsNeedProxy(t *testing.T) {
-	h, err := NewWithRuntime("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, &fixtureRuntime{})
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, &fixtureRuntime{}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

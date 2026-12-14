@@ -6,9 +6,10 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
+
+	"mcproxy/internal/fsutil"
 )
 
 var (
@@ -242,23 +243,5 @@ func (s *ProfileStore) persistLocked() error {
 	if s.path == "" {
 		return nil
 	}
-	if dir := filepath.Dir(s.path); dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return fmt.Errorf("create profile dir: %w", err)
-		}
-	}
-	doc := profileFile{Version: 1, Profiles: s.profiles}
-	data, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encode profiles: %w", err)
-	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return fmt.Errorf("write temp profiles: %w", err)
-	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("commit profiles: %w", err)
-	}
-	return nil
+	return fsutil.WriteJSONAtomic(s.path, profileFile{Version: 1, Profiles: s.profiles}, 0o600)
 }

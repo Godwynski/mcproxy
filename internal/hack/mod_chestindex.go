@@ -1,10 +1,8 @@
 package hack
 
 import (
-	"encoding/json"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -214,15 +212,14 @@ func (m *ChestIndex) evictExcess() {
 }
 
 func (m *ChestIndex) loadLocked() {
-	if m.path == "" {
-		return
-	}
-	data, err := os.ReadFile(m.path)
-	if err != nil {
-		return
-	}
 	var f chestindexFile
-	if json.Unmarshal(data, &f) != nil || f.Containers == nil {
+	ok, err := fsutil.ReadJSON(m.path, &f)
+	if err != nil {
+		slog.Warn("chest index unreadable; not saving it this session", "err", err)
+		m.path = "" // flushToDisk skips an empty path
+		return
+	}
+	if !ok || f.Containers == nil {
 		return
 	}
 	m.entries = f.Containers

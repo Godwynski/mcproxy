@@ -1,8 +1,7 @@
 package social
 
 import (
-	"encoding/json"
-	"os"
+	"log/slog"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -400,15 +399,14 @@ func (t *PlayerTracker) load() {
 }
 
 func (t *PlayerTracker) loadLocked() {
-	if t.path == "" {
-		return
-	}
-	data, err := os.ReadFile(t.path)
-	if err != nil {
-		return
-	}
 	var f seenFile
-	if json.Unmarshal(data, &f) != nil || f.Players == nil {
+	ok, err := fsutil.ReadJSON(t.path, &f)
+	if err != nil {
+		slog.Warn("seen players unreadable; not saving them this session", "err", err)
+		t.path = "" // flushes skip an empty path
+		return
+	}
+	if !ok {
 		return
 	}
 	for k, rec := range f.Players {
