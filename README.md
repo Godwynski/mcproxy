@@ -127,7 +127,7 @@ Logs are written to both `stderr` and a size-rotating file (default `logs/proxy.
 
 For a covered Nether tunnel, use `.autotunnel start debris facing` or choose **Ancient Debris · Covered** in the Tunnel row (`.miner start` or the Miner row's Start in the Nether starts this too). Start inside a covered 1×2 tunnel, ideally at Y 15 (it warns outside Y 8–22), with a diamond or netherite pickaxe and netherrack or cobblestone on the hotbar. Use `.autotunnel stop` to stop.
 
-- **Debris targets:** it heads for every Ancient Debris it knows of within 24 blocks at the tunnel's two block levels, nearest-safe first, and tunnels on when none are left.
+- **Debris targets:** it heads for every Ancient Debris it knows of within 24 blocks at the tunnel's two block levels, nearest-safe first, and tunnels on when none are left. It finishes one debris before picking the next, detours around caves from wherever it is, and an endless run turns left or right when the way ahead is a cave too wide to get around.
 - **Tunnel only:** every step needs solid floor, ceiling and walls, so it never opens into caves or open ground.
 - **Lava:** no lava within 5 blocks above the head (never right under a lava pool), and a step with more than 6 lava blocks within 4 blocks is avoided. Debris with lava above it, flowing lava beside it, or more than 3 lava blocks around it is skipped with a chat note. Up to 3 still lava blocks right beside a debris are first blocked with netherrack, placed by clicking the debris itself so the lava is never opened; it never breaks a block that touches lava.
 - **Full inventory:** it throws away netherrack, blackstone, basalt, soul soil/sand and gravel behind it (keeping one hotbar stack for blocking lava), and stops when only keepers are left.

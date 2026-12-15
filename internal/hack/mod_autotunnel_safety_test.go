@@ -355,3 +355,51 @@ func TestAutoTunnelSwitchesToSecondPickaxeAndKeepsReserveOnBoth(t *testing.T) {
 		t.Fatalf("used a pickaxe at its reserve: broken=%v said=%v", broken2, ctx2.said)
 	}
 }
+
+// A debris far to the side pulls the tunnel off its starting line; a cave after it must
+// still be detoured around from where the player is now, not stop with "no safe detour".
+func TestDebrisTunnelDetoursAroundCaveFarFromStartLine(t *testing.T) {
+	w, blocks := netherTunnelWorld(-4, 30, 60, 72, -4, 24)
+	debris := protocol.BlockPos{3, 64, 14}
+	blocks[debris] = "minecraft:ancient_debris"
+	for x := int32(7); x <= 8; x++ {
+		for z := int32(12); z <= 16; z++ {
+			blocks[protocol.BlockPos{x, 64, z}] = "minecraft:air"
+			blocks[protocol.BlockPos{x, 65, z}] = "minecraft:air"
+		}
+	}
+	ctx, at, m := debrisRun(t, w, "debris east")
+	broken, _, _ := driveTunnel(m, w, blocks, 1, 4000)
+	past := slices.ContainsFunc(broken, func(p protocol.BlockPos) bool { return p.X() >= 12 && p.Z() >= 8 })
+	if at.debrisMined != 1 || !past {
+		t.Fatalf("mined=%d past cave=%v status=%s said=%v", at.debrisMined, past, at.statusLine(w), ctx.said)
+	}
+	for _, s := range ctx.said {
+		if strings.Contains(s, "no safe detour") {
+			t.Fatalf("stopped although rock was all around: %v", ctx.said)
+		}
+	}
+}
+
+// An endless debris run blocked by a cave too wide to detour turns sideways and keeps digging.
+func TestEndlessDebrisTunnelTurnsWhenWayAheadIsBlocked(t *testing.T) {
+	w, blocks := netherTunnelWorld(-4, 12, 60, 72, -24, 24)
+	for x := int32(6); x <= 7; x++ {
+		for z := int32(-24); z <= 24; z++ {
+			for y := int32(61); y <= 70; y++ {
+				blocks[protocol.BlockPos{x, y, z}] = "minecraft:air"
+			}
+		}
+	}
+	ctx, at, m := debrisRun(t, w, "debris east")
+	broken, _, _ := driveTunnel(m, w, blocks, 1, 3000)
+	turned := slices.ContainsFunc(broken, func(p protocol.BlockPos) bool { return p.X() <= 4 && (p.Z() >= 8 || p.Z() <= -8) })
+	if !turned {
+		t.Fatalf("did not turn and keep digging: enabled=%v status=%s said=%v", at.Enabled(), at.statusLine(w), ctx.said)
+	}
+	for _, s := range broken {
+		if s.X() >= 5 {
+			t.Fatalf("dug into the cave wall at %v", s)
+		}
+	}
+}
