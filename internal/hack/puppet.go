@@ -289,9 +289,17 @@ func (pp *puppet) eye() mgl32.Vec3 { return pp.body.feet.Add(mgl32.Vec3{0, EyeHe
 // blocks under it, not from the client's flags (the user may be mid-jump).
 func (pp *puppet) engage(w *World, clientEye mgl32.Vec3, yaw float32) {
 	pp.engaged = true
+	solid := worldSolid(w)
 	feet := clientEye.Sub(mgl32.Vec3{0, EyeHeight, 0})
+	// Recessed full blocks (soul_sand, mud, farmland) sit at y-0.125..y-0.0625; snap to the
+	// full-cube top so the full-cube collision model does not fall through the floor block.
+	if ceilY := float32(math.Ceil(float64(feet[1]))); ceilY-feet[1] > 1e-4 && ceilY-feet[1] <= 0.15 &&
+		solid(int32(math.Floor(float64(feet[0]))), int32(ceilY)-1, int32(math.Floor(float64(feet[2])))) {
+		feet[1] = ceilY
+		clientEye[1] = ceilY + EyeHeight
+	}
 	probe := mgl32.Vec3{0, -0.05, 0}
-	pp.body = restingBody(clientEye, moveAABB(feet, probe, worldSolid(w)) != probe)
+	pp.body = restingBody(clientEye, moveAABB(feet, probe, solid) != probe)
 	pp.history = pp.history[:0]
 	pp.corrs = pp.corrs[:0]
 	pp.failed = ""

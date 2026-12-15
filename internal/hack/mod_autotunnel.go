@@ -1599,6 +1599,9 @@ func (m *AutoTunnel) inspectTunnelStep(w *World, cur, next, stepDir miner.Pos, c
 	case fCls == miner.Falling:
 		// Standing on gravel over a void or lava drops the player; avoid.
 		return fmt.Sprintf("unstable floor %s at (%d,%d,%d)", strings.TrimPrefix(fName, "minecraft:"), floor.X, floor.Y, floor.Z)
+	case strings.TrimPrefix(fName, "minecraft:") == "soul_sand":
+		// Soul sand sinks feet to y-0.125 and slows horizontal motion, desyncing the full-cube puppet.
+		return fmt.Sprintf("soul_sand floor at (%d,%d,%d)", floor.X, floor.Y, floor.Z)
 	case !tunnelSupports(fCls):
 		if !m.bridgeGaps.Value || !tunnelClear(fCls) || !m.canBridgeFrom(w, cur, floor) {
 			return fmt.Sprintf("gap in floor at (%d,%d,%d)", floor.X, floor.Y, floor.Z)
