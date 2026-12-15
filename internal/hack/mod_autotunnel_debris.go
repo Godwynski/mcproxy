@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"mcproxy/internal/miner"
@@ -375,4 +376,53 @@ func (m *AutoTunnel) stepDrop(ctx Ctx, w *World) bool {
 		undo()
 	}
 	return true
+}
+
+// dropItems drops every inventory slot matching any of the given slot numbers or item names.
+func (m *AutoTunnel) dropItems(ctx Ctx, w *World, targets []string) error {
+	if w == nil || len(targets) == 0 {
+		return ctx.Say("Usage: .autotunnel drop <item|slot>...")
+	}
+	wantSlots := map[int]bool{}
+	wantNames := map[string]bool{}
+	for _, t := range targets {
+		if idx, err := strconv.Atoi(t); err == nil && idx >= 0 && idx < 36 {
+			wantSlots[idx] = true
+		} else {
+			wantNames[strings.TrimPrefix(strings.ToLower(t), "minecraft:")] = true
+		}
+	}
+	dropped := 0
+	for slot := 0; slot < min(36, len(w.Inventory)); slot++ {
+		it := w.Inventory[slot]
+		if it.Stack.Count == 0 {
+			continue
+		}
+		name := strings.TrimPrefix(strings.ToLower(w.ItemName(it)), "minecraft:")
+		if !wantSlots[slot] && !wantNames[name] {
+			continue
+		}
+		s, item := slot, it
+		w.Inventory[s] = protocol.ItemInstance{}
+		_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(s), NewItem: protocol.ItemInstance{}})
+		undo := func() {
+			w.Inventory[s] = item
+			_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(s), NewItem: item})
+		}
+		done := func(r protocol.ItemStackResponse) {
+			if r.Status != protocol.ItemStackResponseStatusOK {
+				undo()
+				return
+			}
+			w.applyStackSlots(ctx, r)
+		}
+		act := &protocol.DropStackRequestAction{Count: byte(item.Stack.Count), Source: minerSlotInfo(s, item)}
+		req := protocol.ItemStackRequest{RequestID: w.Inv.NextRequestID(), Actions: []protocol.StackRequestAction{act}}
+		if err := w.Inv.Send(ctx, w.Self.RuntimeID, req, undo, done); err != nil {
+			undo()
+			continue
+		}
+		dropped++
+	}
+	return ctx.Say(fmt.Sprintf("AutoTunnel: dropping %d stack(s).", dropped))
 }

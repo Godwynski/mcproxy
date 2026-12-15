@@ -441,7 +441,7 @@ func (m *AutoTunnel) releasePuppet(ctx Ctx, w *World) {
 }
 
 func (m *AutoTunnel) HandleCommand(ctx Ctx, w *World, _ string, args []string) error {
-	const usage = "Usage: .autotunnel start [debris] [facing|north|south|east|west] [length] | home | stop | status"
+	const usage = "Usage: .autotunnel start [debris] [facing|north|south|east|west] [length] | home | drop <item|slot>... | stop | status"
 	if len(args) == 0 {
 		if m.Enabled() {
 			return ctx.Say(m.statusLine(w))
@@ -457,6 +457,8 @@ func (m *AutoTunnel) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 		return ctx.Say(m.statusLine(w))
 	case "home":
 		return m.startHome(ctx, w)
+	case "drop":
+		return m.dropItems(ctx, w, args[1:])
 	case "start":
 		debrisMode := false
 		for _, a := range args[1:] {
