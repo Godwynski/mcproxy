@@ -427,7 +427,8 @@ func (m *AutoTunnel) halt(ctx Ctx, w *World, reason string, warn bool) {
 			})
 		}
 		// Unattended runs leave rather than stand still in the tunnel; the walk home is user-driven.
-		if m.quitOnStop.Value && !wasHome {
+		// Inventory full stops tunneling without disconnecting so the player can inspect/clear slots.
+		if m.quitOnStop.Value && !wasHome && !strings.HasPrefix(reason, "inventory full") {
 			_ = ctx.SendToClient(&packet.Disconnect{Message: "AutoTunnel stopped: " + reason})
 		}
 	}
