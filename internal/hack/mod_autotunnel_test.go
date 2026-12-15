@@ -40,6 +40,7 @@ func netherTunnelWorld(minX, maxX, minY, maxY, minZ, maxZ int32) (*World, map[pr
 			{Name: "minecraft:cobblestone", RuntimeID: 5},
 			{Name: "minecraft:diamond_shovel", RuntimeID: 6},
 			{Name: "minecraft:cooked_chicken", RuntimeID: 7},
+			{Name: "minecraft:ancient_debris", RuntimeID: 8},
 		},
 	})
 	w.BlockAt = func(x, y, z int32) (string, bool) {
