@@ -2278,8 +2278,9 @@ func posFromVec3(v mgl32.Vec3) miner.Pos {
 	return miner.Pos{
 		X: int32(math.Floor(float64(v.X()))),
 		// eye-EyeHeight in float32 can land just under a whole block (2.62-1.62 = 0.99999994 at
-		// y=1), which would put the feet inside the floor block; standing never sits 1/1000 below.
-		Y: int32(math.Floor(float64(v.Y()) + 1e-3)),
+		// y=1), and recessed full blocks like soul_sand/mud sit at y-0.125; +0.15 keeps both
+		// in the standing cell above the floor without shifting half-slabs (0.5).
+		Y: int32(math.Floor(float64(v.Y()) + 0.15)),
 		Z: int32(math.Floor(float64(v.Z()))),
 	}
 }

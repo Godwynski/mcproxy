@@ -551,3 +551,23 @@ func TestAutoTunnelDropCommandDropsNamedItems(t *testing.T) {
 		t.Fatalf("expected slots 10 and 11 cleared, got %d and %d", w.Inventory[10].Stack.Count, w.Inventory[11].Stack.Count)
 	}
 }
+
+func TestAutoTunnelDetoursAroundSoulSandAndStartsOnSoulSand(t *testing.T) {
+	w, blocks := netherTunnelWorld(-4, 12, 60, 72, -6, 6)
+	// Standing on soul_sand at (0,63,0) sinks feet to 63.875; tunnel must still start at Y=64.
+	blocks[protocol.BlockPos{0, 63, 0}] = "minecraft:soul_sand"
+	w.Self.Pos[1] = 63.875 + EyeHeight
+	// Soul sand floor ahead at (3,63,0) must be detoured around so the full-cube puppet never desyncs.
+	blocks[protocol.BlockPos{3, 63, 0}] = "minecraft:soul_sand"
+	ctx, at, m := debrisRun(t, w, "debris east 6")
+	if at.origin.Y != 64 {
+		t.Fatalf("started at wrong Y=%d (want 64) when standing on soul_sand: said=%v", at.origin.Y, ctx.said)
+	}
+	driveTunnel(m, w, blocks, 1, 4000)
+	if blocks[protocol.BlockPos{3, 64, 0}] == "minecraft:air" {
+		t.Fatalf("tunnel dug over soul_sand floor at (3,63,0) instead of detouring: said=%v", ctx.said)
+	}
+	if at.blocksDug == 0 || at.Enabled() {
+		t.Fatalf("expected completed tunnel after detouring soul_sand: dug=%d enabled=%v said=%v", at.blocksDug, at.Enabled(), ctx.said)
+	}
+}
