@@ -90,11 +90,54 @@ func TestProjectileGuardRespectsRangeAimTerrainAndPlayerState(t *testing.T) {
 			spawnMob(w, 2, "minecraft:fireball", eye.Add(tc.offset))
 			ctx := &fakeCtx{}
 			guard := NewProjectileGuard()
+			_ = guard.silent360.Set("off")
 			if err := guard.OnTick(ctx, w); err != nil {
 				t.Fatal(err)
 			}
 			if len(ctx.toServer) != 0 {
 				t.Fatalf("guard attacked when %s: %v", tc.name, ctx.toServer)
+			}
+		})
+	}
+}
+
+func TestProjectileGuardSilent360SwatsBehindAndOffCrosshair(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		entityType string
+		offset     mgl32.Vec3
+		wall       bool
+		wantAttack bool
+	}{
+		{name: "shulker bullet behind player", entityType: "minecraft:shulker_bullet", offset: mgl32.Vec3{0, 0, -2.0}, wantAttack: true},
+		{name: "fireball off crosshair", entityType: "minecraft:fireball", offset: mgl32.Vec3{1.5, 0, 1.5}, wantAttack: true},
+		{name: "behind a wall still blocked", entityType: "minecraft:shulker_bullet", offset: mgl32.Vec3{0, 0, 2.0}, wall: true, wantAttack: false},
+		{name: "out of reach ignored", entityType: "minecraft:shulker_bullet", offset: mgl32.Vec3{0, 0, -3.5}, wantAttack: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := testWorld()
+			eye := mgl32.Vec3{0.5, 65.5, 0.5}
+			w.ObserveClient(authInput(eye, 10))
+			if tc.wall {
+				w.BlockAt = func(_, _, z int32) (string, bool) {
+					if z == 1 {
+						return "minecraft:stone", true
+					}
+					return "minecraft:air", true
+				}
+			}
+			spawnMob(w, 7, tc.entityType, eye.Add(tc.offset))
+			ctx := &fakeCtx{}
+			guard := NewProjectileGuard() // silent_360 defaults to true
+			if err := guard.OnTick(ctx, w); err != nil {
+				t.Fatal(err)
+			}
+			txs := sentTo[*packet.InventoryTransaction](ctx.toServer)
+			if tc.wantAttack && len(txs) != 1 {
+				t.Fatalf("expected 360 swat attack, got %v", ctx.toServer)
+			}
+			if !tc.wantAttack && len(txs) != 0 {
+				t.Fatalf("unexpected attack when %s: %v", tc.name, ctx.toServer)
 			}
 		})
 	}
