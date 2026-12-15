@@ -39,6 +39,7 @@ func netherTunnelWorld(minX, maxX, minY, maxY, minZ, maxZ int32) (*World, map[pr
 			{Name: "minecraft:netherrack", RuntimeID: 4},
 			{Name: "minecraft:cobblestone", RuntimeID: 5},
 			{Name: "minecraft:diamond_shovel", RuntimeID: 6},
+			{Name: "minecraft:cooked_chicken", RuntimeID: 7},
 		},
 	})
 	w.BlockAt = func(x, y, z int32) (string, bool) {
@@ -53,6 +54,7 @@ func netherTunnelWorld(minX, maxX, minY, maxY, minZ, maxZ int32) (*World, map[pr
 	}
 	w.Inventory[0] = item(2, 1)  // netherite_pickaxe
 	w.Inventory[1] = item(4, 64) // netherrack for bridging/sealing
+	w.Inventory[7] = item(7, 16) // cooked_chicken for food reserve
 	w.Self.HeldSlot = 0
 	return w, blocks
 }

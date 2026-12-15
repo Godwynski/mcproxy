@@ -97,6 +97,7 @@ type AutoTunnel struct {
 	avoidMobs    *BoolSetting
 	minHealth    *IntSetting
 	pickReserve  *IntSetting
+	foodReserve  *IntSetting
 	quitOnStop   *BoolSetting
 
 	mgr         *Manager
@@ -174,6 +175,7 @@ func NewAutoTunnel() *AutoTunnel {
 		avoidMobs:       b.Bool("avoid_mobs", "Avoid Hostile Mobs", true),
 		minHealth:       b.Int("min_health", "Min Health", 10, 1, 20),
 		pickReserve:     b.Int("pick_reserve", "Pickaxe Reserve", 30, 1, 200),
+		foodReserve:     b.Int("food_reserve", "Food Reserve", 1, 0, 64),
 		quitOnStop:      b.Bool("quit_on_stop", "Quit When Stopped", false),
 		debrisSeen:      make(map[miner.Pos]bool),
 		borrowedRestore: -1,
@@ -221,6 +223,14 @@ func (m *AutoTunnel) resetRun(w *World, debrisMode bool) error {
 	}
 	if w != nil && m.minHealth != nil && w.Self.Health > 0 && w.Self.Health <= float32(m.minHealth.Value) {
 		return fmt.Errorf("health %.0f is at or below min_health (%d)", w.Self.Health, m.minHealth.Value)
+	}
+	if w != nil && w.Self.Hunger <= 1 {
+		return fmt.Errorf("hunger %.0f is at or below 1", w.Self.Hunger)
+	}
+	if w != nil && m.foodReserve != nil && m.foodReserve.Value > 0 {
+		if n := tunnelFoodCount(w); n <= m.foodReserve.Value {
+			return fmt.Errorf("food reserve reached (%d <= %d)", n, m.foodReserve.Value)
+		}
 	}
 
 	dx, dz := m.resolvedDir(w)
@@ -575,7 +585,32 @@ func (m *AutoTunnel) checkEmergencyTick(ctx Ctx, w *World) bool {
 		m.halt(ctx, w, fmt.Sprintf("low health (%.1f <= %d)", h, m.minHealth.Value), true)
 		return true
 	}
+	if w.Self.Hunger <= 1 {
+		m.halt(ctx, w, fmt.Sprintf("low hunger (%.0f <= 1)", w.Self.Hunger), true)
+		return true
+	}
+	if m.foodReserve != nil && m.foodReserve.Value > 0 {
+		if n := tunnelFoodCount(w); n <= m.foodReserve.Value {
+			m.halt(ctx, w, fmt.Sprintf("low food (%d <= %d)", n, m.foodReserve.Value), true)
+			return true
+		}
+	}
 	return false
+}
+
+// tunnelFoodCount returns total edible food items across the player's inventory (0..35).
+func tunnelFoodCount(w *World) int {
+	if w == nil {
+		return 0
+	}
+	total := 0
+	for i := 0; i < min(36, len(w.Inventory)); i++ {
+		it := w.Inventory[i]
+		if it.Stack.Count > 0 && autoeatIsFood(w.ItemName(it)) {
+			total += int(it.Stack.Count)
+		}
+	}
+	return total
 }
 
 func (m *AutoTunnel) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {

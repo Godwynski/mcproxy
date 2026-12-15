@@ -198,6 +198,9 @@ func serveInventory(m *Manager, ctx *fakeCtx, seen *int) (drops []*protocol.Drop
 func TestAutoTunnelDropsNetherrackWhenInventoryFills(t *testing.T) {
 	w, blocks := netherTunnelWorld(-4, 10, 60, 72, -4, 4)
 	for i := 2; i < 36; i++ {
+		if i == 7 {
+			continue // keep food stack
+		}
 		w.Inventory[i] = item(4, 64)
 	}
 	ctx, at, m := debrisRun(t, w, "east 4")
@@ -226,6 +229,9 @@ func TestAutoTunnelDropsNetherrackWhenInventoryFills(t *testing.T) {
 func TestAutoTunnelStopsWhenInventoryFullOfKeepers(t *testing.T) {
 	w, blocks := netherTunnelWorld(-4, 10, 60, 72, -4, 4)
 	for i := 2; i < 36; i++ {
+		if i == 7 {
+			continue // keep food stack
+		}
 		w.Inventory[i] = item(6, 1) // diamond shovels: never thrown away
 	}
 	ctx, at, m := debrisRun(t, w, "east 4")
@@ -475,4 +481,50 @@ func TestAutoTunnelRestartInsideOwnBranchesStarts(t *testing.T) {
 	if _, err := m2.Command(".autotunnel start debris east"); err != nil || !at2.Enabled() {
 		t.Fatalf("restart inside own tunnel refused: %v %v", err, ctx2.said)
 	}
+}
+
+func TestAutoTunnelLeavesWhenFoodOrHungerReachesOne(t *testing.T) {
+	t.Run("stops_and_quits_when_food_drops_to_1", func(t *testing.T) {
+		w, blocks := netherTunnelWorld(-4, 12, 60, 72, -4, 4)
+		w.Inventory[7] = item(7, 2)
+		ctx, at, m := debrisRun(t, w, "east 8")
+		_ = at.quitOnStop.Set("on")
+		// With 2 food left, tunneling must continue.
+		driveTunnel(m, w, blocks, 1, 20)
+		if !at.Enabled() || sentDisconnect(ctx) {
+			t.Fatalf("stopped too early at 2 food: enabled=%v said=%v", at.Enabled(), ctx.said)
+		}
+		// Dropping to 1 food must halt and disconnect.
+		w.Inventory[7] = item(7, 1)
+		driveTunnel(m, w, blocks, 21, 5)
+		if at.Enabled() || !strings.Contains(strings.Join(ctx.said, "\n"), "low food (1 <= 1)") || !sentDisconnect(ctx) {
+			t.Fatalf("expected low food disconnect at 1 food: enabled=%v said=%v disconnected=%v", at.Enabled(), ctx.said, sentDisconnect(ctx))
+		}
+	})
+
+	t.Run("refuses_start_at_1_food", func(t *testing.T) {
+		w, _ := netherTunnelWorld(-4, 12, 60, 72, -4, 4)
+		w.Inventory[7] = item(7, 1)
+		ctx, at := &fakeCtx{}, NewAutoTunnel()
+		m := NewManager(ctx, w, "", []Module{at})
+		_, _ = m.Command(".autotunnel start debris east")
+		if at.Enabled() || !strings.Contains(strings.Join(ctx.said, "\n"), "food reserve reached") {
+			t.Fatalf("expected start refusal at 1 food: enabled=%v said=%v", at.Enabled(), ctx.said)
+		}
+	})
+
+	t.Run("stops_and_quits_when_hunger_drops_to_1", func(t *testing.T) {
+		w, blocks := netherTunnelWorld(-4, 12, 60, 72, -4, 4)
+		ctx, at, m := debrisRun(t, w, "east 8")
+		_ = at.quitOnStop.Set("on")
+		driveTunnel(m, w, blocks, 1, 10)
+		if !at.Enabled() {
+			t.Fatalf("stopped unexpectedly before low hunger: said=%v", ctx.said)
+		}
+		w.Self.Hunger = 1
+		driveTunnel(m, w, blocks, 11, 5)
+		if at.Enabled() || !strings.Contains(strings.Join(ctx.said, "\n"), "low hunger (1 <= 1)") || !sentDisconnect(ctx) {
+			t.Fatalf("expected low hunger disconnect at hunger 1: enabled=%v said=%v disconnected=%v", at.Enabled(), ctx.said, sentDisconnect(ctx))
+		}
+	})
 }
