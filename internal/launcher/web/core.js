@@ -7,7 +7,7 @@ const RISK = {
     "autoweapon", "autoarmor", "autofish", "autoleave", "antiblind",
     "dangeralert", "itemesp", "durability", "replenish", "breadcrumbs",
     "autotool", "safewalk", "cheststealer", "chestindex", "autopotion",
-    "autofarm", "veinminer", "autotorch",
+    "autofarm", "veinminer", "autotorch", "autoshield", "projectileguard",
   ]),
   rubberBand: new Set(["fly", "nofall", "velocity", "safewalk"]),
   liveVerified: new Set(["esp", "tracers", "nametags", "fullbright", "radar"]),
@@ -665,6 +665,8 @@ function formatMapDistance(wx, wz, refX, refZ) {
 const DEFAULT_STARTER_PINS = [
   "lavaguard",
   "autotunnel",
+  "autoshield",
+  "projectileguard",
   "blockesp",
   "storageesp",
   "fullbright",

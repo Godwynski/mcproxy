@@ -282,3 +282,46 @@ func TestAutoShieldAutoEquipsOnlyIntoEmptyOffhand(t *testing.T) {
 		}
 	})
 }
+
+func TestAutoShieldBlocksEnemyPlayersAndIgnoresFriends(t *testing.T) {
+	eye := mgl32.Vec3{0.5, 64 + EyeHeight, 0.5}
+	RemoveFriend("Raider")
+	t.Cleanup(func() { RemoveFriend("Raider") })
+
+	w := shieldTestWorld()
+	ctx := &fakeCtx{}
+	as := NewAutoShield()
+	m := NewManager(ctx, w, "", []Module{as})
+	_ = m.SetEnabled("autoshield", true)
+
+	// Enemy player 2.5 blocks behind -> must silent-turn (~180°) and block.
+	w.Entities[200] = &Entity{RuntimeID: 200, UniqueID: 200, Type: "minecraft:player", Name: "Raider", Pos: mgl32.Vec3{0.5, 64.0, -2.0}, IsPlayer: true}
+	outPK, _ := m.HandleClient(authInput(eye, 1))
+	out := outPK.(*packet.PlayerAuthInput)
+	if !out.InputData.Load(packet.InputFlagSneaking) || angleDiffDeg(out.Yaw, 180) > 5 {
+		t.Fatalf("expected silent block against enemy player, sneak=%v yaw=%.1f", out.InputData.Load(packet.InputFlagSneaking), out.Yaw)
+	}
+
+	// Mark player as friend -> ignored when ignore_friends=on.
+	AddFriend("Raider")
+	_ = as.OnDisable(ctx, w)
+	outFriendPK, _ := m.HandleClient(authInput(eye, 2))
+	if outFriendPK.(*packet.PlayerAuthInput).InputData.Load(packet.InputFlagSneaking) {
+		t.Fatal("should ignore friend player when ignore_friends=on")
+	}
+
+	// With ignore_friends=off -> blocks friend too.
+	_ = as.ignoreFriends.Set("off")
+	outFriendOffPK, _ := m.HandleClient(authInput(eye, 3))
+	if !outFriendOffPK.(*packet.PlayerAuthInput).InputData.Load(packet.InputFlagSneaking) {
+		t.Fatal("should block friend player when ignore_friends=off")
+	}
+
+	// With players=off -> ignores all players.
+	_ = as.players.Set("off")
+	_ = as.OnDisable(ctx, w)
+	outOffPK, _ := m.HandleClient(authInput(eye, 4))
+	if outOffPK.(*packet.PlayerAuthInput).InputData.Load(packet.InputFlagSneaking) {
+		t.Fatal("should ignore players when players=off")
+	}
+}
