@@ -528,3 +528,26 @@ func TestAutoTunnelLeavesWhenFoodOrHungerReachesOne(t *testing.T) {
 		}
 	})
 }
+
+func TestAutoTunnelDropCommandDropsNamedItems(t *testing.T) {
+	w, _ := netherTunnelWorld(-4, 10, 60, 72, -4, 4)
+	w.Inventory[10] = item(6, 1) // diamond_shovel
+	w.Inventory[11] = item(4, 12) // netherrack
+	ctx, at := &fakeCtx{}, NewAutoTunnel()
+	m := NewManager(ctx, w, "", []Module{at})
+	_, err := m.Command(".autotunnel drop diamond_shovel 11")
+	if err != nil {
+		t.Fatalf("drop command error: %v", err)
+	}
+	seen := 0
+	var drops []*protocol.DropStackRequestAction
+	for i := 0; i < 4; i++ {
+		drops = append(drops, serveInventory(m, ctx, &seen)...)
+	}
+	if len(drops) != 2 {
+		t.Fatalf("expected 2 drops, got %d (%v)", len(drops), ctx.said)
+	}
+	if w.Inventory[10].Stack.Count != 0 || w.Inventory[11].Stack.Count != 0 {
+		t.Fatalf("expected slots 10 and 11 cleared, got %d and %d", w.Inventory[10].Stack.Count, w.Inventory[11].Stack.Count)
+	}
+}
