@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -577,11 +578,14 @@ func (m *AutoTunnel) checkEmergencyTick(ctx Ctx, w *World) bool {
 	if w == nil {
 		return false
 	}
+	prevHP := m.lastHP
 	h := w.Self.Health
-	hurt := m.hasLastHP && h < m.lastHP-0.01 && w.Self.Hunger > 0
+	hurt := m.hasLastHP && h < prevHP-0.01 && w.Self.Hunger > 0
 	m.lastHP, m.hasLastHP = h, true
 	if hurt && m.state != tunnelStateHome {
-		m.startEmergencyRetreat(ctx, w, "took damage while tunneling")
+		reason := m.describeDamage(w, prevHP, h)
+		slog.Warn("autotunnel damage", "reason", reason, "pos", w.Self.Pos)
+		m.startEmergencyRetreat(ctx, w, reason)
 		return true
 	}
 	if int(h) <= m.minHealth.Value && h > 0 {
@@ -614,6 +618,52 @@ func tunnelFoodCount(w *World) int {
 		}
 	}
 	return total
+}
+
+// tunnelHasPartialStack reports whether any inventory slot (0..35) holds shortName with room to stack (< 64).
+func tunnelHasPartialStack(w *World, shortName string) bool {
+	if w == nil {
+		return false
+	}
+	for i := 0; i < min(36, len(w.Inventory)); i++ {
+		it := w.Inventory[i]
+		if it.Stack.Count > 0 && it.Stack.Count < 64 && strings.TrimPrefix(w.ItemName(it), "minecraft:") == shortName {
+			return true
+		}
+	}
+	return false
+}
+
+// describeDamage builds a compact diagnostic string for health drops (HP delta, body/floor blocks, nearby mobs).
+func (m *AutoTunnel) describeDamage(w *World, prevHP, curHP float32) string {
+	feet := selfFeetPos(w)
+	blk := func(p miner.Pos) string {
+		if name, ok := w.Block(p.X, p.Y, p.Z); ok {
+			return strings.TrimPrefix(name, "minecraft:")
+		}
+		return "?"
+	}
+	parts := []string{
+		fmt.Sprintf("%.1f->%.1f", prevHP, curHP),
+		"head=" + blk(tunnelAbove(feet, 1)),
+		"feet=" + blk(feet),
+		"floor=" + blk(tunnelAbove(feet, -1)),
+	}
+	var mobs []string
+	for _, e := range w.Entities {
+		if e.RuntimeID == w.Self.RuntimeID || !e.IsHostile() {
+			continue
+		}
+		dist := w.Self.Pos.Sub(e.Pos).Len()
+		if dist <= 12 {
+			mobs = append(mobs, fmt.Sprintf("%s@%.1f", strings.TrimPrefix(e.Type, "minecraft:"), dist))
+		}
+	}
+	if len(mobs) > 0 {
+		slices.Sort(mobs)
+		parts = append(parts, "mobs="+strings.Join(mobs, ","))
+	}
+	return fmt.Sprintf("took damage while tunneling (%s)", strings.Join(parts, "; "))
 }
 
 func (m *AutoTunnel) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
@@ -799,7 +849,7 @@ func (m *AutoTunnel) onAuthInput(ctx Ctx, w *World, p *packet.PlayerAuthInput) {
 		if m.stepDrop(ctx, w) {
 			return
 		}
-		if w.FreeSlots() == 0 {
+		if w.FreeSlots() == 0 && !(m.debrisMode && tunnelHasPartialStack(w, "ancient_debris")) {
 			m.halt(ctx, w, "inventory full (nothing left to drop)", true)
 			return
 		}

@@ -10,6 +10,7 @@ import (
 
 	"mcproxy/internal/miner"
 
+	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
@@ -569,5 +570,46 @@ func TestAutoTunnelDetoursAroundSoulSandAndStartsOnSoulSand(t *testing.T) {
 	}
 	if at.blocksDug == 0 || at.Enabled() {
 		t.Fatalf("expected completed tunnel after detouring soul_sand: dug=%d enabled=%v said=%v", at.blocksDug, at.Enabled(), ctx.said)
+	}
+}
+
+func TestAutoTunnelDamageLogsHPBlocksAndMobs(t *testing.T) {
+	w, blocks := netherTunnelWorld(-4, 12, 60, 72, -4, 4)
+	ctx, _, m := debrisRun(t, w, "debris east 8")
+	w.Self.Health = 20
+	driveTunnel(m, w, blocks, 1, 5)
+	// Simulate a 1-HP hit with a block at head and a nearby skeleton.
+	feet := selfFeetPos(w)
+	blocks[protocol.BlockPos{feet.X, feet.Y + 1, feet.Z}] = "minecraft:gravel"
+	w.Entities[99] = &Entity{RuntimeID: 99, Type: "minecraft:skeleton", Pos: w.Self.Pos.Add(mgl32.Vec3{4, 0, 0})}
+	w.Self.Health = 19
+	driveTunnel(m, w, blocks, 6, 5)
+	joined := strings.Join(ctx.said, "\n")
+	for _, want := range []string{"took damage while tunneling", "20.0->19.0", "head=gravel", "mobs=skeleton@4.0"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing %q in damage report: %s", want, joined)
+		}
+	}
+}
+
+func TestAutoTunnelDebrisContinuesWithPartialDebrisStackWhenSlotsFull(t *testing.T) {
+	w, blocks := netherTunnelWorld(-4, 12, 60, 72, -4, 4)
+	for i := 2; i < 36; i++ {
+		if i == 7 {
+			continue // keep food stack
+		}
+		w.Inventory[i] = item(6, 1) // diamond shovels: keepers
+	}
+	w.Inventory[8] = item(8, 1) // partial ancient_debris stack (room for 63 more)
+	ctx, at, m := debrisRun(t, w, "debris east 10")
+	driveTunnel(m, w, blocks, 1, 20)
+	if !at.Enabled() || strings.Contains(strings.Join(ctx.said, "\n"), "inventory full") {
+		t.Fatalf("stopped on inventory full despite partial ancient_debris stack: enabled=%v said=%v", at.Enabled(), ctx.said)
+	}
+	// Once the partial stack reaches 64 with 0 free slots and no junk, it must halt.
+	w.Inventory[8] = item(8, 64)
+	driveTunnel(m, w, blocks, 21, 40)
+	if at.Enabled() || !strings.Contains(strings.Join(ctx.said, "\n"), "inventory full") {
+		t.Fatalf("expected halt once ancient_debris stack hit 64: enabled=%v said=%v", at.Enabled(), ctx.said)
 	}
 }
