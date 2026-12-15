@@ -782,7 +782,7 @@ func (m *DiamondMiner) OnTick(ctx Ctx, w *World) error {
 		m.syncWorldState(w)
 		return nil
 	}
-	if !hasPick || (needOrePick && !hasOrePick) || (!ignoreInv && freeSlots == 0) {
+	if !hasPick || (needOrePick && !hasOrePick) || (!ignoreInv && freeSlots == 0 && !m.canMakeRoom(w)) {
 		reason := "inventory full"
 		switch {
 		case !hasPick:

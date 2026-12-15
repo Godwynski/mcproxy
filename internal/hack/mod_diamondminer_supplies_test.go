@@ -711,3 +711,46 @@ func TestMinerNeverEatsEnchantedGoldenApples(t *testing.T) {
 		t.Fatalf("critical with a plain golden apple: slot %d %v, want 5", s, ok)
 	}
 }
+
+// Live 2026-12-15: a slot freed by a drop filled again before the drop interval ended, and the
+// miner stopped with "inventory full" while three netherrack stacks were still on the hotbar.
+func TestMinerFullInventoryDropsJunkInsteadOfStopping(t *testing.T) {
+	env, _ := newSupplyEnv(t)
+	env.fillBox(-6, -60, -2, 6, -54, 70, "minecraft:deepslate")
+	env.setBlock(miner.Pos{X: 0, Y: -58, Z: 0}, "minecraft:air")
+	env.setBlock(miner.Pos{X: 0, Y: -57, Z: 0}, "minecraft:air")
+	env.setBlock(miner.Pos{X: 0, Y: -58, Z: 40}, "minecraft:deepslate_diamond_ore")
+	for i := 2; i < 36; i++ {
+		env.w.Inventory[i] = item(tCobbledDsl, 64)
+	}
+	startMiner(t, env)
+	drops := 0
+	for i := 0; i < 120 && drops < 2; i++ {
+		for _, r := range stackRequests(stepCollect(env)) {
+			d, ok := r.Actions[0].(*protocol.DropStackRequestAction)
+			if !ok {
+				continue
+			}
+			drops++
+			respond(env, &packet.ItemStackResponse{Responses: []protocol.ItemStackResponse{{Status: protocol.ItemStackResponseStatusOK, RequestID: r.RequestID}}})
+			env.w.Inventory[d.Source.Slot] = item(tCobbledDsl, 64) // filled again: still no free slot
+		}
+		if env.mod.state == minerStateHalted {
+			t.Fatalf("stopped with junk left to drop: said=%v", env.ctx.said)
+		}
+	}
+	if drops < 2 {
+		t.Fatalf("dropped %d times with a full inventory inside the drop interval, want 2", drops)
+	}
+
+	// Nothing left to throw away: now "inventory full" is right.
+	for i := 2; i < 36; i++ {
+		env.w.Inventory[i] = item(tIronPick, 1) // keepers that cannot be merged either
+	}
+	for i := 0; i < 40 && env.mod.state != minerStateHalted; i++ {
+		stepCollect(env)
+	}
+	if env.mod.state != minerStateHalted || !saidContains(env, "inventory full") {
+		t.Fatalf("full of keepers: state=%s said=%v", env.mod.state, env.ctx.said)
+	}
+}

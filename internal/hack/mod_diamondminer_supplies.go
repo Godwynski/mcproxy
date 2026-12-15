@@ -192,6 +192,18 @@ func minerJunkSlotWith(w *World, allowMobPlant bool) (int, bool) {
 	return best, best >= 0
 }
 
+// canMakeRoom reports whether the miner can still free a slot by dropping junk or merging stacks.
+func (m *DiamondMiner) canMakeRoom(w *World) bool {
+	if m.sup.fails >= minerInvMaxFails {
+		return false
+	}
+	if _, ok := minerJunkSlotWith(w, m.dropMobJunk != nil && m.dropMobJunk.Value); ok {
+		return true
+	}
+	_, _, _, ok := minerConsolidatePair(w)
+	return ok
+}
+
 // minerStackable reports whether an item name can be merged up to a 64-stack.
 func minerStackable(name string) bool {
 	if name == "" {
@@ -405,7 +417,9 @@ func (m *DiamondMiner) supplies(ctx Ctx, w *World) bool {
 	if s.dropWait > 0 {
 		s.dropWait--
 	}
-	if !m.ignoringInventory() && !threatened && canMove && s.cooldown == 0 && s.dropWait == 0 && w.FreeSlots() <= minerJunkFreeSlots {
+	// The interval stops a re-picked stack being thrown again and again, but a completely full
+	// inventory cannot wait for it: the miner would stop with junk still on hand.
+	if !m.ignoringInventory() && !threatened && canMove && s.cooldown == 0 && (s.dropWait == 0 || w.FreeSlots() == 0) && w.FreeSlots() <= minerJunkFreeSlots {
 		if src, dst, moveCount, ok := minerConsolidatePair(w); ok {
 			if m.consolidateStack(ctx, w, src, dst, moveCount) {
 				m.sv.recoveryReason = "consolidate-inv"
