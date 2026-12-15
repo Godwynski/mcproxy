@@ -452,6 +452,13 @@ func (m *DiamondMiner) HandleCommand(ctx Ctx, w *World, _ string, args []string)
 	}
 	switch strings.ToLower(args[0]) {
 	case "start":
+		// No diamonds in the Nether: hand over to AutoTunnel's covered Ancient Debris mode.
+		if w != nil && w.Self.Dimension == packet.DimensionNether && m.mgr != nil {
+			if at, ok := m.mgr.byID["autotunnel"].(*AutoTunnel); ok {
+				_ = ctx.Say("DiamondMiner: no diamonds in the Nether, starting the Ancient Debris tunnel instead.")
+				return at.HandleCommand(ctx, w, ".autotunnel", []string{"start", "debris"})
+			}
+		}
 		force := len(args) >= 2 && strings.EqualFold(args[1], "force")
 		if m.lastProbe.HasRun && m.lastProbe.Yaw == "FAIL" && !force {
 			return ctx.Say("DiamondMiner: last probe yaw FAILED; refusing to start (use .miner start force to override).")
