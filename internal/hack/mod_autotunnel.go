@@ -1184,8 +1184,16 @@ func (m *AutoTunnel) planNextStep(ctx Ctx, w *World, cur miner.Pos) {
 	if m.debrisMode {
 		m.indexLava(w, cur, coveredDebrisRadius+tunnelLavaCrowdRadius+2)
 		defer func() { m.lavaIdxOn = false }()
+		m.recenterLane(cur)
 		if goals := m.coveredDebrisGoals(ctx, w, cur); len(goals) > 0 {
-			if route, ok := m.planTunnelRoute(w, cur, goals); ok {
+			route, ok := []tunnelStep(nil), false
+			if m.hasGoal && goals[m.goal] { // stick with the debris we are already heading to
+				route, ok = m.planTunnelRoute(w, cur, map[miner.Pos]bool{m.goal: true})
+			}
+			if !ok {
+				route, ok = m.planTunnelRoute(w, cur, goals)
+			}
+			if ok {
 				m.chunkWaiting = false
 				m.route = route
 				m.headFor(ctx, route[len(route)-1].Feet, len(route))
@@ -1225,6 +1233,9 @@ func (m *AutoTunnel) planNextStep(ctx Ctx, w *World, cur miner.Pos) {
 			m.waitUnloadedOrHalt(ctx, w, reason)
 			return
 		}
+		if m.debrisMode && m.length.Value == 0 && m.turnAround(ctx, w, cur, reason) {
+			return
+		}
 		m.halt(ctx, w, fmt.Sprintf("%s — no safe detour within ±%d blocks", reason, m.detourRange.Value), true)
 		return
 	}
@@ -1235,6 +1246,42 @@ func (m *AutoTunnel) planNextStep(ctx Ctx, w *World, cur miner.Pos) {
 	if ctx != nil {
 		_ = ctx.Say(fmt.Sprintf("§eAutoTunnel:§r detouring around %s (%d steps)", reason, len(route)))
 	}
+}
+
+// recenterLane moves the tunnel's centre line sideways onto cur, keeping forward progress,
+// so detours are searched around where the player is, not where the run started.
+func (m *AutoTunnel) recenterLane(cur miner.Pos) {
+	fwd := int32(m.forwardOffset(cur))
+	m.origin = miner.Pos{X: cur.X - m.dir.X*fwd, Y: m.origin.Y, Z: cur.Z - m.dir.Z*fwd}
+}
+
+// turnAround lets an endless debris run turn left or right when the way ahead is blocked
+// (a cave or lava field) instead of stopping. Backward is never safe: it is the dug tunnel.
+func (m *AutoTunnel) turnAround(ctx Ctx, w *World, cur miner.Pos, reason string) bool {
+	oldDir, oldOrigin := m.dir, m.origin
+	for _, d := range []miner.Pos{{X: -oldDir.Z, Z: oldDir.X}, {X: oldDir.Z, Z: -oldDir.X}} {
+		m.dir, m.origin = d, miner.Pos{X: cur.X, Y: oldOrigin.Y, Z: cur.Z}
+		var route []tunnelStep
+		next := tunnelAdd(cur, d)
+		if m.inspectTunnelStep(w, cur, next, d, true) == "" {
+			floorName, _ := w.Block(next.X, next.Y-1, next.Z)
+			route = []tunnelStep{{Feet: next, Dir: d, Bridge: !tunnelSupports(miner.Classify(floorName))}}
+		} else if r, ok := m.planTunnelRoute(w, cur, nil); ok {
+			route = r
+		} else {
+			continue
+		}
+		m.chunkWaiting = false
+		m.lavaAvoided++
+		m.route = route
+		m.statusNote = fmt.Sprintf("turned %s around %s", dirLabel(d.X, d.Z), reason)
+		if ctx != nil {
+			_ = ctx.Say(fmt.Sprintf("§eAutoTunnel:§r turning %s around %s", dirLabel(d.X, d.Z), reason))
+		}
+		return true
+	}
+	m.dir, m.origin = oldDir, oldOrigin
+	return false
 }
 
 func isUnloadedReason(reason string) bool {
