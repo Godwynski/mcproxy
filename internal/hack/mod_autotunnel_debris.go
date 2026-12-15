@@ -41,7 +41,10 @@ func (m *AutoTunnel) tunnelBlock(w *World, p miner.Pos) (string, bool) {
 // coveredTunnelShell requires a solid ceiling, floor and walls around the two
 // body cells. Only the opening into the tunnel the player came from is allowed.
 func (m *AutoTunnel) coveredTunnelShell(w *World, feet miner.Pos, entrances ...miner.Pos) string {
-	check := func(p miner.Pos) string {
+	check := func(p miner.Pos, wall bool) string {
+		if wall && m.walked[p] { // our own branch next door, not a cave
+			return ""
+		}
 		name, known := m.tunnelBlock(w, p)
 		if !known {
 			return fmt.Sprintf("unloaded tunnel boundary at (%d,%d,%d)", p.X, p.Y, p.Z)
@@ -53,7 +56,7 @@ func (m *AutoTunnel) coveredTunnelShell(w *World, feet miner.Pos, entrances ...m
 		return ""
 	}
 	for _, y := range []int32{-1, 2} {
-		if reason := check(tunnelAbove(feet, y)); reason != "" {
+		if reason := check(tunnelAbove(feet, y), y > 0); reason != "" {
 			return reason
 		}
 	}
@@ -62,10 +65,10 @@ func (m *AutoTunnel) coveredTunnelShell(w *World, feet miner.Pos, entrances ...m
 		if slices.Contains(entrances, side) {
 			continue
 		}
-		if reason := check(side); reason != "" {
+		if reason := check(side, true); reason != "" {
 			return reason
 		}
-		if reason := check(tunnelAbove(side, 1)); reason != "" {
+		if reason := check(tunnelAbove(side, 1), true); reason != "" {
 			return reason
 		}
 	}

@@ -152,6 +152,7 @@ type AutoTunnel struct {
 	trailDim     int32
 	trailUnsaved int
 	trailKeep    bool // the saved file could not be read: never overwrite it
+	walked       map[miner.Pos]bool // body cells of this tunnel: count as walls and ceiling, never floor
 }
 
 func init() { Register(func() Module { return NewAutoTunnel() }) }
@@ -241,6 +242,7 @@ func (m *AutoTunnel) resetRun(w *World, debrisMode bool) error {
 			return fmt.Errorf("put netherrack or cobblestone on the hotbar first; it is used to block lava")
 		}
 		// The starting cell may connect to the tunnel behind the player.
+		m.loadWalked(w)
 		back := tunnelAdd(origin, miner.Pos{X: -dx, Z: -dz})
 		if reason := m.coveredTunnelShell(w, origin, back, tunnelAdd(origin, dir)); reason != "" {
 			return fmt.Errorf("start inside a covered 1×2 tunnel: %s", reason)
