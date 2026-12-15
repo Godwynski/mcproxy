@@ -323,3 +323,15 @@ func TestAutoTunnelNeverBreaksIntoRealLavaEvenIfApproved(t *testing.T) {
 		t.Fatalf("started a break next to lava: said=%v", ctx.said)
 	}
 }
+
+func TestMinerStartInNetherRunsDebrisTunnel(t *testing.T) {
+	w, _ := netherTunnelWorld(-4, 8, 60, 72, -4, 4)
+	ctx, dm, at := &fakeCtx{}, NewDiamondMiner(), NewAutoTunnel()
+	m := NewManager(ctx, w, "", []Module{dm, at})
+	if _, err := m.Command(".miner start"); err != nil {
+		t.Fatal(err)
+	}
+	if dm.Enabled() || !at.Enabled() || !at.debrisMode || !strings.Contains(strings.Join(ctx.said, "\n"), "Ancient Debris") {
+		t.Fatalf("miner=%v tunnel=%v debris=%v said=%v", dm.Enabled(), at.Enabled(), at.debrisMode, ctx.said)
+	}
+}

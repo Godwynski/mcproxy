@@ -125,7 +125,7 @@ Logs are written to both `stderr` and a size-rotating file (default `logs/proxy.
 
 ### Covered Ancient Debris mining (`autotunnel`)
 
-For a covered Nether tunnel, use `.autotunnel start debris facing` or choose **Ancient Debris · Covered** in the Tunnel row. Start inside a covered 1×2 tunnel, ideally at Y 15 (it warns outside Y 8–22), with a diamond or netherite pickaxe and netherrack or cobblestone on the hotbar. Use `.autotunnel stop` to stop.
+For a covered Nether tunnel, use `.autotunnel start debris facing` or choose **Ancient Debris · Covered** in the Tunnel row (`.miner start` or the Miner row's Start in the Nether starts this too). Start inside a covered 1×2 tunnel, ideally at Y 15 (it warns outside Y 8–22), with a diamond or netherite pickaxe and netherrack or cobblestone on the hotbar. Use `.autotunnel stop` to stop.
 
 - **Debris targets:** it heads for every Ancient Debris it knows of within 24 blocks at the tunnel's two block levels, nearest-safe first, and tunnels on when none are left.
 - **Tunnel only:** every step needs solid floor, ceiling and walls, so it never opens into caves or open ground.
