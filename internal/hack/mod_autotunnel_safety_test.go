@@ -403,3 +403,19 @@ func TestEndlessDebrisTunnelTurnsWhenWayAheadIsBlocked(t *testing.T) {
 		}
 	}
 }
+
+// Live bug: with the spare netherrack stack held in hand, a full inventory stopped the tunnel.
+func TestAutoTunnelDropsHeldSpareNetherrack(t *testing.T) {
+	w, _ := netherTunnelWorld(-4, 4, 60, 70, -4, 4)
+	for i := 2; i < 36; i++ {
+		w.Inventory[i] = item(3, 1) // iron pickaxes: keepers
+	}
+	w.Inventory[6], w.Inventory[8] = item(4, 64), item(4, 62)
+	w.Inventory[1] = item(3, 1)
+	keep := tunnelBridgeSlot(w)
+	w.Self.HeldSlot = 6 + 8 - keep // hold the stack the tunnel does not keep for bridging
+	slot, ok := tunnelJunkSlot(w)
+	if !ok || slot == keep || (slot != 6 && slot != 8) {
+		t.Fatalf("junk slot=%d ok=%v keep=%d held=%d", slot, ok, keep, w.Self.HeldSlot)
+	}
+}
