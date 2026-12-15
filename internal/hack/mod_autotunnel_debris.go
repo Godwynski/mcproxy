@@ -298,7 +298,7 @@ func tunnelJunkSlot(w *World) (int, bool) {
 	best, bestScore := -1, [2]int{}
 	for i := 0; i < min(36, len(w.Inventory)); i++ {
 		it := w.Inventory[i]
-		if it.Stack.Count == 0 || i == keep || i == w.Self.HeldSlot || len(it.Stack.NBTData) > 0 ||
+		if it.Stack.Count == 0 || i == keep || len(it.Stack.NBTData) > 0 ||
 			!tunnelJunk[strings.TrimPrefix(w.ItemName(it), "minecraft:")] {
 			continue
 		}
