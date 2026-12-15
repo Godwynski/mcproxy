@@ -359,7 +359,8 @@ type bdsBuilderClient struct {
 	breakTick uint64
 	walking   *protocol.BlockPos // keeps walking after a server correction until the caller clears it
 	fallSpeed float32
-	corrected uint64 // tick of the server's last position correction
+	corrected uint64      // tick of the server's last position correction
+	writeErr  func(error) // nil: a failed write fails the test (set when the server is expected to disconnect)
 }
 
 func newBDSBuilderClient(t *testing.T, c *minecraft.Conn) *bdsBuilderClient {
@@ -391,6 +392,10 @@ func newBDSBuilderClient(t *testing.T, c *minecraft.Conn) *bdsBuilderClient {
 func (p *bdsBuilderClient) write(pk packet.Packet) {
 	p.t.Helper()
 	if err := p.conn.WritePacket(pk); err != nil {
+		if p.writeErr != nil {
+			p.writeErr(err)
+			return
+		}
 		p.t.Fatalf("send %T: %v", pk, err)
 	}
 }

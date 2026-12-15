@@ -125,7 +125,14 @@ Logs are written to both `stderr` and a size-rotating file (default `logs/proxy.
 
 ### Covered Ancient Debris mining (`autotunnel`)
 
-For a covered Nether tunnel, use `.autotunnel start debris facing` or choose **Ancient Debris · Covered** in the Tunnel row. Start inside a covered 1×2 tunnel with a diamond or netherite pickaxe. The miner looks for nearby debris at the tunnel's current two block levels and avoids breaking through to open air or lava. Use `.autotunnel stop` to stop.
+For a covered Nether tunnel, use `.autotunnel start debris facing` or choose **Ancient Debris · Covered** in the Tunnel row. Start inside a covered 1×2 tunnel, ideally at Y 15 (it warns outside Y 8–22), with a diamond or netherite pickaxe and netherrack or cobblestone on the hotbar. Use `.autotunnel stop` to stop.
+
+- **Debris targets:** it heads for every Ancient Debris it knows of within 24 blocks at the tunnel's two block levels, nearest-safe first, and tunnels on when none are left.
+- **Tunnel only:** every step needs solid floor, ceiling and walls, so it never opens into caves or open ground.
+- **Lava:** no lava within 5 blocks above the head (never right under a lava pool), and a step with more than 6 lava blocks within 4 blocks is avoided. Debris with lava above it, flowing lava beside it, or more than 3 lava blocks around it is skipped with a chat note. Up to 3 still lava blocks right beside a debris are first blocked with netherrack, placed by clicking the debris itself so the lava is never opened; it never breaks a block that touches lava.
+- **Full inventory:** it throws away netherrack, blackstone, basalt, soul soil/sand and gravel behind it (keeping one hotbar stack for blocking lava), and stops when only keepers are left.
+- **Quit When Stopped** (`quit_on_stop`): for unattended runs, any stop (pickaxe at **Pickaxe Reserve**, default 30, inventory full, lava, no safe way on, mob, low health) leaves the game instead of standing still.
+- **Way out:** the tunnel path is saved to `%APPDATA%\mcproxy\autotunnel_trail_<world>.json` every 16 steps and on every stop, so it survives quitting, a proxy restart or a crash. Stand anywhere in that tunnel and run `.autotunnel home` to walk back to its start; it never digs on the way and stops if anything blocks the path. Starting a new run inside the saved tunnel continues it; starting elsewhere begins a new one.
 
 ### Autonomous Diamond Miner (`diamondminer`)
 
