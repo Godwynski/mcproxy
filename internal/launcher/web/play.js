@@ -294,9 +294,13 @@
     if (areaUnsafe && miner?.settings?.unsafe !== undefined && document.activeElement !== areaUnsafe) {
       areaUnsafe.checked = miner.settings.unsafe === "true"; // settings arrive as text
     }
+    const tunnelMod = hacks.find((m) => m.hack_id === "autotunnel");
     const tunnelQuit = byId("tunnel-quit");
-    const quitOnStop = hacks.find((m) => m.hack_id === "autotunnel")?.settings?.quit_on_stop;
+    const quitOnStop = tunnelMod?.settings?.quit_on_stop;
     if (tunnelQuit && quitOnStop !== undefined && document.activeElement !== tunnelQuit) tunnelQuit.checked = quitOnStop === "true";
+    const tunnelFood = byId("tunnel-food");
+    const foodReserve = tunnelMod?.settings?.food_reserve;
+    if (tunnelFood && foodReserve !== undefined && document.activeElement !== tunnelFood) tunnelFood.value = foodReserve;
     const placer = hacks.find((m) => m.hack_id === "autoplacer");
     const placeMode = placer?.settings?.mode;
     const placeSel = byId("place-mode");
@@ -332,6 +336,11 @@
   byId("place-mode").addEventListener("change", (e) => runCommand(".place mode " + e.target.value));
   byId("place-start").addEventListener("click", () => runCommand(".place start " + (byId("place-mode").value || "bottom")));
   byId("tunnel-quit").addEventListener("change", (e) => runCommand(".set autotunnel quit_on_stop " + (e.target.checked ? "on" : "off")));
+  byId("tunnel-food").addEventListener("change", (e) => {
+    const v = Math.max(0, Math.min(64, Math.floor(Number(e.target.value) || 0)));
+    e.target.value = String(v);
+    runCommand(".set autotunnel food_reserve " + v);
+  });
   byId("tunnel-start").addEventListener("click", () => {
     const dir = byId("tunnel-dir").value || "facing";
     const len = Math.floor(Number(byId("tunnel-len").value) || 0);

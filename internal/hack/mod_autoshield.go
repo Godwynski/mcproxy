@@ -26,10 +26,12 @@ var autoshieldAxeMobs = setOf("piglin_brute", "vindicator")
 // hostile melee threats and raises a shield without moving the client's camera.
 type AutoShield struct {
 	*Base
-	projectiles *BoolSetting
-	melee       *BoolSetting
-	avoidAxes   *BoolSetting
-	autoEquip   *BoolSetting
+	projectiles   *BoolSetting
+	melee         *BoolSetting
+	players       *BoolSetting
+	ignoreFriends *BoolSetting
+	avoidAxes     *BoolSetting
+	autoEquip     *BoolSetting
 	projRange   *FloatSetting
 	meleeRange  *FloatSetting
 	leadTicks   *IntSetting
@@ -54,11 +56,13 @@ func NewAutoShield() *AutoShield {
 	b := NewBase("autoshield", "AutoShield", CatCombat,
 		"Silently faces incoming projectiles and melee threats and raises your shield without moving your camera.")
 	return &AutoShield{
-		Base:        b,
-		projectiles: b.Bool("projectiles", "Block Projectiles", true),
-		melee:       b.Bool("melee", "Block Melee", true),
-		avoidAxes:   b.Bool("avoid_axes", "Skip Axe Shield-Breakers", true),
-		autoEquip:   b.Bool("auto_equip", "Auto-Equip Shield to Empty Offhand", true),
+		Base:          b,
+		projectiles:   b.Bool("projectiles", "Block Projectiles", true),
+		melee:         b.Bool("melee", "Block Melee", true),
+		players:       b.Bool("players", "Block Players", true),
+		ignoreFriends: b.Bool("ignore_friends", "Ignore Friends", true),
+		avoidAxes:     b.Bool("avoid_axes", "Skip Axe Shield-Breakers", true),
+		autoEquip:     b.Bool("auto_equip", "Auto-Equip Shield to Empty Offhand", true),
 		projRange:   b.Float("proj_range", "Projectile Range", 10.0, 3.0, 24.0, 0.5),
 		meleeRange:  b.Float("melee_range", "Melee Range", 3.8, 1.5, 6.0, 0.1),
 		leadTicks:   b.Int("lead_ticks", "Lead Ticks", 10, 4, 25),
@@ -194,7 +198,7 @@ func (m *AutoShield) OnClientPacket(_ Ctx, w *World, pk packet.Packet) (packet.P
 		m.holdLeft--
 		if e, exists := w.Entities[m.targetID]; exists {
 			targetPos := e.Pos
-			if e.IsHostile() {
+			if e.IsHostile() || e.IsPlayer {
 				targetPos = minerMobEye(e)
 			}
 			m.aimYaw, m.aimPitch = lookAngles(p.Position, targetPos)
@@ -295,8 +299,13 @@ func (m *AutoShield) findThreat(w *World, eye mgl32.Vec3) (uint64, mgl32.Vec3, b
 			continue
 		}
 
-		if m.melee.Value && e.IsHostile() {
-			if m.avoidAxes.Value && autoshieldAxeMobs[short] {
+		if m.melee.Value {
+			isHostile := e.IsHostile()
+			isEnemyPlayer := e.IsPlayer && m.players.Value && !(m.ignoreFriends.Value && IsFriend(e.Name))
+			if !isHostile && !isEnemyPlayer {
+				continue
+			}
+			if isHostile && m.avoidAxes.Value && autoshieldAxeMobs[short] {
 				continue
 			}
 			d := w.DistanceToBox(e)
