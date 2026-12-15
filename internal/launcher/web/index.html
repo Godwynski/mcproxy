@@ -187,7 +187,9 @@
                 <option value="facing">Facing</option><option value="north">North</option><option value="south">South</option><option value="east">East</option><option value="west">West</option>
               </select>
               <label class="fl">Blocks <input id="tunnel-len" class="num sm" type="number" min="1" max="10000" placeholder="∞" aria-label="Blocks to dig, empty for no limit" title="Leave empty to dig until you stop it"></label>
+              <label class="fl" title="Leave the game whenever the tunnel stops: pickaxe worn down, inventory full, lava, mobs. For unattended runs."><input id="tunnel-quit" type="checkbox"> Quit when stopped</label>
               <button id="tunnel-start" class="btn sm primary when-idle" type="button" aria-label="Start tunnel">Start</button>
+              <button class="btn sm when-idle" type="button" data-cmd=".autotunnel home" title="Walk back to the start of the saved tunnel without digging">Home</button>
               <button class="btn sm danger when-running" type="button" data-cmd=".autotunnel stop" aria-label="Stop tunnel">Stop</button>
             </span>
           </div>

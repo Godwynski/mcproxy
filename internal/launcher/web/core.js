@@ -161,7 +161,7 @@ const COMMANDS = [
   { cmd: ".panic", args: "", hint: "Turn everything off & undo local changes" },
   { cmd: ".cut", args: "[0-5000|now|off]", hint: "Arm packet cut / disconnect" },
   { cmd: ".dropcut", args: "", hint: "Drop-cut helper" },
-  { cmd: ".autotunnel", args: "<start|stop|status> [debris] [dir] [len]", hint: "Nether tunneling and covered Ancient Debris mining" },
+  { cmd: ".autotunnel", args: "<start|home|stop|status> [debris] [dir] [len]", hint: "Nether tunneling and covered Ancient Debris mining" },
   { cmd: ".miner", args: "<start|area|stop|status|home|sethome|y>", hint: "Autonomous diamond and area mining" },
   { cmd: ".place", args: "<select|pos1|pos2|wall|floor|chunk|mode|block|start|stop|clear>", hint: "Auto-place walls, floors, boxes, or floor brush" },
 ];
@@ -204,6 +204,7 @@ const SUBCOMMANDS = {
   ],
   ".autotunnel": [
     { sub: "start", hint: "Start tunneling ([debris] [facing|north|south|east|west] [length])" },
+    { sub: "home", hint: "Walk back to the start of the saved tunnel" },
     { sub: "stop", hint: "Stop auto-tunneling" },
     { sub: "status", hint: "Show tunnel status" },
   ],
