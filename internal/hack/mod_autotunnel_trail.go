@@ -60,6 +60,7 @@ func (m *AutoTunnel) startTrail(w *World, origin miner.Pos) {
 // pushTrail records the player's cell. Coming back onto an earlier cell cuts the loop off, so the
 // path home never wanders through detours.
 func (m *AutoTunnel) pushTrail(p miner.Pos) {
+	m.markWalked(p)
 	n := len(m.trail)
 	if n == 0 || m.trail[n-1] == p {
 		return
@@ -71,6 +72,24 @@ func (m *AutoTunnel) pushTrail(p miner.Pos) {
 	}
 	if m.trailUnsaved++; m.trailUnsaved >= tunnelTrailSaveSteps {
 		m.saveTrail()
+	}
+}
+
+func (m *AutoTunnel) markWalked(p miner.Pos) {
+	if m.walked == nil {
+		m.walked = map[miner.Pos]bool{}
+	}
+	m.walked[p], m.walked[tunnelAbove(p, 1)] = true, true
+}
+
+// loadWalked starts the walked set from the saved way out, so a restart inside its own
+// branching tunnel does not see the branches as open caves.
+func (m *AutoTunnel) loadWalked(w *World) {
+	m.walked = map[miner.Pos]bool{}
+	if f, ok := m.loadTrail(); ok && f.Dimension == w.Self.Dimension {
+		for _, p := range f.Path {
+			m.markWalked(p)
+		}
 	}
 }
 

@@ -419,3 +419,60 @@ func TestAutoTunnelDropsHeldSpareNetherrack(t *testing.T) {
 		t.Fatalf("junk slot=%d ok=%v keep=%d held=%d", slot, ok, keep, w.Self.HeldSlot)
 	}
 }
+
+// Live bug: after branching to a debris, walking back beside its own earlier tunnel read as
+// an "uncovered" cave and the run halted with "no safe detour".
+func TestDebrisTunnelWalksBesideItsOwnBranches(t *testing.T) {
+	w, blocks := netherTunnelWorld(-6, 16, 60, 72, -10, 10)
+	// Narrow netherrack corridor with bedrock on both sides and a dead-end pocket at (3,64,1):
+	// after branching south to mine (3,64,1), the player must re-enter (3,64,0) beside (2,64,0)
+	// and then step into (3,64,-1) beside (3,64,0).
+	for x := int32(-4); x <= 14; x++ {
+		for y := int32(63); y <= 66; y++ {
+			blocks[protocol.BlockPos{x, y, 2}] = "minecraft:bedrock"
+			blocks[protocol.BlockPos{x, y, -2}] = "minecraft:bedrock"
+		}
+	}
+	blocks[protocol.BlockPos{4, 64, 1}] = "minecraft:bedrock"
+	blocks[protocol.BlockPos{4, 65, 1}] = "minecraft:bedrock"
+	cluster := []protocol.BlockPos{{3, 64, 1}, {3, 64, -1}, {7, 64, 1}}
+	for _, p := range cluster {
+		blocks[p] = "minecraft:ancient_debris"
+	}
+	ctx, at, m := debrisRun(t, w, "debris east 10")
+	driveTunnel(m, w, blocks, 1, 8000)
+	for _, s := range ctx.said {
+		if strings.Contains(s, "uncovered tunnel boundary (air)") && strings.Contains(s, "no safe detour") {
+			t.Fatalf("stopped beside its own tunnel: mined=%d said=%v", at.debrisMined, ctx.said)
+		}
+	}
+	if at.debrisMined != len(cluster) {
+		t.Fatalf("mined %d of %d: said=%v", at.debrisMined, len(cluster), ctx.said)
+	}
+}
+
+func TestAutoTunnelRestartInsideOwnBranchesStarts(t *testing.T) {
+	dir := t.TempDir()
+	w, blocks := netherTunnelWorld(-6, 16, 60, 72, -10, 10)
+	// Branch south to mine (3,64,1), then stop (as on a proxy restart) while standing in the
+	// branch cell with the dug entrance (3,64,0) directly to the north, perpendicular to east.
+	blocks[protocol.BlockPos{3, 64, 1}] = "minecraft:ancient_debris"
+	at := NewAutoTunnel()
+	at.setConfigDir(dir)
+	m := NewManager(&fakeCtx{}, w, "", []Module{at})
+	_, _ = m.Command(".autotunnel start debris east 10")
+	for i := 0; i < 4000 && at.debrisMined == 0 && at.Enabled(); i++ {
+		driveTunnel(m, w, blocks, 1, 1)
+	}
+	if at.debrisMined != 1 {
+		t.Fatalf("first run did not mine branch debris: mined=%d pos=%v said=%v", at.debrisMined, w.Self.Pos, m.ctx.(*fakeCtx).said)
+	}
+	_, _ = m.Command(".autotunnel stop")
+	// A fresh proxy (new module, empty memory) restarts where the player stands, beside its branch.
+	ctx2, at2 := &fakeCtx{}, NewAutoTunnel()
+	at2.setConfigDir(dir)
+	m2 := NewManager(ctx2, w, "", []Module{at2})
+	if _, err := m2.Command(".autotunnel start debris east"); err != nil || !at2.Enabled() {
+		t.Fatalf("restart inside own tunnel refused: %v %v", err, ctx2.said)
+	}
+}
