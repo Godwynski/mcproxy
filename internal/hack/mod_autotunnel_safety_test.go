@@ -335,3 +335,23 @@ func TestMinerStartInNetherRunsDebrisTunnel(t *testing.T) {
 		t.Fatalf("miner=%v tunnel=%v debris=%v said=%v", dm.Enabled(), at.Enabled(), at.debrisMode, ctx.said)
 	}
 }
+
+func TestAutoTunnelSwitchesToSecondPickaxeAndKeepsReserveOnBoth(t *testing.T) {
+	w, blocks := netherTunnelWorld(-4, 10, 60, 72, -4, 4)
+	w.Inventory[0] = damagedItem(2, 2032-25) // 25 uses left: below the 30 reserve
+	w.Inventory[2] = damagedItem(2, 100)     // second netherite pickaxe, plenty left
+	ctx, _, m := debrisRun(t, w, "east 3")
+	broken, _, _ := driveTunnel(m, w, blocks, 1, 600)
+	if len(broken) == 0 || w.Self.HeldSlot != 2 {
+		t.Fatalf("did not switch to the second pickaxe: held=%d broken=%v said=%v", w.Self.HeldSlot, broken, ctx.said)
+	}
+
+	w2, blocks2 := netherTunnelWorld(-4, 10, 60, 72, -4, 4)
+	w2.Inventory[0] = damagedItem(2, 2032-25)
+	w2.Inventory[2] = damagedItem(2, 2032-29)
+	ctx2, at2, m2 := debrisRun(t, w2, "east 3")
+	broken2, _, _ := driveTunnel(m2, w2, blocks2, 1, 200)
+	if len(broken2) != 0 || at2.Enabled() || !strings.Contains(strings.Join(ctx2.said, "\n"), "reserve") {
+		t.Fatalf("used a pickaxe at its reserve: broken=%v said=%v", broken2, ctx2.said)
+	}
+}
