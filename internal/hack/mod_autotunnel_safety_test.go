@@ -237,8 +237,8 @@ func TestAutoTunnelStopsWhenInventoryFullOfKeepers(t *testing.T) {
 	ctx, at, m := debrisRun(t, w, "east 4")
 	_ = at.quitOnStop.Set("on")
 	driveTunnel(m, w, blocks, 1, 40)
-	if at.Enabled() || !strings.Contains(strings.Join(ctx.said, "\n"), "inventory full") || !sentDisconnect(ctx) {
-		t.Fatalf("full inventory: enabled=%v said=%v", at.Enabled(), ctx.said)
+	if at.Enabled() || !strings.Contains(strings.Join(ctx.said, "\n"), "inventory full") || sentDisconnect(ctx) {
+		t.Fatalf("full inventory: enabled=%v disconnected=%v said=%v", at.Enabled(), sentDisconnect(ctx), ctx.said)
 	}
 }
 
