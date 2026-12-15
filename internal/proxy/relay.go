@@ -805,6 +805,11 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 				ci.SetTarget(target.ID)
 			}
 		}
+		if mod, ok := s.hacks.Module("autotunnel"); ok {
+			if at, ok := mod.(*hack.AutoTunnel); ok {
+				at.SetTarget(target.ID)
+			}
+		}
 		if mod, ok := s.hacks.Module("macro"); ok {
 			if mm, ok := mod.(*hack.MacroMod); ok && waypoints != nil {
 				mm.SetWaypointStore(waypoints, target.ID)

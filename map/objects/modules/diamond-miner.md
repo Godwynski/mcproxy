@@ -31,7 +31,7 @@ Citations: `internal/miner/planner.go:5-78`, `internal/miner/grid.go:6`, `intern
 - **owns:** `internal/miner` (`Plan`, `Grid`, ore index), miner state machine & supervisor
 - **owned-by:** [hack-manager.md](hack-manager.md)
 - **joins:** [hack-world.md](hack-world.md) (block reads, inventory, `slotBorrowMiner`/`breakOwnerMiner`/`toolJobMiner`), [../world-view/xray.md](../world-view/xray.md) (`ResolveBlockHashes` & `ChunkCache` block lookups), [../relay/mumu-bridge.md](../relay/mumu-bridge.md) (`hack.Walker`)
-- **looks-like-but-is-not:** `internal/hack/mod_autotunnel.go` (straight-line / debris tunnel digger) and `internal/hack/mod_veinminer.go` (local vein clear)
+- **looks-like-but-is-not:** `internal/hack/mod_autotunnel.go` (straight-line / debris tunnel digger; Debris mode targets known debris within 24 blocks, plugs small lava through the debris, drops Nether junk, saves its way out in `mod_autotunnel_trail.go`, and can quit on any stop) and `internal/hack/mod_veinminer.go` (local vein clear)
 
 ## If you change this
 

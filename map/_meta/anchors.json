@@ -16,7 +16,7 @@
   "verified_date": "2026-12-14"
  },
  "objects/modules/diamond-miner.md": {
-  "card": "28560185a28a6ef0",
+  "card": "a0b4108a88745ec7",
   "cites": {
    "internal/hack/mod_diamondminer.go:134": "b2f792fdbf0487f9",
    "internal/hack/mod_diamondminer.go:20-75": "8c5efe327d92afd4",

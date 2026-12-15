@@ -1,0 +1,325 @@
+package hack
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"mcproxy/internal/miner"
+
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+)
+
+func debrisRun(t *testing.T, w *World, args string) (*fakeCtx, *AutoTunnel, *Manager) {
+	t.Helper()
+	ctx, at := &fakeCtx{}, NewAutoTunnel()
+	m := NewManager(ctx, w, "", []Module{at})
+	if handled, err := m.Command(".autotunnel start " + args); !handled || err != nil || !at.Enabled() {
+		t.Fatalf("start %q: %v %v %v", args, handled, err, ctx.said)
+	}
+	return ctx, at, m
+}
+
+func sentDisconnect(ctx *fakeCtx) bool {
+	ctx.mu.Lock()
+	defer ctx.mu.Unlock()
+	for _, pk := range ctx.toClient {
+		if _, ok := pk.(*packet.Disconnect); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func TestDebrisTunnelCollectsSeveralFarDebris(t *testing.T) {
+	w, blocks := netherTunnelWorld(-6, 16, 60, 72, -10, 12)
+	first, second := protocol.BlockPos{4, 64, 7}, protocol.BlockPos{9, 65, -6}
+	blocks[first] = "minecraft:ancient_debris"
+	blocks[second] = "minecraft:ancient_debris"
+	ctx, at, m := debrisRun(t, w, "debris east 12")
+	broken, placed, _ := driveTunnel(m, w, blocks, 1, 6000)
+	if !slices.Contains(broken, first) || !slices.Contains(broken, second) || at.debrisMined != 2 {
+		t.Fatalf("debris not both mined: mined=%d broken=%v status=%s said=%v", at.debrisMined, broken, at.statusLine(w), ctx.said)
+	}
+	if len(placed) != 0 {
+		t.Fatalf("placed blocks with no lava around: %v", placed)
+	}
+}
+
+func TestDebrisTunnelPlugsSmallLavaBeforeMining(t *testing.T) {
+	w, blocks := netherTunnelWorld(-6, 10, 60, 72, -6, 6)
+	debris, lava := protocol.BlockPos{3, 64, 0}, protocol.BlockPos{3, 64, 1}
+	blocks[debris] = "minecraft:ancient_debris"
+	blocks[lava] = "minecraft:lava"
+	ctx, at, m := debrisRun(t, w, "debris east 4")
+	plugged := false
+	for i := 0; i < 900 && at.Enabled(); i++ {
+		broken, placed, _ := driveTunnel(m, w, blocks, uint64(i+1), 1)
+		if slices.Contains(placed, lava) {
+			plugged = true
+		}
+		if slices.Contains(broken, debris) && blocks[lava] == "minecraft:lava" {
+			t.Fatal("broke the debris while lava still touched it")
+		}
+	}
+	if !plugged || blocks[debris] != "minecraft:air" || at.debrisMined != 1 {
+		t.Fatalf("plugged=%v debris=%s mined=%d status=%s said=%v", plugged, blocks[debris], at.debrisMined, at.statusLine(w), ctx.said)
+	}
+}
+
+func TestDebrisTunnelSkipsDebrisWithRiskyLava(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		lava []protocol.BlockPos
+		kind string
+		why  string
+	}{
+		{"lava above", []protocol.BlockPos{{3, 66, 4}}, "minecraft:lava", "lava above"},
+		{"flowing lava beside", []protocol.BlockPos{{4, 64, 3}}, "minecraft:flowing_lava", "flowing lava"},
+		{"too much lava", []protocol.BlockPos{{4, 64, 3}, {5, 64, 4}, {5, 64, 2}, {2, 63, 5}}, "minecraft:lava", "too much lava"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, blocks := netherTunnelWorld(-6, 12, 60, 72, -6, 10)
+			debris := protocol.BlockPos{3, 64, 3}
+			blocks[debris] = "minecraft:ancient_debris"
+			for _, l := range tc.lava {
+				blocks[l] = tc.kind
+			}
+			ctx, at, m := debrisRun(t, w, "debris east 6")
+			broken, placed, _ := driveTunnel(m, w, blocks, 1, 1500)
+			if slices.Contains(broken, debris) || len(placed) != 0 {
+				t.Fatalf("went for unsafe debris: broken=%v placed=%v", broken, placed)
+			}
+			if !strings.Contains(strings.Join(ctx.said, "\n"), tc.why) {
+				t.Fatalf("no skip reason %q: %v (status %s)", tc.why, ctx.said, at.statusLine(w))
+			}
+		})
+	}
+}
+
+func TestDebrisTunnelStaysFiveBelowLavaAndAwayFromLavaFields(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		lava []protocol.BlockPos
+		why  string
+	}{
+		// 3 above the head: the old 2-block margin let the tunnel pass right under it.
+		{"pool overhead", []protocol.BlockPos{{3, 68, 0}}, "ceiling lava"},
+		{"lava field beside", []protocol.BlockPos{{1, 64, 4}, {2, 64, 4}, {3, 64, 4}, {4, 64, 4}, {5, 64, 4}, {6, 64, 4}, {7, 64, 4}}, "too much lava"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, blocks := netherTunnelWorld(-6, 12, 60, 74, -6, 8)
+			for _, l := range tc.lava {
+				blocks[l] = "minecraft:lava"
+			}
+			ctx, at, m := debrisRun(t, w, "debris east 6")
+			_ = at.detour.Set("off")
+			broken, _, _ := driveTunnel(m, w, blocks, 1, 600)
+			if slices.Contains(broken, protocol.BlockPos{3, 64, 0}) || at.Enabled() {
+				t.Fatalf("tunneled into the unsafe spot: broken=%v status=%s", broken, at.statusLine(w))
+			}
+			if !strings.Contains(strings.Join(ctx.said, "\n"), tc.why) {
+				t.Fatalf("stop reason %q missing: %v", tc.why, ctx.said)
+			}
+		})
+	}
+}
+
+func TestDebrisTunnelNeedsBlockToSealLava(t *testing.T) {
+	w, _ := netherTunnelWorld(-4, 6, 60, 70, -4, 4)
+	w.Inventory[1] = protocol.ItemInstance{}
+	ctx, at := &fakeCtx{}, NewAutoTunnel()
+	m := NewManager(ctx, w, "", []Module{at})
+	_, _ = m.Command(".autotunnel start debris east")
+	if at.Enabled() || !strings.Contains(strings.Join(ctx.said, "\n"), "hotbar") {
+		t.Fatalf("started with nothing to block lava: %v", ctx.said)
+	}
+}
+
+func TestAutoTunnelQuitsOnlyWhenUnattendedRunStops(t *testing.T) {
+	lavaWall := func() (*World, map[protocol.BlockPos]string) {
+		w, blocks := netherTunnelWorld(-4, 8, 60, 72, -4, 4)
+		blocks[protocol.BlockPos{3, 64, 0}] = "minecraft:lava"
+		return w, blocks
+	}
+	w, blocks := lavaWall()
+	ctx, at, m := debrisRun(t, w, "debris east 6")
+	_ = at.detour.Set("off")
+	_ = at.quitOnStop.Set("on")
+	driveTunnel(m, w, blocks, 1, 300)
+	if at.Enabled() || !sentDisconnect(ctx) {
+		t.Fatalf("unattended stop did not quit: enabled=%v said=%v", at.Enabled(), ctx.said)
+	}
+
+	w, blocks = lavaWall()
+	ctx, at, m = debrisRun(t, w, "debris east 6")
+	_ = at.detour.Set("off")
+	driveTunnel(m, w, blocks, 1, 300)
+	if at.Enabled() || sentDisconnect(ctx) {
+		t.Fatal("quit with Quit When Stopped off")
+	}
+
+	w, _ = lavaWall()
+	ctx, at, m = debrisRun(t, w, "debris east 6")
+	_ = at.quitOnStop.Set("on")
+	_, _ = m.Command(".autotunnel stop")
+	if sentDisconnect(ctx) {
+		t.Fatal("a manual stop must not quit")
+	}
+}
+
+// serveInventory plays the server for the shared inventory screen: it opens it when asked and
+// accepts every stack request, returning the drops it accepted.
+func serveInventory(m *Manager, ctx *fakeCtx, seen *int) (drops []*protocol.DropStackRequestAction) {
+	ctx.mu.Lock()
+	pending := append([]packet.Packet(nil), ctx.toServer[*seen:]...)
+	*seen = len(ctx.toServer)
+	ctx.mu.Unlock()
+	for _, pk := range pending {
+		switch p := pk.(type) {
+		case *packet.Interact:
+			m.HandleServer(&packet.ContainerOpen{WindowID: 2, ContainerType: 0xff})
+		case *packet.ItemStackRequest:
+			for _, r := range p.Requests {
+				if d, ok := r.Actions[0].(*protocol.DropStackRequestAction); ok {
+					drops = append(drops, d)
+				}
+				m.HandleServer(&packet.ItemStackResponse{Responses: []protocol.ItemStackResponse{{RequestID: r.RequestID, Status: protocol.ItemStackResponseStatusOK}}})
+			}
+		}
+	}
+	return drops
+}
+
+func TestAutoTunnelDropsNetherrackWhenInventoryFills(t *testing.T) {
+	w, blocks := netherTunnelWorld(-4, 10, 60, 72, -4, 4)
+	for i := 2; i < 36; i++ {
+		w.Inventory[i] = item(4, 64)
+	}
+	ctx, at, m := debrisRun(t, w, "east 4")
+	var drops []*protocol.DropStackRequestAction
+	var broken []protocol.BlockPos
+	seen := 0
+	for i := 0; i < 600 && at.Enabled(); i++ {
+		b, _, _ := driveTunnel(m, w, blocks, uint64(i+1), 1)
+		broken = append(broken, b...)
+		drops = append(drops, serveInventory(m, ctx, &seen)...)
+	}
+	// Two stacks leave two free slots; the kept hotbar netherrack (slot 1) stays.
+	if len(drops) != 2 || w.FreeSlots() < 2 || w.Inventory[1].Stack.Count != 64 {
+		t.Fatalf("drops=%d free=%d kept=%d", len(drops), w.FreeSlots(), w.Inventory[1].Stack.Count)
+	}
+	for _, d := range drops {
+		if d.Source.Slot < 9 || d.Count != 64 {
+			t.Fatalf("expected full main-inventory netherrack drops, got %+v", d)
+		}
+	}
+	if len(broken) == 0 || at.blocksDug == 0 {
+		t.Fatalf("did not go on tunneling after the drop: %s", at.statusLine(w))
+	}
+}
+
+func TestAutoTunnelStopsWhenInventoryFullOfKeepers(t *testing.T) {
+	w, blocks := netherTunnelWorld(-4, 10, 60, 72, -4, 4)
+	for i := 2; i < 36; i++ {
+		w.Inventory[i] = item(6, 1) // diamond shovels: never thrown away
+	}
+	ctx, at, m := debrisRun(t, w, "east 4")
+	_ = at.quitOnStop.Set("on")
+	driveTunnel(m, w, blocks, 1, 40)
+	if at.Enabled() || !strings.Contains(strings.Join(ctx.said, "\n"), "inventory full") || !sentDisconnect(ctx) {
+		t.Fatalf("full inventory: enabled=%v said=%v", at.Enabled(), ctx.said)
+	}
+}
+
+func TestAutoTunnelWayOutSurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	w, blocks := netherTunnelWorld(-4, 30, 60, 72, -4, 4)
+	at := NewAutoTunnel()
+	at.setConfigDir(dir)
+	at.SetTarget("realm:42")
+	m := NewManager(&fakeCtx{}, w, "", []Module{at})
+	_, _ = m.Command(".autotunnel start debris east")
+	// Crash safety: the file is written during the run, not only when it stops.
+	path := filepath.Join(dir, "autotunnel_trail_realm_42.json")
+	for i := 0; i < 3000 && at.advanced < tunnelTrailSaveSteps+2; i++ {
+		driveTunnel(m, w, blocks, uint64(i+1), 1)
+	}
+	var f tunnelTrailFile
+	data, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(data, &f) != nil || len(f.Path) < tunnelTrailSaveSteps || f.Dimension != packet.DimensionNether {
+		t.Fatalf("way out not saved mid-run: err=%v len=%d", err, len(f.Path))
+	}
+	m.Stop() // proxy closed
+
+	// Restart: a fresh module walks home from the file alone.
+	ctx2, at2 := &fakeCtx{}, NewAutoTunnel()
+	at2.setConfigDir(dir)
+	at2.SetTarget("realm:42")
+	m2 := NewManager(ctx2, w, "", []Module{at2})
+	if _, err := m2.Command(".autotunnel home"); err != nil || !at2.Enabled() {
+		t.Fatalf("home did not start: %v %v", err, ctx2.said)
+	}
+	broken, _, _ := driveTunnel(m2, w, blocks, 5000, 3000)
+	if end := selfFeetPos(w); len(broken) != 0 || end != (miner.Pos{Y: 64}) {
+		t.Fatalf("home walk: broken=%v end=%v said=%v", broken, end, ctx2.said)
+	}
+	if !strings.Contains(strings.Join(ctx2.said, "\n"), "back at the start") {
+		t.Fatalf("no arrival message: %v", ctx2.said)
+	}
+}
+
+func TestAutoTunnelHomeStopsAtBlockedPathWithoutDigging(t *testing.T) {
+	dir := t.TempDir()
+	w, blocks := netherTunnelWorld(-4, 12, 60, 72, -4, 4)
+	at := NewAutoTunnel()
+	at.setConfigDir(dir)
+	m := NewManager(&fakeCtx{}, w, "", []Module{at})
+	_, _ = m.Command(".autotunnel start east 6")
+	driveTunnel(m, w, blocks, 1, 1500)
+	blocks[protocol.BlockPos{3, 64, 0}] = "minecraft:netherrack"
+	ctx := &fakeCtx{}
+	m2 := NewManager(ctx, w, "", []Module{at})
+	_, _ = m2.Command(".autotunnel home")
+	broken, _, _ := driveTunnel(m2, w, blocks, 4000, 400)
+	if len(broken) != 0 || at.Enabled() || !strings.Contains(strings.Join(ctx.said, "\n"), "way home blocked") {
+		t.Fatalf("blocked home: broken=%v said=%v", broken, ctx.said)
+	}
+}
+
+func TestAutoTunnelUnreadableWayOutIsKept(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "autotunnel_trail.json")
+	if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, blocks := netherTunnelWorld(-4, 10, 60, 72, -4, 4)
+	at := NewAutoTunnel()
+	at.setConfigDir(dir)
+	m := NewManager(&fakeCtx{}, w, "", []Module{at})
+	_, _ = m.Command(".autotunnel start east 3")
+	driveTunnel(m, w, blocks, 1, 600)
+	if bad, err := os.ReadFile(path + ".bad"); err != nil || string(bad) != "{broken" {
+		t.Fatalf("damaged file not moved aside: %v", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("new way out not saved after moving the damaged one aside: %v", err)
+	}
+}
+
+func TestAutoTunnelNeverBreaksIntoRealLavaEvenIfApproved(t *testing.T) {
+	w, blocks := netherTunnelWorld(-4, 8, 60, 72, -4, 4)
+	blocks[protocol.BlockPos{2, 64, 0}] = "minecraft:lava"
+	ctx, at, m := debrisRun(t, w, "debris east 4")
+	at.plugOK[miner.Pos{X: 2, Y: 64}] = miner.Pos{X: 1, Y: 64} // a stale approval must not open the block
+	m.mu.Lock()
+	at.startBreakCell(ctx, w, authInput(w.Self.Pos, 1), miner.Pos{X: 1, Y: 64}, "minecraft:netherrack")
+	m.mu.Unlock()
+	if at.Enabled() || at.breaker.active || !strings.Contains(strings.Join(ctx.said, "\n"), "lava touches") {
+		t.Fatalf("started a break next to lava: said=%v", ctx.said)
+	}
+}
