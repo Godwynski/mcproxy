@@ -8,7 +8,7 @@ Walkable edit graph for `mcproxy` (`cmd/`, `internal/`, `scripts/`, `build.ps1`)
 |---|---|
 | **live** | Active production path. Implement and cite against these. |
 | **leftover** | Still present, no longer the primary path (e.g. glass X-ray code, root backup `.exe`s). Touch only if in scope. |
-| **ghost** | Named in historical docs (`PLAN.md`, `docs/rd/`) or unmounted stubs, not wired. Do not implement against these. |
+| **ghost** | Named in historical docs (`docs/archive/plan-2026-11.md`, `docs/rd/`) or unmounted stubs, not wired. Do not implement against these. |
 
 ## Name collisions (read before opening cards)
 

@@ -466,7 +466,6 @@ function openPalette() {
   palInput.focus();
 }
 function closePalette() { palette.hidden = true; palReturn?.focus?.(); }
-byId("open-palette")?.addEventListener("click", openPalette);
 palInput.addEventListener("input", () => { palIdx = 0; renderPalette(); });
 palInput.addEventListener("keydown", (e) => {
   if (e.key === "ArrowDown") { e.preventDefault(); palIdx = Math.min(palItems.length - 1, palIdx + 1); renderPalette(); }

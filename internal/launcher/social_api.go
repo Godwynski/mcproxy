@@ -20,6 +20,10 @@ type socialProvider interface {
 	SendChat(message string) error
 }
 
+type socialListsProvider interface {
+	SocialFriendsAndMutes() (friends []string, muted []string)
+}
+
 func (h *handler) socialRuntime(w http.ResponseWriter) (socialProvider, bool) {
 	p, ok := h.runtime.(socialProvider)
 	if !ok {
@@ -43,14 +47,28 @@ func (h *handler) socialPlayers(w http.ResponseWriter, _ *http.Request) {
 			online = append(online, rec)
 		}
 	}
+	var friends, muted []string
+	if lp, ok := p.(socialListsProvider); ok {
+		friends, muted = lp.SocialFriendsAndMutes()
+	}
+	if friends == nil {
+		friends = []string{}
+	}
+	if muted == nil {
+		muted = []string{}
+	}
 	writeJSON(w, http.StatusOK, struct {
 		Active  bool                  `json:"active"`
 		Online  []social.PlayerRecord `json:"online"`
 		Players []social.PlayerRecord `json:"players"`
+		Friends []string              `json:"friends"`
+		Muted   []string              `json:"muted"`
 	}{
 		Active:  active,
 		Online:  online,
 		Players: players,
+		Friends: friends,
+		Muted:   muted,
 	})
 }
 

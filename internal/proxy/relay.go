@@ -53,7 +53,8 @@ type Proxy struct {
 	waypoints *nav.WaypointStore
 	hacksPath string // hack module settings file; "" = don't persist
 	binds     *keybind.Store
-	walker    hack.Walker
+	walker            hack.Walker
+	emergencyShutdown func() // optional callback to gracefully shut down the proxy (e.g. AutoTotem pop-quit)
 	dataDir   string // base data directory for map tiles and exports
 	feed      feed   // proxy chat messages for the web UI
 
@@ -436,7 +437,17 @@ func (p *Proxy) LiveState() (hack.LiveState, error) {
 	if err != nil {
 		return hack.LiveState{}, err
 	}
-	return m.LiveState(), nil
+	st := m.LiveState()
+	if s := p.activeSession(); s != nil {
+		s.mu.Lock()
+		if s.cutArmed {
+			st.Cut = fmt.Sprintf("armed (+%dms)", s.cutDelay.Milliseconds())
+		} else if s.cutIdle > 0 {
+			st.Cut = fmt.Sprintf("idle (%ds)", int(s.cutIdle/time.Second))
+		}
+		s.mu.Unlock()
+	}
+	return st, nil
 }
 
 func (p *Proxy) Addr() net.Addr { return p.addr }
@@ -798,6 +809,11 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 		if mod, ok := s.hacks.Module("diamondminer"); ok {
 			if dm, ok := mod.(*hack.DiamondMiner); ok && p.walkerOrNil() != nil {
 				dm.SetWalker(p.walkerOrNil(), func(err error) { log.Warn("diamondminer device", "err", err) })
+			}
+		}
+		if mod, ok := s.hacks.Module("autototem"); ok {
+			if at, ok := mod.(*hack.AutoTotem); ok {
+				at.SetShutdown(p.emergencyShutdownFunc())
 			}
 		}
 		if mod, ok := s.hacks.Module("chestindex"); ok {

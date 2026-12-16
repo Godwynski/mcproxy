@@ -430,6 +430,26 @@ func (s *session) command(msg string) error {
 			return s.say("Private modules disabled: " + s.privateReason)
 		}
 		return s.setHUDLocked(!s.hudEnabled)
+	case ".daylight":
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.handleDaylightCommandLocked(args)
+	case ".weather":
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.handleWeatherCommandLocked(args)
+	case ".nightvision", ".nv":
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.handleNightVisionCommandLocked(args)
+	case ".coords", ".coordinates":
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.handleCoordsCommandLocked(args)
+	case ".profile":
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.handleProfileCommandLocked(args)
 	case ".pos":
 		s.mu.Lock()
 		defer s.mu.Unlock()

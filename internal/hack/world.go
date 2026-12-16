@@ -91,6 +91,8 @@ const (
 	slotBorrowAutoTunnel
 	slotBorrowAutoBuilder
 	slotBorrowAutoPlacer
+	slotBorrowSurface
+	slotBorrowVoidRescue
 )
 
 type breakOwner uint8
@@ -101,6 +103,7 @@ const (
 	breakOwnerMiner
 	breakOwnerAutoTunnel
 	breakOwnerAutoBuilder
+	breakOwnerSurface
 )
 
 type toolJob uint8
@@ -110,6 +113,7 @@ const (
 	toolJobVeinMiner
 	toolJobMiner
 	toolJobAutoTunnel
+	toolJobSurface
 )
 
 // Self is the local player's state, updated from both directions.
@@ -134,6 +138,7 @@ type Self struct {
 	OnGround  bool   // updated from PlayerAuthInput / MovePlayer; defaults true in NewWorld
 	Eating    bool   // true while AutoEat is temporarily holding food to eat
 	Dead      bool   // set by a death (health 0), cleared on respawn
+	Gliding   bool   // the server's elytra glide flag for the local player (SetActorData); survives a rejoin mid-glide
 
 	hasOnGround        bool
 	slotBorrows        slotBorrow // modules currently borrowing the hotbar slot temporarily
@@ -685,6 +690,11 @@ func (w *World) ObserveServer(pk packet.Packet) {
 	case *packet.SetActorData:
 		if e, ok := w.Entities[p.EntityRuntimeID]; ok {
 			applyEntityMeta(e, p.EntityMetadata)
+		}
+		if p.EntityRuntimeID == w.Self.RuntimeID {
+			if _, ok := p.EntityMetadata[protocol.EntityDataKeyFlags]; ok {
+				w.Self.Gliding = p.EntityMetadata.Flag(protocol.EntityDataKeyFlags, protocol.EntityDataFlagGliding)
+			}
 		}
 	case *packet.UpdateAttributes:
 		for _, a := range p.Attributes {

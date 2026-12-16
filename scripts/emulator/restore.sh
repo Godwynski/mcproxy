@@ -1,5 +1,5 @@
 #!/bin/sh
-# Undo the 2026-11-23 MuMu debloat. Run: sh emulator-restore.sh
+# Undo the 2026-11-23 MuMu debloat. Run: sh scripts/emulator/restore.sh
 A="adb -s 127.0.0.1:16416"
 $A shell cmd package install-existing com.mumu.store
 $A shell cmd package install-existing com.netease.mumu.cloner

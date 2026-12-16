@@ -23,12 +23,12 @@ Signing in and checking port availability before starting background goroutines 
 
 1. Parse CLI flags (`-config`, `-target`, `-launcher`, `-control`, `-mumu-*`, `-keybinds`, `-autoreconnect`) and initialize rotating `slog` + `LogBuffer` tee, and route fatal runtime crashes to `crash.log` beside the log file via `logging.CaptureCrashes` (`cmd/proxy/main.go:32-75`, `internal/logging/crash.go:18-34`).
 2. Load and validate `config.json` and select the active target (`cmd/proxy/main.go:77-90`, `internal/config/config.go:37-120`).
-3. Probe UDP4 listen port and TCP4 launcher port to fail fast on duplicate instances (`cmd/proxy/main.go:91-94`, `cmd/proxy/main.go:317-335`).
+3. Probe UDP4 listen port and TCP4 launcher port to fail fast on duplicate instances (`cmd/proxy/main.go:91-94`, `cmd/proxy/main.go:321-339`).
 4. Load or refresh Microsoft OAuth token from `token.json` (`cmd/proxy/main.go:96-105`, `internal/auth/token.go:20-38`).
 5. Resolve upstream `Target` or open `RealmDirectory` when `-launcher` is enabled (`cmd/proxy/main.go:107-128`).
 6. Open NetherNet (`nethernet.pem`) or RakNet listener (`cmd/proxy/main.go:137-150`) and attach `ProfileStore`, `WaypointStore`, `hacks.json`, `binds.json`, aliases, and auto-presets (`cmd/proxy/main.go:152-173`).
 7. Start optional `config.Watch` hot-reloader (`cmd/proxy/main.go:179-194`), Windows hotkey listener (`cmd/proxy/main.go:195-208`), `MuMu` walker (`cmd/proxy/main.go:209`), World Launcher + `BridgeWatchdog` (`cmd/proxy/main.go:211-258`), and `-control` endpoint (`cmd/proxy/main.go:259-272`).
-8. Block in `p.Serve()` until `SIGINT`/`SIGTERM` or `/api/shutdown`, log `shutdown signal received`, then run 5s graceful `Shutdown` (`cmd/proxy/main.go:273-295`). `scripts/start.ps1` launches the exe with `CREATE_BREAKAWAY_FROM_JOB` so closing the launching terminal/agent job does not kill it.
+8. Block in `p.Serve()` until `SIGINT`/`SIGTERM` or `/api/shutdown`, log `shutdown signal received`, then run 5s graceful `Shutdown` (`cmd/proxy/main.go:277-299`). `scripts/start.ps1` launches the exe with `CREATE_BREAKAWAY_FROM_JOB` so closing the launching terminal/agent job does not kill it.
 
 ## If you change this
 

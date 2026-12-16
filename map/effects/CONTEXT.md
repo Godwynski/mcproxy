@@ -23,7 +23,7 @@ Open the listed cards **before** editing an area. This file is a catalog, not a 
 | `internal/keybind/` or `internal/macro/` | [input-automation.md](../objects/modules/input-automation.md), [command-and-bind-dispatch.md](../processes/command-and-bind-dispatch.md), [world-launcher.md](../objects/surfaces/world-launcher.md) |
 | `internal/launcher/mumu*.go`, `bridge_health.go`, `cmd/mumu-relay/`, or `internal/udprelay/` | [mumu-bridge.md](../objects/relay/mumu-bridge.md), [mumu-bridge-launch.md](../processes/mumu-bridge-launch.md), [build-and-deploy.md](../processes/build-and-deploy.md) |
 | `internal/launcher/server.go` or `internal/launcher/web/*` | [world-launcher.md](../objects/surfaces/world-launcher.md), [module-catalog.md](../objects/surfaces/module-catalog.md) |
-| `build.ps1`, `firewall-setup.ps1`, or `scripts/{start,stop,*startup}.ps1` | [build-and-deploy.md](../processes/build-and-deploy.md) |
+| `build.ps1`, `scripts/firewall-setup.ps1`, or `scripts/{start,stop,*startup}.ps1` | [build-and-deploy.md](../processes/build-and-deploy.md) |
 
 ## Backward: External consumers pointing INTO this repo
 
@@ -31,7 +31,7 @@ Nothing inside the codebase references these; breaking their paths, ports, or sc
 
 | External consumer | What it depends on | Owning card |
 |---|---|---|
-| **Windows Firewall inbound rule** (`firewall-setup.ps1`) | Exact path `<repo>\proxy.exe` (moving/renaming breaks firewall allow) | [build-and-deploy.md](../processes/build-and-deploy.md) |
+| **Windows Firewall inbound rule** (`scripts/firewall-setup.ps1`) | Exact path `<repo>\proxy.exe` (moving/renaming breaks firewall allow) | [build-and-deploy.md](../processes/build-and-deploy.md) |
 | **Windows Startup folder shortcut** (`install-startup.ps1`) | Exact path `<repo>\scripts\start.ps1` and `<repo>\proxy.exe` | [build-and-deploy.md](../processes/build-and-deploy.md) |
 | **User app-data dir** (`%APPDATA%\mcproxy\`) | Persisted schemas for `nethernet.pem`, `profiles.json`, `waypoints.json`, `hacks.json`, `binds.json`, `autotunnel_trail_<target>.json` (AutoTunnel way out, `.autotunnel home`), `autobuild/structures/`, map PNG tiles, social logs | [config.md](../objects/relay/config.md), [hack-manager.md](../objects/modules/hack-manager.md), [navigation.md](../objects/world-view/navigation.md), [autobuilder.md](../objects/modules/autobuilder.md) |
 | **MuMu Player (Android)** (`127.0.0.1:16416`) | In-guest binary `/data/local/tmp/mumu-relay` (`linux/amd64`), saved Bedrock server entry `127.0.0.1:19135`, ADB reverse TCP `19135` | [mumu-bridge.md](../objects/relay/mumu-bridge.md) |

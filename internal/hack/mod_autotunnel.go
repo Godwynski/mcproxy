@@ -86,6 +86,7 @@ var tunnelPlaceBlocks = func() map[string]bool {
 type AutoTunnel struct {
 	*Base
 
+	mode         *EnumSetting
 	direction    *EnumSetting
 	length       *IntSetting
 	lavaMargin   *IntSetting
@@ -165,6 +166,7 @@ func NewAutoTunnel() *AutoTunnel {
 		"Safe 1x2 Nether auto-tunneler that avoids/detours around lava, fire, and gravel, bridges gaps, and spots Ancient Debris.")
 	return &AutoTunnel{
 		Base:            b,
+		mode:            b.Enum("mode", "Mode", "regular", "regular", "debris"),
 		direction:       b.Enum("direction", "Direction", "facing", "facing", "north", "south", "east", "west"),
 		length:          b.Int("length", "Length (0=endless)", 0, 0, 2000),
 		lavaMargin:      b.Int("lava_margin", "Lava Margin", 2, 1, 4),
@@ -359,7 +361,7 @@ func (m *AutoTunnel) syncWorldState(w *World) {
 }
 
 func (m *AutoTunnel) OnEnable(_ Ctx, w *World) error {
-	return m.resetRun(w, false)
+	return m.resetRun(w, m.mode != nil && m.mode.Value == "debris")
 }
 
 func (m *AutoTunnel) OnDisable(ctx Ctx, w *World) error {
@@ -442,7 +444,7 @@ func (m *AutoTunnel) releasePuppet(ctx Ctx, w *World) {
 }
 
 func (m *AutoTunnel) HandleCommand(ctx Ctx, w *World, _ string, args []string) error {
-	const usage = "Usage: .autotunnel start [debris] [facing|north|south|east|west] [length] | home | drop <item|slot>... | stop | status"
+	const usage = "Usage: .autotunnel start [regular|debris] [facing|north|south|east|west] [length] | home | drop <junk|item|slot>... | stop | status"
 	if len(args) == 0 {
 		if m.Enabled() {
 			return ctx.Say(m.statusLine(w))
@@ -461,12 +463,17 @@ func (m *AutoTunnel) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 	case "drop":
 		return m.dropItems(ctx, w, args[1:])
 	case "start":
-		debrisMode := false
+		debrisMode := len(args) == 1 && m.mode != nil && m.mode.Value == "debris"
+		sawMode := false
 		for _, a := range args[1:] {
 			low := strings.ToLower(a)
 			switch low {
 			case "debris":
 				debrisMode = true
+				sawMode = true
+			case "regular":
+				debrisMode = false
+				sawMode = true
 			case "facing", "north", "south", "east", "west":
 				if err := m.direction.Set(low); err != nil {
 					return ctx.Say("AutoTunnel: " + err.Error())
@@ -483,6 +490,13 @@ func (m *AutoTunnel) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 		}
 		if err := m.resetRun(w, debrisMode); err != nil {
 			return ctx.Say("AutoTunnel: " + err.Error())
+		}
+		if sawMode && m.mode != nil {
+			if debrisMode {
+				_ = m.mode.Set("debris")
+			} else {
+				_ = m.mode.Set("regular")
+			}
 		}
 		m.setEnabled(true)
 		m.syncWorldState(w)

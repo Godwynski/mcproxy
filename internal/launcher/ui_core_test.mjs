@@ -331,7 +331,7 @@ test("autotunnel command suggestions, subcommands, and palette validation", () =
   const subSug = core.suggest(".autotunnel ", hacks);
   assert.deepEqual(
     norm(subSug.map((s) => s.label)),
-    [".autotunnel start", ".autotunnel stop", ".autotunnel status"]
+    [".autotunnel start", ".autotunnel home", ".autotunnel drop", ".autotunnel stop", ".autotunnel status"]
   );
 
   const filteredSub = core.suggest(".autotunnel st", hacks);
@@ -480,12 +480,12 @@ test("quickChips lists on modules first, then pinned off ones, without duplicate
 });
 
 test("normalizeLayout repairs saved layouts and keeps three distinct views", () => {
-  assert.deepEqual(norm(core.normalizeLayout(null)), { count: 2, views: ["map", "mods", "play"], sizes: [1, 1, 1], focus: 1 });
+  assert.deepEqual(norm(core.normalizeLayout(null)), { count: 2, views: ["play", "mods", "map"], sizes: [1, 1, 1], focus: 0 });
   const fixed = core.normalizeLayout({ count: 9, views: ["mods", "mods", "bogus", "autobuild"], sizes: [0, -1, 99], focus: 7 });
   assert.equal(fixed.count, 2);
-  assert.deepEqual(norm(fixed.views), ["mods", "autobuild", "map"]);
+  assert.deepEqual(norm(fixed.views), ["mods", "autobuild", "play"]);
   assert.deepEqual(norm(fixed.sizes), [1, 1, 5]);
-  assert.equal(fixed.focus, 1);
+  assert.equal(fixed.focus, 0);
   assert.equal(core.normalizeLayout({ count: 1 }).focus, 0);
   assert.equal(core.normalizeLayout({ count: 3, focus: 2 }).focus, 2);
 });
@@ -539,4 +539,19 @@ test("moreSectionsFor shows the whole tab group and falls back to the first tab"
   assert.deepEqual(norm(core.moreSectionsFor(groups, "gone")), ["sec-chat"]);
   assert.deepEqual(norm(core.moreSectionsFor([], "sec-chat")), []);
   assert.deepEqual(norm(core.moreSectionsFor(null, "x")), []);
+});
+
+
+test("xrayMode distinguishes search, storage/custom, ores, and off", () => {
+  assert.equal(core.xrayMode("Off (All ores, Wireframe Outlines)"), "off");
+  assert.equal(core.xrayMode("On (All ores, Wireframe Outlines)"), "ores");
+  assert.equal(core.xrayMode("On (Custom, Wireframe Outlines)"), "storage");
+  assert.equal(core.xrayMode("On (Search: ancient_debris, Wireframe Outlines)"), "search");
+});
+
+test("suggest includes newly exposed world, nav, and automation commands", () => {
+  for (const cmd of [".daylight", ".weather", ".nightvision", ".coords", ".profile", ".goto", ".nudge", ".blockesp", ".vein", ".chop", ".build", ".unmute"]) {
+    const hits = core.suggest(cmd, []);
+    assert.ok(hits.some((h) => h.label.startsWith(cmd)), `expected ${cmd} in suggest()`);
+  }
 });

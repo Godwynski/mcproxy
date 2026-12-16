@@ -8,11 +8,19 @@ package hack
 // For stone: the fastest pick by real break time on deepslate, preferring a pick without Fortune on a
 // tie so the Fortune pick's durability is saved for ore.
 func minerPickFor(w *World, forOre, preferFortune bool, minDurability int) (int, bool) {
-	return minerPickIn(w, 0, 9, forOre, preferFortune, minDurability)
+	return minerPickInWith(w, 0, 9, forOre, preferFortune, false, minDurability)
+}
+
+func minerPickForWith(w *World, forOre, preferFortune, preferSilk bool, minDurability int) (int, bool) {
+	return minerPickInWith(w, 0, 9, forOre, preferFortune, preferSilk, minDurability)
 }
 
 // minerPickIn is minerPickFor over inventory slots [lo, hi).
 func minerPickIn(w *World, lo, hi int, forOre, preferFortune bool, minDurability int) (int, bool) {
+	return minerPickInWith(w, lo, hi, forOre, preferFortune, false, minDurability)
+}
+
+func minerPickInWith(w *World, lo, hi int, forOre, preferFortune, preferSilk bool, minDurability int) (int, bool) {
 	if w == nil {
 		return -1, false
 	}
@@ -45,15 +53,23 @@ func minerPickIn(w *World, lo, hi int, forOre, preferFortune bool, minDurability
 			if tier < minPickaxeTier("diamond_ore") {
 				continue
 			}
-			notSilk := 1
-			if ench[enchantSilkTouch] > 0 {
-				notSilk = 0
+			if preferSilk {
+				silk := 0
+				if ench[enchantSilkTouch] > 0 {
+					silk = 1
+				}
+				sc = score{silk, tier, int(ench[enchantEfficiency]), -int(ench[enchantFortune]), held}
+			} else {
+				notSilk := 1
+				if ench[enchantSilkTouch] > 0 {
+					notSilk = 0
+				}
+				fortune := 0
+				if preferFortune {
+					fortune = int(ench[enchantFortune])
+				}
+				sc = score{notSilk, fortune, tier, int(ench[enchantEfficiency]), held}
 			}
-			fortune := 0
-			if preferFortune {
-				fortune = int(ench[enchantFortune])
-			}
-			sc = score{notSilk, fortune, tier, int(ench[enchantEfficiency]), held}
 		} else {
 			ticks, ok := breakTicksFor(w, "minecraft:deepslate", it)
 			if !ok {

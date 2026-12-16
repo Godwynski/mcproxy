@@ -53,6 +53,48 @@ try {
         if ($LASTEXITCODE -ne 0) {
             Fail "go test failed with exit code $LASTEXITCODE"
         }
+
+        $node = Get-Command node -ErrorAction SilentlyContinue
+        if ($node) {
+            Write-Host 'Running launcher UI tests (node --test internal/launcher/*.mjs)'
+            & $node.Source --test (Get-ChildItem -Path (Join-Path $root 'internal\launcher') -Filter '*.mjs' | ForEach-Object FullName)
+            if ($LASTEXITCODE -ne 0) {
+                Fail "launcher UI tests failed with exit code $LASTEXITCODE"
+            }
+        } else {
+            Write-Warning 'node not found: launcher UI tests skipped.'
+        }
+    }
+
+    # Workspace rules (docs/CONVENTIONS.md): same gate as .githooks/pre-commit, fails the build on errors.
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if ($py) {
+        Write-Host 'Checking workspace rules (scripts/check.py)...'
+        if (-not $SkipTests) {
+            # unittest reports on stderr; PS 5.1 turns that into fatal errors under 'Stop'.
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            $out = & $py.Source -I (Join-Path $root 'scripts\test_check.py') 2>&1 | ForEach-Object { "$_" }
+            $testExit = $LASTEXITCODE
+            $ErrorActionPreference = $prevEap
+            if ($testExit -ne 0) {
+                $out | Write-Host
+                Fail 'scripts/test_check.py failed'
+            }
+            Write-Host 'scripts/test_check.py OK'
+        }
+        & $py.Source -I (Join-Path $root 'scripts\check.py')
+        if ($LASTEXITCODE -ne 0) {
+            Fail 'workspace rules failed: fix the errors above (docs/CONVENTIONS.md)'
+        }
+    }
+    # Install the shared commit gate for every agent that builds here.
+    if ((Get-Command git -ErrorAction SilentlyContinue) -and (Test-Path (Join-Path $root '.git'))) {
+        $hooksPath = (& git config core.hooksPath 2>$null)
+        if ($hooksPath -ne '.githooks') {
+            & git config core.hooksPath .githooks
+            Write-Host 'Installed git hooks: core.hooksPath = .githooks'
+        }
     }
 
     # System map self-heal: never fails the build, only warns (see map/CONTEXT.md, Healing).

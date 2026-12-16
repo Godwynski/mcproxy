@@ -55,8 +55,9 @@ type puppetBody struct {
 
 // puppetInput is one tick of movement input in world space.
 type puppetInput struct {
-	accel mgl32.Vec2 // requested horizontal acceleration (x, z), clamped to the available accel
-	jump  bool
+	accel  mgl32.Vec2 // requested horizontal acceleration (x, z), clamped to the available accel
+	jump   bool
+	swimUp bool
 }
 
 type solidFunc func(x, y, z int32) bool
@@ -64,7 +65,12 @@ type solidFunc func(x, y, z int32) bool
 // step advances the body one tick (vanilla order: jump, accelerate, collide-move, gravity/friction)
 // and reports horizontal collision and whether it jumped.
 func (b *puppetBody) step(in puppetInput, speed float32, solid solidFunc) (horizColl, jumped bool) {
-	if in.jump && b.onGround {
+	if in.swimUp {
+		b.vel[1] += 0.04
+		if b.vel[1] > 0.14 {
+			b.vel[1] = 0.14
+		}
+	} else if in.jump && b.onGround {
 		b.vel[1] = puppetJumpVel
 		jumped = true
 	}
@@ -95,12 +101,18 @@ func (b *puppetBody) step(in puppetInput, speed float32, solid solidFunc) (horiz
 	}
 
 	fric := float32(puppetAirFric)
-	if b.onGround {
+	if in.swimUp {
+		fric = 0.8
+	} else if b.onGround {
 		fric = puppetGroundFric
 	}
 	b.vel[0] *= fric
 	b.vel[2] *= fric
-	b.vel[1] = (b.vel[1] - puppetGravity) * puppetDrag
+	if in.swimUp {
+		b.vel[1] = (b.vel[1] - 0.02) * 0.8
+	} else {
+		b.vel[1] = (b.vel[1] - puppetGravity) * puppetDrag
+	}
 	for i := 0; i < 3; i += 2 {
 		if b.vel[i] > -puppetMinVel && b.vel[i] < puppetMinVel {
 			b.vel[i] = 0
@@ -199,16 +211,18 @@ func worldSolid(w *World) solidFunc {
 type puppetGoal struct {
 	active bool
 	target mgl32.Vec2 // world x, z to reach
-	stop   bool       // arrive and stop at target (else keep cruising through it)
-	jump   bool       // jump when blocked / at the ledge (Up steps)
-	look   protocol.Optional[mgl32.Vec3]
+	stop    bool // arrive and stop at target (else keep cruising through it)
+	jump    bool // jump when blocked / at the ledge (Up steps)
+	jumpNow bool // jump immediately when grounded (e.g. pillaring / towering up)
+	swimUp  bool // swim upward in water
+	look    protocol.Optional[mgl32.Vec3]
 }
 
 // steer turns a goal into world acceleration: aim for a velocity toward the target that can still
 // brake in time, and request exactly the change needed (clamped by the body to what physics allows).
 func (b *puppetBody) steer(g puppetGoal, speed float32) puppetInput {
 	if !g.active {
-		return puppetInput{accel: mgl32.Vec2{-b.vel[0], -b.vel[2]}}
+		return puppetInput{accel: mgl32.Vec2{-b.vel[0], -b.vel[2]}, jump: g.jumpNow, swimUp: g.swimUp}
 	}
 	pos := mgl32.Vec2{b.feet[0], b.feet[2]}
 	to := g.target.Sub(pos)
@@ -235,7 +249,7 @@ func (b *puppetBody) steer(g puppetGoal, speed float32) puppetInput {
 		need = mgl32.Vec2{-b.vel[0], -b.vel[2]}
 	}
 	// Step-ups: walk into the block, then jump (vanilla; the server simulates the same collision).
-	return puppetInput{accel: need, jump: g.jump && b.blocked}
+	return puppetInput{accel: need, jump: g.jumpNow || (g.jump && b.blocked), swimUp: g.swimUp}
 }
 
 // puppetCmd is one simulated tick, kept so the puppet can replay after a server correction.
@@ -399,6 +413,10 @@ func (pp *puppet) apply(ctx Ctx, w *World, p *packet.PlayerAuthInput, g puppetGo
 	}
 	if jumped {
 		flags.Set(packet.InputFlagStartJumping)
+		flags.Set(packet.InputFlagJumping)
+		flags.Set(packet.InputFlagWantUp)
+		flags.Set(packet.InputFlagJumpDown)
+	} else if in.swimUp {
 		flags.Set(packet.InputFlagJumping)
 		flags.Set(packet.InputFlagWantUp)
 		flags.Set(packet.InputFlagJumpDown)

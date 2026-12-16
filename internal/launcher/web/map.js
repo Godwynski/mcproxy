@@ -753,6 +753,11 @@
       }
       if (addCenterBtn) addCenterBtn.disabled = !meta.target_id;
       if (miniWpHereBtn) miniWpHereBtn.disabled = !meta.target_id;
+      const beaconsBtn = document.getElementById("wp-beacons");
+      if (beaconsBtn) {
+        beaconsBtn.setAttribute("aria-pressed", String(Boolean(meta.beacons)));
+        beaconsBtn.classList.toggle("primary", Boolean(meta.beacons));
+      }
       updateReadouts(meta);
       if (wantVitals) updateMiniVitals(live);
       if (isMapViewActive()) renderWaypointList(meta);
@@ -1121,6 +1126,81 @@
     else openAdd(miniSurface, miniSurface.size / 2, miniSurface.size / 2);
   });
   miniFullBtn?.addEventListener("click", () => window.showView?.("map"));
+
+  // ---- Waypoint Beacons & Import ----
+  const wpBeaconsBtn = document.getElementById("wp-beacons");
+  wpBeaconsBtn?.addEventListener("click", () => {
+    const next = wpBeaconsBtn.getAttribute("aria-pressed") !== "true";
+    window.runCommand?.(".wp beacons " + (next ? "on" : "off"));
+    setTimeout(refreshActiveMaps, 300);
+  });
+  const wpImportBtn = document.getElementById("wp-import-btn");
+  const wpImportForm = document.getElementById("wp-import-form");
+  const wpImportFile = document.getElementById("wp-import-file");
+  wpImportBtn?.addEventListener("click", () => {
+    if (!wpImportForm) return;
+    wpImportForm.hidden = !wpImportForm.hidden;
+    if (!wpImportForm.hidden) wpImportFile?.focus();
+  });
+  document.getElementById("wp-import-cancel")?.addEventListener("click", () => { if (wpImportForm) wpImportForm.hidden = true; });
+  wpImportForm?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const f = wpImportFile?.value.trim();
+    if (!f) return;
+    window.runCommand?.(".wp import " + f);
+    wpImportForm.hidden = true;
+    setTimeout(refreshActiveMaps, 400);
+  });
+
+  // ---- Chest Search (/api/chests) ----
+  const chestForm = document.getElementById("chest-search-form");
+  const chestInput = document.getElementById("chest-search-input");
+  const chestStatus = document.getElementById("chest-search-status");
+  const chestList = document.getElementById("chest-search-list");
+  chestForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const q = chestInput?.value.trim() || "";
+    if (!q) {
+      if (chestStatus) chestStatus.textContent = "Enter an item name to search.";
+      chestList?.replaceChildren();
+      return;
+    }
+    if (chestStatus) chestStatus.textContent = "Searching chests…";
+    try {
+      const data = await request("/api/chests?q=" + encodeURIComponent(q));
+      const rows = data.containers || [];
+      if (chestStatus) {
+        chestStatus.textContent = rows.length
+          ? `${data.total_count} match${data.total_count === 1 ? "" : "es"} in ${rows.length} container${rows.length === 1 ? "" : "s"}.`
+          : `No indexed chests contain “${q}”.`;
+      }
+      chestList?.replaceChildren(...rows.slice(0, 30).map((c) => {
+        const li = el("li");
+        const coords = `${c.x}, ${c.y}, ${c.z}`;
+        const itemsText = (c.items || []).map((it) => `${itemLabel(it.name)} ×${it.count}`).join(", ");
+        li.append(
+          el("span", "name mono", `${coords} (${dimName(c.dimension)})`),
+          el("span", "muted small", itemsText || `×${c.count}`),
+        );
+        const end = el("span", "end");
+        if (fullSurface) {
+          const show = el("button", "btn sm", "Show");
+          show.type = "button";
+          show.addEventListener("click", () => panSurfaceTo(fullSurface, c.x, c.z));
+          end.append(show);
+          const wp = el("button", "btn sm", "+ WP");
+          wp.type = "button";
+          wp.addEventListener("click", () => openAddAtWorld(fullSurface, c.x, c.z, c.y, `Chest: ${q}`));
+          end.append(wp);
+        }
+        li.append(end);
+        return li;
+      }));
+    } catch (err) {
+      if (chestStatus) chestStatus.textContent = err.message;
+      chestList?.replaceChildren();
+    }
+  });
 
   function syncPolling() {
     if (shouldPoll()) {

@@ -3,7 +3,7 @@ type: object
 cluster: modules
 universe: live
 status: verified
-verified_date: 2026-12-14
+verified_date: 2026-12-16
 entity: internal/hack/mod_diamondminer.go
 description: Autonomous diamond/ore mining state machine backed by the internal/miner A* pathfinder and chunk grid
 ---
@@ -18,13 +18,13 @@ Keeping `internal/miner` a pure, protocol-free A* planner over a `Grid` interfac
 
 ## Shape
 
-- Pure planner (`internal/miner`): `Grid` interface, `Pos`, `Options` (default `MaxExpansions: 20000`, `HeuristicWeight: 1.5`, optional `Unsafe` hazard bypass and `ReachBelow` reach-under ceiling goals), `Plan` -> `[]Step{Feet, Kind, Dig, Dir}`, plus `index.go` ore index (`MaxY`, `MinY`, `ForEach`, `Nearest`) and `planner_recovery.go`.
+- Pure planner (`internal/miner`): `Grid` interface, `Pos`, `Options` (default `MaxExpansions: 20000`, `HeuristicWeight: 1.5`, optional `Unsafe` hazard bypass, `CoveredTunnel` + `Walked` enclosed 1×2 tunnel-only mode avoiding caves and overhead lava, and `ReachBelow` reach-under ceiling goals), `Plan` -> `[]Step{Feet, Kind, Dig, Dir}`, plus `index.go` ore index (`MaxY`, `MinY`, `ForEach`, `Nearest`) and `planner_recovery.go`.
 - Strategy simulator (`internal/miner/sim`, **leftover**: only `cmd/minerbench` imports it): seeded synthetic block worlds that benchmark mining strategies offline via `sim.RunWithConfig` (`internal/miner/sim/world.go:1`, `internal/miner/sim/sim.go:153`). Not on the live mining path.
-- Live state machine (`mod_diamondminer*.go`): states `halted`, `paused`, `retreat`, `return`, `mining`, `explore`, `probing`; watchdog replans after `80` ticks (`4s`) without progress (`5` consecutive fails halt diamond mining, `20` for area mining); skips failed targets for `1200` ticks (`60s`); optional `ignoreFullInv` and `unsafe` settings.
+- Live state machine (`mod_diamondminer*.go`): states `halted`, `paused`, `retreat`, `return`, `mining`, `explore`, `probing`; watchdog replans after `80` ticks (`4s`) without progress (`5` consecutive fails halt diamond mining, `20` for area mining); skips failed targets for `1200` ticks (`60s`); optional `tunnelOnly` (covered 1×2 tunnels, no caves, lateral/vertical cave bypass), `confirmOre` (server-confirmed ore breaks with retry + pickup window), `keepRunning` (auto-recover on watchdog/plan failures instead of halting), `foodReserve`, `quitOnStop` (disconnect on low food, low pick/armour durability, or safety halt), `leaveOnTotem` (disconnect on `ActorEventTalismanActivate`), `ignoreFullInv`, and `unsafe` settings.
 - Area mining (`mod_diamondminer_area.go`, `.miner area ...`): two tapped corners (captured read-only through the Manager's `passiveClientObserver` hook while the miner is off), typed or here-based `pos1`/`pos2`, or `.miner area chunk` define a box of up to `100,000` cells; `.miner area start [mode]` supports five methods (`top`, `side`, `nearest`, `bottom`, `perimeter`, persisted via `areaMode`) plus `.miner area unsafe [on|off]`, always ignores full inventory, equips hotbar shovels/axes for non-stone blocks, uses `ReachBelow: 4` and a clean retry sweep pass before halting. Rescans every `600` ticks; halts with a count of what it left (unsafe, unreachable, unloaded). Live status is surfaced via `LiveState.Area`/`AreaActive` and the World Launcher Play cockpit's Area Mine row.
 - Sub-files: `keys.go` (MuMu walker), `yaw.go` (steering), `threat.go` (hostiles/hazards), `tools.go` & `supplies.go` (pickaxe/torches/food), `supervisor.go` (multi-phase orchestration), `probe.go` & `selftest.go` (diagnostics).
 
-Citations: `internal/miner/planner.go:5-78`, `internal/miner/grid.go:6`, `internal/miner/grid.go:105`, `internal/hack/mod_diamondminer.go:20-75`, `internal/hack/mod_diamondminer.go:134`.
+Citations: `internal/miner/planner.go:5-78`, `internal/miner/grid.go:6`, `internal/miner/grid.go:105`, `internal/hack/mod_diamondminer.go:20-75`, `internal/hack/mod_diamondminer.go:152`.
 
 ## Connected to
 

@@ -291,11 +291,11 @@ func (m *DiamondMiner) areaCommand(ctx Ctx, w *World, args []string) error {
 		return ctx.Say(fmt.Sprintf("Area method set to %s (%s).", mode, areaModeLabel(mode)))
 	case "unsafe":
 		if len(args) < 2 {
-			m.unsafeMode.Value = !m.unsafeMode.Value
-		} else if err := m.unsafeMode.Set(args[1]); err != nil {
+			m.areaUnsafe.Value = !m.areaUnsafe.Value
+		} else if err := m.areaUnsafe.Set(args[1]); err != nil {
 			return ctx.Say("Usage: .miner area unsafe [on|off]")
 		}
-		if m.unsafeMode.Value {
+		if m.areaUnsafe.Value {
 			clear(m.targetFails)
 			clear(m.skipCells)
 			a.tries = map[miner.Pos]int{}

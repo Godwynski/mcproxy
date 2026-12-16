@@ -132,7 +132,7 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 			ID:              "xray",
 			Name:            "X-ray",
 			Category:        "Visibility",
-			Description:     "Highlights selected ores by replacing filler blocks with glass. " + xray.MiningLimitationNote,
+			Description:     "Draws color-coded 3D wireframe outlines around ores, chests, or any searched block. " + xray.MiningLimitationNote,
 			State:           "Off (Preset: " + presetLabel(preset) + ")",
 			Available:       hasTarget,
 			Reason:          targetReason,
@@ -150,7 +150,7 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 			Reason:          targetReason,
 			Favorite:        fav("daylight"),
 			ProxyControlled: true,
-			Command:         ".mods",
+			Command:         ".daylight",
 		},
 		{
 			ID:              "clear_weather",
@@ -162,7 +162,7 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 			Reason:          targetReason,
 			Favorite:        fav("clear_weather"),
 			ProxyControlled: true,
-			Command:         ".mods",
+			Command:         ".weather",
 		},
 		{
 			ID:              "night_vision",
@@ -174,7 +174,7 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 			Reason:          targetReason,
 			Favorite:        fav("night_vision"),
 			ProxyControlled: true,
-			Command:         ".mods",
+			Command:         ".nightvision",
 		},
 		{
 			ID:              "coordinates",
@@ -186,7 +186,7 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 			Reason:          targetReason,
 			Favorite:        fav("coordinates"),
 			ProxyControlled: true,
-			Command:         ".mods",
+			Command:         ".coords",
 		},
 		{
 			ID:              "hud",

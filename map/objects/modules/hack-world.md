@@ -3,7 +3,7 @@ type: object
 cluster: modules
 universe: live
 status: verified
-verified_date: 2026-12-14
+verified_date: 2026-12-16
 entity: internal/hack/world.go
 description: Live packet-tracked mirror of player state, entities, inventory, containers, and cooperative slot/break locks
 ---
@@ -18,12 +18,12 @@ Every module needs consistent player coordinates, health, entity positions, and 
 
 ## Shape
 
-- `Self`: `Pos` (eye pos), `Yaw`/`Pitch`, `Tick`, `Health`, `Hunger`, `MoveSpeed`, `Dimension`, `HeldSlot`, `OnGround`, `Dead`, plus cooperative bitmasks `slotBorrows` (including `slotBorrowAutoPlacer`), `activeBreaks`, `toolJobs`.
+- `Self`: `Pos` (eye pos), `Yaw`/`Pitch`, `Tick`, `Health`, `Hunger`, `MoveSpeed`, `Dimension`, `HeldSlot`, `OnGround`, `Dead`, `Gliding` (server glide flag from `SetActorData`, used by `VoidRescue`), plus cooperative bitmasks `slotBorrows` (including `slotBorrowAutoPlacer`, `slotBorrowVoidRescue`), `activeBreaks`, `toolJobs`.
 - `Entity`: `RuntimeID`, `UniqueID`, `Type`, `Name`, `Pos`, `Health`, `Width`/`Height`/`Scale`, `IsPlayer`, `IsHostile()` (zombified piglins treated as neutral), `IsItem()`, `IsLiving()`.
 - Inventory & containers: `world_inventory.go` (optimistic zero-delay client `ItemStackRequest`/`ItemStackResponse` tracking with rollback) + `invscreen.go` (the shared inventory screen and the router for answers to modules' own requests; `World.applyStackSlots` copies accepted stack IDs back) + `containers.go` + `world_actions.go` handle `ItemStackRequest` / `InventoryTransaction` swaps and container indexing.
 - Live snapshot: `livestate.go` exports `LiveState` (including `Area`/`AreaActive` and `Placer`/`PlacerActive`) for World Launcher's `/api/live` HUD.
 
-Citations: `internal/hack/world.go:16-34`, `internal/hack/world.go:82-140`, `internal/hack/world.go:233`, `internal/hack/livestate.go`, `internal/hack/world_actions.go`, `internal/hack/invscreen.go`.
+Citations: `internal/hack/world.go:16-34`, `internal/hack/world.go:82-142`, `internal/hack/world.go:238`, `internal/hack/livestate.go`, `internal/hack/world_actions.go`, `internal/hack/invscreen.go`.
 
 ## Connected to
 

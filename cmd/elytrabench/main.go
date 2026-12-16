@@ -6,6 +6,7 @@
 //
 //	python scripts/bds_console.py &   # local BDS with a console port
 //	go run ./cmd/elytrabench
+//	go run ./cmd/elytrabench -mode rescue   # hack.VoidRescue's glide + rocket climb (see rescue.go)
 package main
 
 import (
@@ -44,11 +45,19 @@ type state struct {
 	corrections int
 	lastCorr    *packet.CorrectPlayerMovePrediction
 	teleport    *mgl32.Vec3
+	hotbar0     protocol.ItemInstance // inventory slot 0, for -mode rescue
+	gliding     bool                  // server's glide flag for this player
+	glideFlips  []string
 }
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:19132", "BDS address (NetherNet)")
 	logPath := flag.String("console-log", "bds/console.log", "BDS console log (for /querytarget)")
+	mode := flag.String("mode", "drift", "drift: position-spoof phases; rescue: VoidRescue's glide + rockets climb")
+	use := flag.String("use", "auth", "rescue: send the rocket in PlayerAuthInput (auth) or as an InventoryTransaction (tx)")
+	pitch := flag.Float64("pitch", -80, "rescue: look pitch while boosting (negative = up)")
+	face := flag.Int("face", -1, "rescue: BlockFace of the air click (a real client sends -1)")
+	runs := flag.String("runs", "control,rockets", "rescue: comma-separated runs in order (control, rockets)")
 	flag.Parse()
 
 	src, err := auth.TokenSource("token.json", os.Stdout)
@@ -90,6 +99,24 @@ func main() {
 					pos := p.Position
 					st.teleport = &pos
 				}
+			case *packet.SetActorData:
+				if p.EntityRuntimeID == gd.EntityRuntimeID {
+					if _, ok := p.EntityMetadata[protocol.EntityDataKeyFlags]; ok {
+						g := p.EntityMetadata.Flag(protocol.EntityDataKeyFlags, protocol.EntityDataFlagGliding)
+						if g != st.gliding {
+							st.glideFlips = append(st.glideFlips, fmt.Sprintf("%s@tick%d", map[bool]string{true: "glide-on", false: "glide-off"}[g], p.Tick))
+						}
+						st.gliding = g
+					}
+				}
+			case *packet.InventoryContent:
+				if p.WindowID == protocol.WindowIDInventory && len(p.Content) > 0 {
+					st.hotbar0 = p.Content[0]
+				}
+			case *packet.InventorySlot:
+				if p.WindowID == protocol.WindowIDInventory && p.Slot == 0 {
+					st.hotbar0 = p.NewItem
+				}
 			}
 			st.mu.Unlock()
 		}
@@ -98,6 +125,11 @@ func main() {
 	console(fmt.Sprintf("gamemode survival %q", name),
 		fmt.Sprintf("replaceitem entity %q slot.armor.chest 0 elytra", name),
 		fmt.Sprintf("effect %q resistance 9999 255 true", name))
+
+	if *mode == "rescue" {
+		runRescue(conn, st, gd.EntityRuntimeID, name, *logPath, *use, float32(*pitch), int32(*face), rescueRuns(*runs))
+		return
+	}
 
 	phases := []phase{
 		{"hover, not gliding", false, mgl32.Vec3{}, 60},
@@ -224,4 +256,13 @@ func parseTarget(logTail []byte) (mgl32.Vec3, bool) {
 	}
 	p := out[0].Position
 	return mgl32.Vec3{float32(p.X), float32(p.Y), float32(p.Z)}, true
+}
+
+// rescueRuns turns "control,rockets" into the per-run rocket switch for runRescue.
+func rescueRuns(spec string) []bool {
+	var out []bool
+	for _, r := range strings.Split(spec, ",") {
+		out = append(out, strings.TrimSpace(r) == "rockets")
+	}
+	return out
 }

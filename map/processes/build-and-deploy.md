@@ -1,7 +1,7 @@
 ---
 type: process
 status: verified
-verified_date: 2026-12-07
+verified_date: 2026-12-16
 description: Vetting, testing, building proxy.exe and linux/amd64 mumu-relay atomically, and managing background startup
 consumes: [../objects/relay/proxy.md, ../objects/relay/mumu-bridge.md, ../objects/surfaces/world-launcher.md]
 produces: [../objects/relay/proxy.md, ../objects/relay/mumu-bridge.md]
@@ -17,21 +17,22 @@ Invoked via `.\build.ps1` (optional `-SkipTests`, `-Restart`, `-Version`). Verif
 
 ## Why this shape
 
-Windows Firewall rules added by `firewall-setup.ps1` and Startup shortcuts created by `scripts/install-startup.ps1` bind to the exact `proxy.exe` path. Swapping `proxy.exe` in place (with `proxy.prev.exe` rollback on error) avoids re-triggering UAC firewall prompts on every rebuild.
+Windows Firewall rules added by `scripts/firewall-setup.ps1` and Startup shortcuts created by `scripts/install-startup.ps1` bind to the exact `proxy.exe` path. Swapping `proxy.exe` in place (with `proxy.prev.exe` rollback on error) avoids re-triggering UAC firewall prompts on every rebuild.
 
 ## Steps
 
-1. Unless `-SkipTests`, run `go vet ./...` and `go test ./... -count=1` (`build.ps1:44-56`).
-1b. Run `map/_tools/heal.py` (System map self-heal); a non-zero exit only warns, never fails the build (`build.ps1:58-71`).
-2. Stamp `mcproxy/internal/version` (`Version`, `Commit`, `BuildDate`) via `-ldflags` and build `proxy.exe.tmp` from `./cmd/proxy` (`build.ps1:73-109`).
-3. Detect running/locked `proxy.exe`; fail cleanly unless `-Restart` is set, in which case run `scripts\stop.ps1` and wait up to 10s for unlock (`build.ps1:111-135`).
-4. Move `proxy.exe` -> `proxy.prev.exe` and `proxy.exe.tmp` -> `proxy.exe`, rolling back on failure (`build.ps1:137-155`).
-5. Cross-build `./cmd/mumu-relay` with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` and move into `mumu-relay` (`build.ps1:157-184`).
-6. If `-Restart`, invoke `scripts\start.ps1`, which refuses duplicate instances, starts `proxy.exe` in a hidden console with `CREATE_BREAKAWAY_FROM_JOB` (so it outlives the terminal/agent job that launched it) and `-launcher 127.0.0.1:8787`, and polls `http://127.0.0.1:8787/` until ready (`build.ps1:186-193`, `scripts/start.ps1:16-149`).
+1. Unless `-SkipTests`, run `go vet ./...`, `go test ./... -count=1` and the launcher UI tests `node --test internal/launcher/*.mjs` (`build.ps1:44-67`).
+1a. Run `scripts/test_check.py` (unless `-SkipTests`) and `scripts/check.py` workspace rules (fails the build on errors), then set `core.hooksPath` to `.githooks` so `.githooks/pre-commit` gates every commit (`build.ps1:69-98`).
+1b. Run `map/_tools/heal.py` (System map self-heal); a non-zero exit only warns, never fails the build (`build.ps1:100-113`).
+2. Stamp `mcproxy/internal/version` (`Version`, `Commit`, `BuildDate`) via `-ldflags` and build `proxy.exe.tmp` from `./cmd/proxy` (`build.ps1:115-151`).
+3. Detect running/locked `proxy.exe`; fail cleanly unless `-Restart` is set, in which case run `scripts\stop.ps1` and wait up to 10s for unlock (`build.ps1:153-177`).
+4. Move `proxy.exe` -> `proxy.prev.exe` and `proxy.exe.tmp` -> `proxy.exe`, rolling back on failure (`build.ps1:179-197`).
+5. Cross-build `./cmd/mumu-relay` with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` and move into `mumu-relay` (`build.ps1:199-226`).
+6. If `-Restart`, invoke `scripts\start.ps1`, which refuses duplicate instances, starts `proxy.exe` in a hidden console with `CREATE_BREAKAWAY_FROM_JOB` (so it outlives the terminal/agent job that launched it) and `-launcher 127.0.0.1:8787`, and polls `http://127.0.0.1:8787/` until ready (`build.ps1:228-235`, `scripts/start.ps1:16-149`).
 
 ## If you change this
 
-- **Hits:** `build.ps1`, `scripts/start.ps1`, `scripts/stop.ps1`, `scripts/install-startup.ps1`, `firewall-setup.ps1`, `internal/version/version.go`, `map/_tools/heal.py` (healer step)
+- **Hits:** `build.ps1`, `scripts/check.py`, `.githooks/pre-commit`, `scripts/start.ps1`, `scripts/stop.ps1`, `scripts/install-startup.ps1`, `scripts/firewall-setup.ps1`, `internal/version/version.go`, `map/_tools/heal.py` (healer step)
 - **Does not hit:** runtime Go packages (`internal/proxy/`, `internal/hack/`, etc.)
 
 ## Surfaces
@@ -41,9 +42,9 @@ Windows Firewall rules added by `firewall-setup.ps1` and Startup shortcuts creat
 | `proxy.exe` & `proxy.prev.exe` (repo root) | stable binary path referenced by Windows Firewall and Startup shortcut |
 | `mumu-relay` (repo root) | Linux/amd64 static binary pushed to MuMu by `PrepareRealm` |
 | Windows Startup folder (optional) | created by `scripts/install-startup.ps1` pointing to `scripts/start.ps1` |
-| Windows Firewall inbound rule | created by `firewall-setup.ps1` for `<repo>\proxy.exe` |
+| Windows Firewall inbound rule | created by `scripts/firewall-setup.ps1` for `<repo>\proxy.exe` |
 
 ## See
 
 - Objects: [../objects/relay/proxy.md](../objects/relay/proxy.md), [../objects/relay/mumu-bridge.md](../objects/relay/mumu-bridge.md), [../objects/surfaces/world-launcher.md](../objects/surfaces/world-launcher.md)
-- Source: `build.ps1`, `scripts/start.ps1`, `scripts/stop.ps1`, `firewall-setup.ps1`, `internal/version/version.go`, `map/_tools/heal.py` (healer step)
+- Source: `build.ps1`, `scripts/check.py`, `.githooks/pre-commit`, `docs/CONVENTIONS.md`, `scripts/start.ps1`, `scripts/stop.ps1`, `scripts/firewall-setup.ps1`, `internal/version/version.go`, `map/_tools/heal.py` (healer step)

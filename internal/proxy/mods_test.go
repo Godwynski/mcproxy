@@ -433,15 +433,16 @@ func TestModsXrayModeToggleAndManualNightVisionPrecedence(t *testing.T) {
 	chat(t, client, ".xray off")
 	next[*packet.Text](t, client)
 
-	// Open Visibility menu, confirm Night Vision still reports On, and cycle X-ray Style -> Wireframe Outlines.
+	// Open Visibility menu and confirm Night Vision still reports On (no dead X-ray Style button).
 	chat(t, client, ".mods")
 	r4, r4d := readModForm(t, client, "World Mods")
 	replyButton(t, client, r4.FormID, buttonIndex(t, r4d, "Visibility"))
-	v4, v4d := readModForm(t, client, "World Mods · Visibility")
+	_, v4d := readModForm(t, client, "World Mods · Visibility")
 	buttonIndex(t, v4d, "Night Vision (Exp) · On")
-	replyButton(t, client, v4.FormID, buttonIndex(t, v4d, "X-ray Style · Wireframe Outlines"))
-	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Wireframe Outlines") {
-		t.Fatalf("expected Wireframe Outlines style confirmation, got %q", msg)
+	for _, b := range v4d.Buttons {
+		if strings.Contains(b.Text, "X-ray Style") {
+			t.Fatalf("removed X-ray Style button should not appear, got %+v", v4d.Buttons)
+		}
 	}
 
 	// Save profile and verify XrayStyle persisted as "outline".
@@ -453,5 +454,58 @@ func TestModsXrayModeToggleAndManualNightVisionPrecedence(t *testing.T) {
 	next[*packet.Text](t, client)
 	if got := profiles.Get("realm:777").XrayStyleOrDefault(); got != xray.StyleOutline {
 		t.Fatalf("saved XrayStyle = %q, want %q", got, xray.StyleOutline)
+	}
+}
+
+func TestWorldToolDirectCommandsAndCatalog(t *testing.T) {
+	dir := t.TempDir()
+	profiles, err := config.OpenProfileStore(filepath.Join(dir, "profiles.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waypoints, err := nav.NewWaypointStore(filepath.Join(dir, "waypoints.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, _, p := joinWithStores(t, minecraft.GameData{UseBlockNetworkIDHashes: true}, "realm:778", true, login.IdentityData{DisplayName: "Steve"}, profiles, waypoints)
+
+	chat(t, client, ".daylight on")
+	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Local Daylight On") {
+		t.Fatalf("daylight reply = %q", msg)
+	}
+	chat(t, client, ".weather on")
+	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Clear Weather On") {
+		t.Fatalf("weather reply = %q", msg)
+	}
+	chat(t, client, ".nightvision on")
+	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Night Vision") || !strings.Contains(msg, "On") {
+		t.Fatalf("nightvision reply = %q", msg)
+	}
+	chat(t, client, ".coords on")
+	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Coordinates") {
+		t.Fatalf("coords reply = %q", msg)
+	}
+	chat(t, client, ".profile save")
+	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Saved preferences") {
+		t.Fatalf("profile save reply = %q", msg)
+	}
+	if !profiles.Get("realm:778").Daylight || !profiles.Get("realm:778").ClearWeather {
+		t.Fatalf("expected saved profile to record daylight & clear weather: %+v", profiles.Get("realm:778"))
+	}
+
+	catalog := p.ActiveModuleCatalog()
+	cmds := map[string]string{}
+	for _, m := range catalog {
+		cmds[m.ID] = m.Command
+	}
+	for id, want := range map[string]string{
+		"daylight":      ".daylight",
+		"clear_weather": ".weather",
+		"night_vision":  ".nightvision",
+		"coordinates":   ".coords",
+	} {
+		if cmds[id] != want {
+			t.Fatalf("catalog[%q].Command = %q, want %q", id, cmds[id], want)
+		}
 	}
 }

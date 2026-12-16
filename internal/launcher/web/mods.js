@@ -8,7 +8,8 @@
   const errors = new Map();    // hack_id -> message
   let filter = store.get("ui.modsFilter", "all");
   let expanded = new Set(store.get("ui.expanded", []));
-  let pins = new Set(Array.isArray(store.get("launcher.pins", [])) ? store.get("launcher.pins", []) : []);
+  const savedPins = store.get("launcher.pins", null);
+  let pins = new Set(Array.isArray(savedPins) ? savedPins : (typeof DEFAULT_STARTER_PINS !== "undefined" ? DEFAULT_STARTER_PINS : []));
   let data = { items: [], defaults: {}, in_game: false };
   const rows = new Map();      // id -> { root, sig, detailSig }
   let settingWrites = 0;
@@ -212,6 +213,26 @@
       pin.type = "button";
       pin.addEventListener("click", () => togglePin(m.hack_id));
       actions.append(pin);
+      const quickActs = m.hack_id === "veinminer"
+        ? [["Mine vein", ".vein"], ["Stop", ".vein stop"]]
+        : m.hack_id === "treechop"
+          ? [["Stop", ".chop stop"]]
+          : m.hack_id === "autotunnel"
+            ? [["Start Debris", ".autotunnel start debris facing 0"], ["Home", ".autotunnel home"], ["Drop junk", ".autotunnel drop junk"], ["Stop", ".autotunnel stop"]]
+            : [];
+      for (const [label, cmdLine] of quickActs) {
+        const ab = el("button", "btn sm", label);
+        ab.type = "button";
+        ab.disabled = !data.in_game;
+        ab.addEventListener("click", () => runCommand(cmdLine));
+        actions.append(ab);
+      }
+    } else if (m.id === "coordinates") {
+      const defBtn = el("button", "btn sm", "World default");
+      defBtn.type = "button";
+      defBtn.disabled = !data.in_game;
+      defBtn.addEventListener("click", () => runCommand(".coords default"));
+      actions.append(defBtn);
     }
     if (m.command) {
       const cmd = el("code", "cmd", m.command);
@@ -281,10 +302,13 @@
       pin.addEventListener("click", () => togglePin(m.hack_id));
       r.append(pin);
     } else if (m.command && m.available) {
-      const run = el("button", "btn sm", m.command === ".mods" ? "Menu" : "Run");
+      const isDirectToggle = [".xray", ".hud", ".daylight", ".weather", ".nightvision", ".coords"].includes(m.command);
+      const isOn = /^on\b/i.test(String(m.state || ""));
+      const run = el("button", "btn sm" + (isDirectToggle && isOn ? " primary" : ""), isDirectToggle ? (isOn ? "On" : "Off") : (m.command === ".mods" ? "Menu" : "Run"));
       run.type = "button";
-      run.title = "Run " + m.command + " in game";
-      run.setAttribute("aria-label", (m.command === ".mods" ? "Open menu for " : "Run ") + m.name);
+      if (isDirectToggle) run.setAttribute("aria-pressed", String(isOn));
+      run.title = (isDirectToggle ? "Toggle " + m.name + " (" + m.command + ")" : "Run " + m.command + " in game");
+      run.setAttribute("aria-label", (isDirectToggle ? "Toggle " : m.command === ".mods" ? "Open menu for " : "Run ") + m.name);
       run.disabled = !data.in_game;
       run.addEventListener("click", () => runCommand(m.command));
       r.append(run);
@@ -322,6 +346,19 @@
       const on = mods.filter((m) => m.state === "On").length;
       const h = el("div", "group-h");
       h.append(el("span", "", g), el("span", "n", g === WORLD ? String(mods.length) : `${on}/${mods.length}`));
+      if (g === WORLD) {
+        const sp = el("span", "end");
+        const saveProf = el("button", "btn sm", "Save profile");
+        saveProf.type = "button"; saveProf.disabled = !data.in_game;
+        saveProf.title = "Save current X-ray, visibility, and HUD to this world's profile";
+        saveProf.addEventListener("click", () => runCommand(".profile save"));
+        const loadProf = el("button", "btn sm", "Apply profile");
+        loadProf.type = "button"; loadProf.disabled = !data.in_game;
+        loadProf.title = "Apply this world's saved visibility/HUD profile";
+        loadProf.addEventListener("click", () => runCommand(".profile apply"));
+        sp.append(saveProf, loadProf);
+        h.append(sp);
+      }
       nodes.push(h);
       for (const m of mods) {
         const sig = rowSig(m);
