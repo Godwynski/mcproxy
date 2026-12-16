@@ -165,7 +165,7 @@ func TestSocialAPIEndpointsAndValidation(t *testing.T) {
 	// Static social page + js served
 	for path, want := range map[string]string{
 		"/social.html": `id="chat-form"`,
-		"/more.js":     "/api/chat/send",
+		"/system.js":   "/api/chat/send",
 	} {
 		w := getReq(h, path)
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) {

@@ -431,6 +431,21 @@ func (p *Proxy) RunCommand(line string) error {
 // Feed returns the proxy chat messages newer than after (command replies, module notices).
 func (p *Proxy) Feed(after uint64) []FeedLine { return p.feed.since(after) }
 
+// FeedSeq returns the newest proxy feed sequence number.
+func (p *Proxy) FeedSeq() uint64 { return p.feed.latest() }
+
+// ChatSeq returns the newest buffered chat sequence number (0 when not in game).
+func (p *Proxy) ChatSeq() uint64 {
+	if m, err := p.activeHacks(); err == nil {
+		if mod, ok := m.Module("chatlog"); ok {
+			if cm, ok := mod.(*hack.ChatLog); ok {
+				return cm.LatestSeq()
+			}
+		}
+	}
+	return 0
+}
+
 // LiveState returns the player's live state from the active session.
 func (p *Proxy) LiveState() (hack.LiveState, error) {
 	m, err := p.activeHacks()
@@ -442,6 +457,7 @@ func (p *Proxy) LiveState() (hack.LiveState, error) {
 		s.mu.Lock()
 		if s.cutArmed {
 			st.Cut = fmt.Sprintf("armed (+%dms)", s.cutDelay.Milliseconds())
+			st.Jobs = append(st.Jobs, "cut")
 		} else if s.cutIdle > 0 {
 			st.Cut = fmt.Sprintf("idle (%ds)", int(s.cutIdle/time.Second))
 		}

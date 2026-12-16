@@ -33,7 +33,7 @@ Citations: `internal/keybind/store.go:16-68`, `internal/keybind/matcher.go:5`, `
 
 ## If you change this
 
-- **Hits:** `internal/proxy/keybinds.go`, `internal/proxy/macro_bridge.go`, `internal/launcher/binds_api.go`, `internal/launcher/macro_api.go`, `internal/launcher/web/binds.js` & `more.js`, `macros.example.json`
+- **Hits:** `internal/proxy/keybinds.go`, `internal/proxy/macro_bridge.go`, `internal/launcher/binds_api.go`, `internal/launcher/macro_api.go`, `internal/launcher/web/binds.js` & `jobs.js` (Jobs → Macros), `macros.example.json`
 - **Does not hit:** `internal/xray/`, `internal/mcstructure/`, `internal/miner/`
 
 ## Surfaces

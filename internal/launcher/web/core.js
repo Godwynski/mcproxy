@@ -899,7 +899,183 @@ function itemLabel(name) {
   return String(name || "").replace(/^minecraft:/, "").replace(/_/g, " ");
 }
 
-// ---------- More view sub-tabs ----------
+// ---------- jobs ----------
+// Every long-running task. `panel` jobs own a panel in the Jobs view; the others only appear in
+// the Running strip (they are plain module toggles). Ids match /api/health running_jobs.
+const JOBS = [
+  { id: "miner", label: "Diamond Miner", stop: ".miner stop", module: "diamondminer", panel: true },
+  { id: "area", label: "Area Mine", stop: ".miner area stop", panel: true },
+  { id: "place", label: "Auto Place", stop: ".place stop", module: "autoplacer", panel: true },
+  { id: "tunnel", label: "Tunnel", stop: ".autotunnel stop", module: "autotunnel", panel: true },
+  { id: "surface", label: "Surface", stop: ".surface stop", module: "surface", panel: true },
+  { id: "build", label: "AutoBuild", stop: ".build stop", module: "autobuilder", panel: true },
+  { id: "move", label: "Move", stop: ".goto stop", panel: true },
+  { id: "macros", label: "Macros", stop: ".macro stop", panel: true },
+  { id: "cut", label: "Packet Cut", stop: ".cut off", panel: true },
+  { id: "vein", label: "VeinMiner", stop: ".vein stop" },
+  { id: "chop", label: "TreeChop", stop: ".chop stop" },
+];
+const JOB_PANELS = JOBS.filter((j) => j.panel).map((j) => j.id);
+const DEFAULT_JOB_PINS = ["miner", "tunnel", "move"];
+
+function jobById(id) { return JOBS.find((j) => j.id === id) || null; }
+
+// The job whose panel holds a job-backed module's settings ("diamondminer" -> miner), else null.
+function jobForModule(hackId) {
+  const j = JOBS.find((x) => x.module && x.module === hackId);
+  return j ? j.id : null;
+}
+
+// Running strip entries: known jobs in JOBS order, then unknown ids so nothing running is hidden.
+function runningJobs(health) {
+  const ids = Array.isArray(health?.running_jobs) ? health.running_jobs.map(String) : [];
+  const out = JOBS.filter((j) => ids.includes(j.id));
+  for (const id of ids) if (!jobById(id) && !out.some((j) => j.id === id)) out.push({ id, label: id, stop: "" });
+  return out;
+}
+
+// Pinned job chips for Home: valid panel jobs only, pins order, no duplicates. Packet Cut shows
+// only when pinned (it is unpinned by default); the Running strip covers it while armed.
+function jobChips(pins, runningIds) {
+  const running = new Set(Array.isArray(runningIds) ? runningIds : []);
+  const seen = new Set();
+  const out = [];
+  for (const raw of Array.isArray(pins) ? pins : DEFAULT_JOB_PINS) {
+    const j = jobById(String(raw));
+    if (!j || !j.panel || seen.has(j.id)) continue;
+    seen.add(j.id);
+    out.push({ ...j, running: running.has(j.id) });
+  }
+  return out;
+}
+
+// "Start with last settings" for a pinned job chip; "" when the job has no one-click start.
+function jobStartCommand(id, hacks) {
+  const set = (hid) => ((Array.isArray(hacks) ? hacks : []).find((m) => m && m.hack_id === hid)?.settings) || {};
+  switch (id) {
+    case "miner": return ".miner start";
+    case "area": return ".miner area start " + (set("diamondminer").areaMode || "top");
+    case "place": return ".place start " + (set("autoplacer").mode || "bottom");
+    case "tunnel": {
+      const t = set("autotunnel");
+      const len = Math.max(0, Math.floor(Number(t.length) || 0));
+      return `.autotunnel start ${t.mode === "debris" ? "debris" : "regular"} ${t.direction || "facing"} ${len}`;
+    }
+    case "surface": return ".surface";
+    case "build": return ".build start";
+    default: return "";
+  }
+}
+
+// Which proxy messages belong in a job panel's log.
+const JOB_LOG_PATTERNS = {
+  miner: /diamond ?miner|\bminer\b(?! area)/i,
+  area: /\barea\b/i,
+  place: /\bplace[rd]?\b|auto ?placer/i,
+  tunnel: /tunnel/i,
+  surface: /surface|mineup/i,
+  move: /\bgoto\b|\bnudge|packet ?move|walking/i,
+  macros: /macro/i,
+  cut: /\bcut\b|dropcut/i,
+};
+function jobLogMatch(id, text) {
+  const re = JOB_LOG_PATTERNS[id];
+  return Boolean(re && re.test(String(text || "")));
+}
+
+// World tools that a switch can toggle: their command flips them. Others (waypoints) are info rows.
+const WORLD_TOGGLES = { xray: ".xray", daylight: ".daylight", clear_weather: ".weather", night_vision: ".nightvision", coordinates: ".coords", hud: ".hud" };
+function worldToggle(m) {
+  if (!m || m.hack_id || !WORLD_TOGGLES[m.id]) return null;
+  return { command: WORLD_TOGGLES[m.id], on: /^on\b/i.test(String(m.state || "")) || /\(on\)/i.test(String(m.state || "")) };
+}
+
+// How a module row behaves: "job" (status + Stop + Open in Jobs), "switch", "addon" (info line),
+// or "info" (no switch; e.g. waypoints).
+function moduleKind(m) {
+  if (!m) return "info";
+  if (m.hack_id) return jobForModule(m.hack_id) ? "job" : "switch";
+  if (String(m.category || "") === "Realm Add-on") return "addon";
+  return worldToggle(m) ? "switch" : "info";
+}
+
+// "N on" counts hack modules and world toggles that are on; add-ons and job rows are excluded.
+function onCount(items) {
+  let n = 0;
+  for (const m of Array.isArray(items) ? items : []) {
+    if (moduleKind(m) !== "switch") continue;
+    if (m.hack_id ? m.state === "On" : worldToggle(m).on) n++;
+  }
+  return n;
+}
+
+// Top-bar pill text: "3 on · 1 running", compact "3·1" for narrow screens.
+function statusPill(on, running) {
+  const full = running ? `${on} on · ${running} running` : `${on} on`;
+  return { full, compact: running ? `${on}·${running}` : String(on) };
+}
+
+// Unread count since the last seen sequence number; never negative.
+function unreadCount(latest, seen) {
+  const a = Number(latest) || 0;
+  const b = Number(seen) || 0;
+  return a > b ? a - b : 0;
+}
+
+function intOr(v, fallback) {
+  const n = Number(v);
+  return v !== "" && v !== null && v !== undefined && Number.isFinite(n) ? Math.floor(n) : fallback;
+}
+
+// ".goto x y z" with y falling back to the player's height (or 64). Returns "" without X and Z.
+function gotoCommand(x, y, z, fallbackY) {
+  const gx = intOr(x, null);
+  const gz = intOr(z, null);
+  if (gx === null || gz === null) return "";
+  return `.goto ${gx} ${intOr(y, intOr(fallbackY, 64))} ${gz}`;
+}
+
+// Corner targets a map click can fill. Returns the command for a target, or "".
+const CORNER_TARGETS = [
+  { id: "area1", label: "Area Mine corner 1", job: "area", cmd: ".miner area pos1" },
+  { id: "area2", label: "Area Mine corner 2", job: "area", cmd: ".miner area pos2" },
+  { id: "place1", label: "Auto Place corner 1", job: "place", cmd: ".place pos1" },
+  { id: "place2", label: "Auto Place corner 2", job: "place", cmd: ".place pos2" },
+  { id: "build", label: "AutoBuild anchor", job: "build", cmd: "" },
+];
+function cornerCommand(targetId, x, y, z) {
+  const t = CORNER_TARGETS.find((c) => c.id === targetId);
+  const c = [x, y, z].map((v) => intOr(v, null));
+  if (!t || !t.cmd || c.includes(null)) return "";
+  return `${t.cmd} ${c[0]} ${c[1]} ${c[2]}`;
+}
+
+// ---------- generated Help ----------
+const HELP_GROUPS = [
+  ["Menus", [".gui", ".mods", ".hacks", ".help"]],
+  ["Modules", [".t", ".info", ".set", ".preset", ".friend"]],
+  ["Render", [".xray", ".daylight", ".weather", ".nightvision", ".coords", ".hud", ".profile", ".blockesp"]],
+  ["Navigation", [".pos", ".ping", ".death", ".wp", ".find", ".goto", ".nudge"]],
+  ["Jobs", [".miner", ".place", ".autotunnel", ".surface", ".vein", ".tunnel", ".chop", ".build", ".macro"]],
+  ["Social", [".players", ".seen", ".mute", ".unmute"]],
+  ["Emergency", [".panic", ".cut", ".dropcut", ".rescue"]],
+];
+// Groups every COMMANDS entry exactly once; unlisted commands land in "Other".
+function helpSections(commands) {
+  const list = Array.isArray(commands) ? commands : [];
+  const used = new Set();
+  const out = [];
+  for (const [title, cmds] of HELP_GROUPS) {
+    const items = cmds.map((c) => list.find((x) => x.cmd === c)).filter(Boolean);
+    items.forEach((x) => used.add(x.cmd));
+    if (items.length) out.push({ title, items });
+  }
+  const rest = list.filter((x) => !used.has(x.cmd));
+  if (rest.length) out.push({ title: "Other", items: rest });
+  return out;
+}
+
+// ---------- System view sub-tabs ----------
 // groups: one array of section ids per tab, first id names the tab. Returns the ids to show for `id`
 // (the whole group that contains it), falling back to the first tab.
 function moreSectionsFor(groups, id) {
@@ -910,16 +1086,20 @@ function moreSectionsFor(groups, id) {
 // ---------- workspace panes ----------
 // Up to three side-by-side panes; every slot always holds a distinct view, so picking a view
 // that another slot holds swaps the two instead of showing it twice.
-const PANE_VIEWS = ["map", "play", "mods", "autobuild", "more"];
+const PANE_VIEWS = ["home", "modules", "jobs", "map", "system"];
+// Saved layouts and URLs from before the overhaul use the old view names.
+const VIEW_ALIASES = { play: "home", mods: "modules", autobuild: "jobs", more: "system" };
+const viewName = (v) => VIEW_ALIASES[v] || v;
 const PANE_MAX = 3;
 const PANE_NARROW = 900; // below this width only the focused pane is shown
-const DEFAULT_LAYOUT = { count: 2, views: ["play", "mods", "map"], sizes: [1, 1, 1], focus: 0 };
+const DEFAULT_LAYOUT = { count: 2, views: ["home", "modules", "map"], sizes: [1, 1, 1], focus: 0 };
 
 function normalizeLayout(saved) {
   const s = saved && typeof saved === "object" ? saved : {};
   const count = [1, 2, 3].includes(s.count) ? s.count : DEFAULT_LAYOUT.count;
   const views = [];
-  for (const v of Array.isArray(s.views) ? s.views : DEFAULT_LAYOUT.views) {
+  for (const raw of Array.isArray(s.views) ? s.views : DEFAULT_LAYOUT.views) {
+    const v = viewName(raw);
     if (PANE_VIEWS.includes(v) && !views.includes(v) && views.length < PANE_MAX) views.push(v);
   }
   for (const v of [...DEFAULT_LAYOUT.views, ...PANE_VIEWS]) {
@@ -943,6 +1123,7 @@ function visibleSlots(layout, width) {
 // Put `view` in `slot`; if another slot holds it, the two swap. Focus moves to `slot`.
 function placeView(layout, slot, view) {
   const next = normalizeLayout(layout);
+  view = viewName(view);
   if (!PANE_VIEWS.includes(view) || slot < 0 || slot >= PANE_MAX) return next;
   const from = next.views.indexOf(view);
   if (from === -1) next.views[slot] = view;
@@ -955,6 +1136,7 @@ function placeView(layout, slot, view) {
 // otherwise load it into the focused pane.
 function openView(layout, view, width) {
   const next = normalizeLayout(layout);
+  view = viewName(view);
   if (!PANE_VIEWS.includes(view)) return next;
   const shown = visibleSlots(next, width).find((i) => next.views[i] === view);
   if (shown !== undefined) { next.focus = shown; return next; }
@@ -985,7 +1167,29 @@ function dragSizes(sizes, slot, delta) {
 if (typeof globalThis !== "undefined") {
   Object.assign(globalThis, {
     moreSectionsFor,
+    JOBS,
+    JOB_PANELS,
+    DEFAULT_JOB_PINS,
+    jobById,
+    jobForModule,
+    runningJobs,
+    jobChips,
+    jobStartCommand,
+    jobLogMatch,
+    WORLD_TOGGLES,
+    worldToggle,
+    moduleKind,
+    onCount,
+    statusPill,
+    unreadCount,
+    gotoCommand,
+    CORNER_TARGETS,
+    cornerCommand,
+    HELP_GROUPS,
+    helpSections,
     PANE_VIEWS,
+    VIEW_ALIASES,
+    viewName,
     PANE_NARROW,
     DEFAULT_LAYOUT,
     normalizeLayout,

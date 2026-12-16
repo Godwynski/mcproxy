@@ -1,5 +1,6 @@
-// Mods: one fixed-order list of every module. Row click toggles; the gear opens settings, key and details.
-// Exposes: toggleModule, showModsFilter, loadPreset, focusModule.
+// Modules: switches only. Hack modules and world tools (Render) toggle in place; job-backed modules
+// show Running/Idle + Stop + "Open in Jobs" (their settings live in the job panel); Realm add-ons
+// are one info line. Exposes: toggleModule, showModsFilter, loadPreset, focusModule, renderModuleSettings.
 (() => {
   const list = byId("panel");
   const search = byId("mod-search");
@@ -14,8 +15,10 @@
   const rows = new Map();      // id -> { root, sig, detailSig }
   let settingWrites = 0;
 
-  const WORLD = "World tools";
-  const groupOf = (m) => (m.hack_id ? categoryOf(m) : WORLD);
+  const groupOf = (m) => categoryOf(m);
+  const pinKey = (m) => (m.hack_id ? m.hack_id : "w:" + m.id);
+  const isOn = (m) => (m.hack_id ? m.state === "On" : Boolean(worldToggle(m)?.on));
+  let running = [];
   const isLive = () => (data.items || []).some((m) => m.hack_id && (m.state === "On" || m.state === "Off"));
   function canToggle(m) {
     const editable = isLive() && (m.state === "On" || m.state === "Off") && m.available !== false;
@@ -60,22 +63,21 @@
 
   // ---------- filters ----------
   function visible(m) {
+    if (moduleKind(m) === "addon") return false;
     if (!moduleMatches(m, search.value)) return false;
-    if (filter === "on") return m.state === "On";
-    if (filter === "pinned") return pins.has(m.hack_id);
+    if (filter === "on") return moduleKind(m) === "switch" && isOn(m);
+    if (filter === "pinned") return pins.has(pinKey(m));
     if (filter !== "all") return groupOf(m) === filter;
     return true;
   }
   function renderChips() {
-    const items = data.items || [];
-    const hacks = items.filter((m) => m.hack_id);
-    const counts = categoryCounts(hacks);
+    const items = (data.items || []).filter((m) => moduleKind(m) !== "addon");
+    const counts = categoryCounts(items.map((m) => ({ ...m, state: isOn(m) ? "On" : "Off" })));
     const defs = [
       ["all", "All", items.length],
-      ["on", "On", hacks.filter((m) => m.state === "On").length],
-      ["pinned", "★ Pinned", hacks.filter((m) => pins.has(m.hack_id)).length],
+      ["on", "On", onCount(items)],
+      ["pinned", "★ Pinned", items.filter((m) => pins.has(pinKey(m))).length],
       ...Object.entries(counts).map(([cat, c]) => [cat, cat, `${c.on}/${c.total}`]),
-      [WORLD, WORLD, items.filter((m) => !m.hack_id).length],
     ];
     if (!defs.some((d) => d[0] === filter)) filter = "all";
     const sig = JSON.stringify([defs, filter]);
@@ -90,7 +92,7 @@
       return b;
     }));
   }
-  window.showModsFilter = (f) => { filter = f; store.set("ui.modsFilter", f); search.value = ""; showView("mods"); render(); };
+  window.showModsFilter = (f) => { filter = f; store.set("ui.modsFilter", f); search.value = ""; showView("modules"); render(); };
 
   search.addEventListener("input", () => render());
   search.addEventListener("keydown", (e) => {
@@ -201,7 +203,8 @@
     const risk = m.hack_id ? riskLevel(m.hack_id) : null;
     if (risk) d.append(el("p", "small", "Risk: " + risk.title + "."));
     if (!m.available && m.reason) d.append(el("p", "small err", m.reason));
-    for (const c of m.controls || []) d.append(settingControl(m, c));
+    if (moduleKind(m) === "job") d.append(el("p", "small muted", "Its settings live in Jobs → " + jobById(jobForModule(m.hack_id)).label + " → Advanced."));
+    else for (const c of m.controls || []) d.append(settingControl(m, c));
     const actions = el("div", "detail-actions");
     if (m.hack_id) {
       const key = window.bindKeyFor?.(m.hack_id) || "";
@@ -209,23 +212,11 @@
       kb.type = "button";
       kb.addEventListener("click", () => window.captureKey?.(m.hack_id, kb, m.name));
       actions.append(kb);
-      const pin = el("button", "btn sm", pins.has(m.hack_id) ? "★ Unpin from Play" : "☆ Pin to Play");
-      pin.type = "button";
-      pin.addEventListener("click", () => togglePin(m.hack_id));
-      actions.append(pin);
-      const quickActs = m.hack_id === "veinminer"
-        ? [["Mine vein", ".vein"], ["Stop", ".vein stop"]]
-        : m.hack_id === "treechop"
-          ? [["Stop", ".chop stop"]]
-          : m.hack_id === "autotunnel"
-            ? [["Start Debris", ".autotunnel start debris facing 0"], ["Home", ".autotunnel home"], ["Drop junk", ".autotunnel drop junk"], ["Stop", ".autotunnel stop"]]
-            : [];
-      for (const [label, cmdLine] of quickActs) {
-        const ab = el("button", "btn sm", label);
-        ab.type = "button";
-        ab.disabled = !data.in_game;
-        ab.addEventListener("click", () => runCommand(cmdLine));
-        actions.append(ab);
+      if (moduleKind(m) === "switch") {
+        const pin = el("button", "btn sm", pins.has(m.hack_id) ? "★ Unpin from Home" : "☆ Pin to Home");
+        pin.type = "button";
+        pin.addEventListener("click", () => togglePin(m.hack_id));
+        actions.append(pin);
       }
     } else if (m.id === "coordinates") {
       const defBtn = el("button", "btn sm", "World default");
@@ -251,8 +242,8 @@
 
   // ---------- rows ----------
   function rowSig(m) {
-    return JSON.stringify([m.state, m.available, pending.get(m.hack_id), errors.get(m.hack_id), pins.has(m.hack_id), expanded.has(m.id),
-      window.bindKeyFor?.(m.hack_id) || "", isLive(), data.in_game]);
+    return JSON.stringify([m.state, m.available, pending.get(m.hack_id), errors.get(m.hack_id), pins.has(pinKey(m)), expanded.has(m.id),
+      window.bindKeyFor?.(m.hack_id || m.command) || "", isLive(), data.in_game, running.includes(jobForModule(m.hack_id))]);
   }
   function buildRow(m) {
     const id = m.id;
@@ -265,22 +256,41 @@
     const main = el("button", "mod-main");
     main.type = "button";
     main.title = m.description || m.name;
-    if (m.hack_id) {
+    const kind = moduleKind(m);
+    const job = kind === "job" ? jobById(jobForModule(m.hack_id)) : null;
+    const jobRunning = Boolean(job) && running.includes(job.id);
+    const wt = worldToggle(m);
+    if (kind === "switch" && m.hack_id) {
       main.setAttribute("role", "switch");
       main.setAttribute("aria-checked", String(on));
       main.disabled = !canToggle(m) || pending.has(m.hack_id);
+      if (main.disabled) main.title = !isLive() ? "Proxy offline." : m.transient && !data.in_game ? m.name + " needs an active game." : (m.reason || m.name + " can't be changed right now.");
       main.append(el("span", "sw"));
       main.addEventListener("click", () => toggleModule(m.hack_id, !on));
+    } else if (wt) {
+      main.setAttribute("role", "switch");
+      main.setAttribute("aria-checked", String(wt.on));
+      main.disabled = !data.in_game || m.available === false;
+      if (main.disabled) main.title = !data.in_game ? "Join a game to change " + m.name + "." : (m.reason || m.name + " is unavailable here.");
+      main.append(el("span", "sw"));
+      main.addEventListener("click", () => runCommand(wt.command, { toast: m.name + (wt.on ? " off" : " on") }));
+      root.classList.toggle("is-on", wt.on);
+    } else if (job) {
+      main.addEventListener("click", () => window.showJob?.(job.id));
+      main.title = "Open " + job.label + " in Jobs";
+      main.append(el("span", "job-dot" + (jobRunning ? " on" : ""), jobRunning ? "●" : "○"));
+      root.classList.toggle("is-on", jobRunning);
     } else {
       main.addEventListener("click", () => toggleExpand(id));
     }
     main.append(el("span", "mod-name", m.name));
-    if (!m.hack_id) main.append(el("span", "mod-state", m.state || ""));
+    if (job) main.append(el("span", "mod-state", jobRunning ? "Running" : "Idle"));
+    else if (!m.hack_id) main.append(el("span", "mod-state", m.state || ""));
     const err = errors.get(m.hack_id);
     if (err) main.append(el("span", "mod-err", err));
     else if (m.description) main.append(el("span", "mod-desc", m.description));
     r.append(main);
-    const key = m.hack_id ? window.bindKeyFor?.(m.hack_id) : "";
+    const key = window.bindKeyFor?.(m.hack_id || m.command) || "";
     if (key) {
       const k = el("span", "key", key);
       k.title = "Keybind";
@@ -293,25 +303,32 @@
       rk.title = risk.title;
       r.append(rk);
     }
-    if (m.hack_id) {
-      const pin = el("button", "ib", pins.has(m.hack_id) ? "★" : "☆");
+    if (job) {
+      if (jobRunning) {
+        const stop = el("button", "btn sm danger", "Stop");
+        stop.type = "button";
+        stop.setAttribute("aria-label", "Stop " + job.label);
+        stop.addEventListener("click", () => runCommand(job.stop, { toast: "Stopping " + job.label }));
+        r.append(stop);
+      }
+      const open = el("button", "btn sm", "Open in Jobs →");
+      open.type = "button";
+      open.addEventListener("click", () => window.showJob?.(job.id));
+      r.append(open);
+    } else if (kind === "switch") {
+      const k = pinKey(m);
+      const pin = el("button", "ib", pins.has(k) ? "★" : "☆");
       pin.type = "button";
-      pin.setAttribute("aria-pressed", String(pins.has(m.hack_id)));
-      pin.setAttribute("aria-label", (pins.has(m.hack_id) ? "Unpin " : "Pin ") + m.name);
-      pin.title = "Pin to the Play quick strip";
-      pin.addEventListener("click", () => togglePin(m.hack_id));
+      pin.setAttribute("aria-pressed", String(pins.has(k)));
+      pin.setAttribute("aria-label", (pins.has(k) ? "Unpin " : "Pin ") + m.name);
+      pin.title = "Pin to Home's Quick row";
+      pin.addEventListener("click", () => togglePin(k));
       r.append(pin);
-    } else if (m.command && m.available) {
-      const isDirectToggle = [".xray", ".hud", ".daylight", ".weather", ".nightvision", ".coords"].includes(m.command);
-      const isOn = /^on\b/i.test(String(m.state || ""));
-      const run = el("button", "btn sm" + (isDirectToggle && isOn ? " primary" : ""), isDirectToggle ? (isOn ? "On" : "Off") : (m.command === ".mods" ? "Menu" : "Run"));
-      run.type = "button";
-      if (isDirectToggle) run.setAttribute("aria-pressed", String(isOn));
-      run.title = (isDirectToggle ? "Toggle " + m.name + " (" + m.command + ")" : "Run " + m.command + " in game");
-      run.setAttribute("aria-label", (isDirectToggle ? "Toggle " : m.command === ".mods" ? "Open menu for " : "Run ") + m.name);
-      run.disabled = !data.in_game;
-      run.addEventListener("click", () => runCommand(m.command));
-      r.append(run);
+    } else if (m.id === "waypoints") {
+      const open = el("button", "btn sm", "Open Map →");
+      open.type = "button";
+      open.addEventListener("click", () => showView("map"));
+      r.append(open);
     }
     const more = el("button", "ib", "⚙");
     more.type = "button";
@@ -340,25 +357,11 @@
       if (!groups.has(g)) groups.set(g, []);
       groups.get(g).push(m);
     }
-    if (groups.has(WORLD)) { const w = groups.get(WORLD); groups.delete(WORLD); groups.set(WORLD, w); }
     const nodes = [];
     for (const [g, mods] of groups) {
-      const on = mods.filter((m) => m.state === "On").length;
+      const on = mods.filter(isOn).length;
       const h = el("div", "group-h");
-      h.append(el("span", "", g), el("span", "n", g === WORLD ? String(mods.length) : `${on}/${mods.length}`));
-      if (g === WORLD) {
-        const sp = el("span", "end");
-        const saveProf = el("button", "btn sm", "Save profile");
-        saveProf.type = "button"; saveProf.disabled = !data.in_game;
-        saveProf.title = "Save current X-ray, visibility, and HUD to this world's profile";
-        saveProf.addEventListener("click", () => runCommand(".profile save"));
-        const loadProf = el("button", "btn sm", "Apply profile");
-        loadProf.type = "button"; loadProf.disabled = !data.in_game;
-        loadProf.title = "Apply this world's saved visibility/HUD profile";
-        loadProf.addEventListener("click", () => runCommand(".profile apply"));
-        sp.append(saveProf, loadProf);
-        h.append(sp);
-      }
+      h.append(el("span", "", g), el("span", "n", `${on}/${mods.length}`));
       nodes.push(h);
       for (const m of mods) {
         const sig = rowSig(m);
@@ -394,7 +397,11 @@
     }
     list.removeAttribute("aria-busy");
     byId("mods-empty").hidden = nodes.length > 0;
-    if (!nodes.length) byId("mods-empty").textContent = search.value ? `No module matches “${search.value}”.` : filter === "pinned" ? "No pinned modules. Use ☆ on a row." : filter === "on" ? "Nothing is on." : "No modules.";
+    if (!nodes.length) byId("mods-empty").textContent = search.value ? `No module matches “${search.value}”. Clear the search (Esc) to see everything.` : filter === "pinned" ? "Nothing pinned yet. Use ☆ on a row to keep it on Home." : filter === "on" ? "Nothing is on. Flip a switch below or load a preset." : "No modules: start proxy.exe to load them.";
+    const addons = (data.items || []).filter((m) => moduleKind(m) === "addon");
+    const addonNote = byId("addon-note");
+    addonNote.hidden = !addons.length;
+    if (addons.length) addonNote.textContent = `Realm add-on abilities (${addons.map((m) => m.name.replace(/ \(.*\)$/, "")).join(", ")}) are managed in game with /example:menu.`;
     const note = byId("mods-note");
     if (!isLive()) { note.hidden = false; note.textContent = "Proxy not reachable: toggles are disabled."; }
     else if (!data.in_game) { note.hidden = false; note.textContent = "Not in game: changes are saved and apply when you join. Movement tasks need a session."; }
@@ -410,9 +417,24 @@
   window.addEventListener("launcher:pins", () => {
     pins = new Set(store.get("launcher.pins", []));
   });
-  window.addEventListener("launcher:view", (e) => { if (e.detail === "mods" && document.activeElement === document.body) search.focus({ preventScroll: true }); });
+  onHealth((h) => {
+    const next = Array.isArray(h?.running_jobs) ? h.running_jobs : [];
+    if (JSON.stringify(next) !== JSON.stringify(running)) { running = next; render(); }
+  });
+  window.addEventListener("launcher:view", (e) => { if (e.detail === "modules" && document.activeElement === document.body) search.focus({ preventScroll: true }); });
+
+  // Job panels render a job-backed module's settings with the same controls (Jobs → Advanced).
+  window.renderModuleSettings = (hackId, box) => {
+    const m = hacksCache.find((x) => x.hack_id === hackId);
+    if (!m || !(m.controls || []).length) {
+      box.replaceChildren(el("p", "muted small", m ? "This job has no extra settings." : "Start proxy.exe to load these settings."));
+      return;
+    }
+    if (box.contains(document.activeElement) || settingWrites) return;
+    box.replaceChildren(...m.controls.map((c) => settingControl(m, c)));
+  };
   window.focusModule = (id) => {
-    filter = "all"; search.value = ""; showView("mods");
+    filter = "all"; search.value = ""; showView("modules");
     const m = (data.items || []).find((x) => x.hack_id === id || x.id === id);
     if (m && !expanded.has(m.id)) { expanded.add(m.id); store.set("ui.expanded", [...expanded]); }
     render(true);
@@ -431,6 +453,7 @@
   }
   function renderPresets() {
     const box = byId("preset-list");
+    if (box.querySelector('[data-armed="true"]')) return; // keep an armed delete on screen
     if (!presets.length) { box.replaceChildren(el("span", "muted small", "No presets yet.")); return; }
     box.replaceChildren(...presets.map((p) => {
       const diff = presetDiff(p, hacksCache);
@@ -445,7 +468,15 @@
       const del = el("button", "ib", "×");
       del.type = "button";
       del.setAttribute("aria-label", "Delete preset " + p.name);
+      // Two-step delete: the first click arms it for 3 s, the second deletes (no confirm dialog).
       del.addEventListener("click", async () => {
+        if (del.dataset.armed !== "true") {
+          del.dataset.armed = "true";
+          del.textContent = "Delete?";
+          del.style.width = "auto";
+          setTimeout(() => { del.dataset.armed = "false"; del.textContent = "×"; del.style.width = ""; }, 3000);
+          return;
+        }
         try { await request("/api/presets", { action: "delete", name: p.name }); toast("Deleted preset " + p.name); }
         catch (e) { toast(e.message, { error: true }); }
         loadPresets();

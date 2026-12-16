@@ -1,0 +1,247 @@
+// Jobs: every long-running task, one panel at a time. Each panel has the same skeleton:
+// Target/Area → Options → Start / Stop + status line + job log → Advanced (all module settings).
+// Exposes: showJob, isJobVisible.
+(() => {
+  const strip = byId("job-strip");
+  const panels = new Map(JOB_PANELS.map((id) => [id, byId("job-" + id)]));
+  let current = JOB_PANELS.includes(store.get("ui.job")) ? store.get("ui.job") : "miner";
+  let health = null;
+  let inGame = false;
+  let running = [];
+
+  function jobPins() {
+    const saved = store.get("launcher.jobPins", null);
+    return Array.isArray(saved) ? saved : DEFAULT_JOB_PINS;
+  }
+  function togglePin(id) {
+    const pins = jobPins().filter((x) => x !== id);
+    if (pins.length === jobPins().length) pins.push(id);
+    store.set("launcher.jobPins", pins);
+    window.dispatchEvent(new CustomEvent("launcher:jobpins"));
+    renderStrip();
+  }
+
+  // ---------- pill strip ----------
+  function renderStrip() {
+    const pins = jobPins();
+    const sig = JSON.stringify([current, running, pins]);
+    if (strip.dataset.sig === sig) return;
+    strip.dataset.sig = sig;
+    strip.replaceChildren(...JOB_PANELS.map((id) => {
+      const j = jobById(id);
+      const on = running.includes(id);
+      const wrap = el("span", "job-pill" + (on ? " running" : ""));
+      const b = el("button", "chip", "");
+      b.type = "button";
+      b.setAttribute("aria-pressed", String(id === current));
+      b.append(document.createTextNode((on ? "● " : "") + j.label));
+      b.title = j.label + (on ? " (running)" : "");
+      b.addEventListener("click", () => showJob(id));
+      const pin = el("button", "ib", pins.includes(id) ? "★" : "☆");
+      pin.type = "button";
+      pin.setAttribute("aria-pressed", String(pins.includes(id)));
+      pin.setAttribute("aria-label", (pins.includes(id) ? "Unpin " : "Pin ") + j.label + " on Home");
+      pin.title = "Pin to Home's Quick row";
+      pin.addEventListener("click", () => togglePin(id));
+      wrap.append(b, pin);
+      return wrap;
+    }));
+  }
+
+  function showJob(id) {
+    if (!JOB_PANELS.includes(id)) return;
+    current = id;
+    store.set("ui.job", id);
+    for (const [jid, node] of panels) if (node) node.hidden = jid !== id;
+    renderStrip();
+    if (!isViewVisible("jobs")) showView("jobs");
+    window.dispatchEvent(new CustomEvent("launcher:job", { detail: id }));
+    if (id === "macros") loadMacros(true);
+    renderSettings();
+  }
+  window.showJob = showJob;
+  window.isJobVisible = (id) => current === id && isViewVisible("jobs");
+
+  // ---------- status: running flags from /api/health, text from /api/live ----------
+  function applyRunning() {
+    for (const [id, node] of panels) node?.classList.toggle("running", running.includes(id));
+    const note = byId("jobs-note");
+    note.hidden = inGame;
+    if (!inGame) note.textContent = health ? "Not in game: jobs need an active game session. Settings you change here are kept." : "Proxy offline: start proxy.exe to run jobs.";
+    for (const b of document.querySelectorAll("#view-jobs .job-go button, #view-jobs .area-picker button[data-cmd], #goto-form button[type=submit], #view-jobs .nudge-pad button")) {
+      if (b.closest("#job-build") || b.closest("#job-macros")) continue;
+      if (b.dataset.title0 === undefined) b.dataset.title0 = b.title || "";
+      b.disabled = !inGame;
+      b.title = inGame ? b.dataset.title0 : "Join a game first.";
+    }
+  }
+  onHealth((h) => {
+    health = h;
+    inGame = inGameFromHealth(h);
+    running = Array.isArray(h?.running_jobs) ? h.running_jobs : [];
+    renderStrip();
+    applyRunning();
+    byId("surface-line").textContent = running.includes("surface") ? "Digging up" : "Idle";
+    byId("macros-line").textContent = running.includes("macros") ? "Running" : "";
+  });
+
+  function line(id, text, fallback) {
+    byId(id).textContent = String(text || "").trim() || fallback;
+  }
+  onLive((d) => {
+    if (!isViewVisible("jobs") || !d?.state) return;
+    const s = d.state;
+    line("miner-line", s.miner, "Idle");
+    line("area-line", s.area, "None selected");
+    line("place-line", s.placer, "None selected");
+    line("tunnel-line", s.tunnel, "Idle");
+    line("move-line", s.moving, "");
+    line("cut-line", s.cut, "Off");
+  });
+
+  // ---------- job logs: proxy messages routed by job ----------
+  onFeed((lines) => {
+    for (const l of lines) {
+      for (const id of JOB_PANELS) {
+        if (!jobLogMatch(id, l.text)) continue;
+        const log = document.querySelector(`.job-log[data-log="${id}"]`);
+        if (!log) continue;
+        const li = el("li", feedLevel(l.text) === "err" ? "bad" : "");
+        li.append(el("span", "t", new Date(l.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })), el("span", "", l.text));
+        log.append(li);
+        while (log.children.length > 30) log.firstElementChild.remove();
+        log.scrollTop = log.scrollHeight;
+      }
+    }
+  });
+
+  // ---------- Advanced: every module setting lives in its job panel ----------
+  function renderSettings() {
+    const j = jobById(current);
+    const box = j?.module && document.querySelector(`.job-settings[data-settings-for="${j.module}"]`);
+    if (!box || !box.closest("details")?.open) return;
+    window.renderModuleSettings?.(j.module, box);
+  }
+  for (const d of document.querySelectorAll("#view-jobs details.job-adv")) d.addEventListener("toggle", renderSettings);
+  onModules(() => { if (isViewVisible("jobs")) renderSettings(); });
+
+  // ---------- keep option controls in sync with module settings ----------
+  function syncSelect(id, value) {
+    const n = byId(id);
+    if (n && value !== undefined && value !== "" && document.activeElement !== n) n.value = value;
+  }
+  function syncCheck(id, value) {
+    const n = byId(id);
+    if (n && value !== undefined && document.activeElement !== n) n.checked = value === "true";
+  }
+  onModules((data) => {
+    const hacks = (data.items || []).filter((m) => m.hack_id);
+    const set = (id) => hacks.find((m) => m.hack_id === id)?.settings || {};
+    const miner = set("diamondminer");
+    syncSelect("miner-move", miner.move);
+    syncCheck("miner-unsafe", miner.unsafe);
+    syncSelect("area-mode", miner.areaMode);
+    syncCheck("area-unsafe", miner.areaUnsafe);
+    const t = set("autotunnel");
+    syncSelect("tunnel-mode", t.mode);
+    syncSelect("tunnel-dir", t.direction);
+    if (t.length !== undefined && document.activeElement !== byId("tunnel-len")) byId("tunnel-len").value = t.length === "0" ? "" : t.length;
+    syncCheck("tunnel-quit", t.quit_on_stop);
+    syncSelect("tunnel-food", t.food_reserve);
+    syncSelect("place-mode", set("autoplacer").mode);
+  });
+
+  // ---------- panel actions ----------
+  const clampInt = (id, lo, hi, def) => Math.max(lo, Math.min(hi, Math.floor(Number(byId(id).value) || def)));
+  byId("miner-move").addEventListener("change", (e) => runCommand(".set diamondminer move " + e.target.value));
+  byId("miner-unsafe").addEventListener("change", (e) => runCommand(".miner unsafe " + (e.target.checked ? "on" : "off")));
+  byId("area-mode").addEventListener("change", (e) => runCommand(".miner area mode " + e.target.value));
+  byId("area-unsafe").addEventListener("change", (e) => runCommand(".miner area unsafe " + (e.target.checked ? "on" : "off")));
+  byId("area-start").addEventListener("click", () => runCommand(".miner area start " + (byId("area-mode").value || "top")));
+  byId("place-mode").addEventListener("change", (e) => runCommand(".place mode " + e.target.value));
+  byId("place-wall-btn").addEventListener("click", () => runCommand(`.place wall ${clampInt("place-wall-len", 1, 500, 16)} ${clampInt("place-wall-h", 1, 256, 4)}`));
+  byId("place-floor-btn").addEventListener("click", () => runCommand(`.place floor ${clampInt("place-floor-w", 1, 256, 16)} ${clampInt("place-floor-len", 1, 256, 16)}`));
+  function applyPlaceBlock() { runCommand(".place block " + (byId("place-block").value.trim() || "held")); }
+  byId("place-block-btn").addEventListener("click", applyPlaceBlock);
+  byId("place-block").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); applyPlaceBlock(); } });
+  byId("place-start").addEventListener("click", () => runCommand(".place start " + (byId("place-mode").value || "bottom")));
+  byId("tunnel-mode").addEventListener("change", (e) => runCommand(".set autotunnel mode " + e.target.value));
+  byId("tunnel-dir").addEventListener("change", (e) => runCommand(".set autotunnel direction " + e.target.value));
+  byId("tunnel-quit").addEventListener("change", (e) => runCommand(".set autotunnel quit_on_stop " + (e.target.checked ? "on" : "off")));
+  byId("tunnel-food").addEventListener("change", (e) => {
+    const v = clampInt("tunnel-food", 0, 64, 0);
+    e.target.value = String(v);
+    runCommand(".set autotunnel food_reserve " + v);
+  });
+  byId("tunnel-start").addEventListener("click", () => {
+    const mode = byId("tunnel-mode").value === "debris" ? "debris" : "regular";
+    runCommand(`.autotunnel start ${mode} ${byId("tunnel-dir").value || "facing"} ${Math.max(0, Math.floor(Number(byId("tunnel-len").value) || 0))}`);
+  });
+  byId("surface-start").addEventListener("click", () => {
+    const y = byId("surface-y").value.trim();
+    runCommand(y ? ".surface " + Math.floor(Number(y)) : ".surface");
+  });
+  byId("cut-arm").addEventListener("click", () => runCommand(".cut " + clampInt("cut-ms", 0, 5000, 0)));
+  byId("cut-idle").addEventListener("click", () => runCommand(".cut idle " + clampInt("cut-idle-sec", 1, 60, 12)));
+  byId("goto-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    window.goTo(byId("goto-x").value.trim(), byId("goto-y").value.trim(), byId("goto-z").value.trim());
+  });
+  byId("goto-here").addEventListener("click", () => {
+    const s = window.liveState();
+    if (!s) { toast("Waiting for your position: join a game first.", { error: true }); return; }
+    byId("goto-x").value = Math.floor(s.x);
+    byId("goto-y").value = Math.floor(s.y + 0.001);
+    byId("goto-z").value = Math.floor(s.z);
+  });
+  byId("job-move").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-nudge]");
+    if (b) runCommand(`.nudge ${b.dataset.nudge} ${clampInt("nudge-blocks", 1, 64, 1)}`);
+  });
+
+  // ---------- macros ----------
+  const macroMsg = byId("macros-msg");
+  const editor = byId("macros-editor");
+  async function loadMacros(updateEditor) {
+    try {
+      const d = await request("/api/macros");
+      byId("macros-path").textContent = d.path || "";
+      const macros = d.macros || [];
+      byId("macro-list").replaceChildren(...(macros.length ? macros.map((m) => {
+        const li = el("li");
+        li.append(el("span", "name", m.name));
+        const parts = [m.trigger || "manual", `${m.steps} steps`];
+        if (m.running) parts.push("RUNNING");
+        if (m.last_error) parts.push("error: " + m.last_error);
+        li.append(el("span", "muted small" + (m.last_error ? " err" : ""), parts.join(" · ")));
+        const b = el("button", "btn sm" + (m.running ? " danger" : " primary"), m.running ? "Stop" : "Run");
+        b.type = "button";
+        b.addEventListener("click", () => macroAction(m.running ? "stop" : "run", m.name));
+        const end = el("span", "end"); end.append(b); li.append(end);
+        return li;
+      }) : [el("li", "muted", "No macros yet. Open “Edit macros.json” below to add one.")]));
+      if (updateEditor && document.activeElement !== editor) editor.value = d.raw || "";
+    } catch (e) { macroMsg.textContent = e.message; }
+  }
+  async function macroAction(action, name) {
+    try { await request("/api/macros", { action, name: name || "" }); macroMsg.textContent = ""; }
+    catch (e) { macroMsg.textContent = e.message; }
+    loadMacros(false);
+  }
+  byId("reload-btn").addEventListener("click", () => macroAction("reload"));
+  byId("stop-all-btn").addEventListener("click", () => macroAction("stop", ""));
+  byId("save-btn").addEventListener("click", async () => {
+    try {
+      const res = await fetch("/api/macros/file", { method: "PUT", headers: { "Content-Type": "application/json" }, body: editor.value });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "Save failed.");
+      macroMsg.textContent = "Saved.";
+      loadMacros(true);
+    } catch (e) { macroMsg.textContent = e.message; }
+  });
+  setInterval(() => { if (window.isJobVisible("macros") && !document.hidden) loadMacros(false); }, 5000);
+
+  window.addEventListener("launcher:view", (e) => { if (e.detail === "jobs") showJob(current); });
+  for (const [id, node] of panels) if (node) node.hidden = id !== current;
+  renderStrip();
+})();

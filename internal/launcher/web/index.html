@@ -10,14 +10,15 @@
   <script src="/core.js" defer></script>
   <script src="/connection-doctor.js" defer></script>
   <script src="/ui.js" defer></script>
-  <script src="/play.js" defer></script>
+  <script src="/home.js" defer></script>
+  <script src="/jobs.js" defer></script>
   <script src="/mods.js" defer></script>
   <script src="/binds.js" defer></script>
   <script src="/end-cities.js" defer></script>
   <script src="/map.js" defer></script>
   <script src="/autobuild-core.js" defer></script>
   <script src="/autobuild.js" defer></script>
-  <script src="/more.js" defer></script>
+  <script src="/system.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -32,7 +33,7 @@
       <span class="dot" aria-hidden="true"></span><span id="conn-text">Connecting…</span>
     </button>
     <button id="quick-play" class="btn sm primary" type="button" hidden>Quick Play</button>
-    <button id="on-count" class="pill" type="button" title="Show modules that are on">0 on</button>
+    <button id="on-count" class="pill" type="button" title="Show modules that are on"><span class="full">0 on</span><span class="compact" aria-hidden="true">0</span></button>
     <form id="cmd-form" class="cmd" autocomplete="off" role="search">
       <label for="cmd-input" class="sr-only">Proxy command</label>
       <input id="cmd-input" type="text" spellcheck="false" placeholder=".command" title="Proxy command. Tab completes, ↑ recalls history, Ctrl+K opens the palette." aria-autocomplete="list" aria-controls="cmd-suggest">
@@ -55,21 +56,21 @@
 
   <main id="main" class="workspace" tabindex="-1">
     <div class="pane" data-slot="0">
-      <nav class="pane-nav" aria-label="First pane"><a href="/map" data-view="map">Map</a><a href="/" data-view="play">Play</a><a href="/mods" data-view="mods">Mods <span class="n"></span></a><a href="/autobuild" data-view="autobuild">Build</a><a href="/more" data-view="more">More</a></nav>
+      <nav class="pane-nav" aria-label="First pane"><a href="/" data-view="home" title="Home (Alt+1)"><span class="ic" aria-hidden="true">⌂</span><span class="lbl">Home</span></a><a href="/modules" data-view="modules" title="Modules (Alt+2)"><span class="ic" aria-hidden="true">☰</span><span class="lbl">Modules</span> <span class="n"></span></a><a href="/jobs" data-view="jobs" title="Jobs (Alt+3)"><span class="ic" aria-hidden="true">⚒</span><span class="lbl">Jobs</span> <span class="n jobs-n"></span></a><a href="/map" data-view="map" title="Map (Alt+4)"><span class="ic" aria-hidden="true">◎</span><span class="lbl">Map</span></a><a href="/system" data-view="system" title="System (Alt+5)"><span class="ic" aria-hidden="true">⚙</span><span class="lbl">System</span> <span class="n chat-n"></span></a></nav>
       <div class="pane-body"></div>
     </div>
     <div class="divider" data-after="0" role="separator" aria-orientation="vertical" aria-label="Resize first and second pane" tabindex="0"></div>
     <div class="pane" data-slot="1">
-      <nav class="pane-nav" aria-label="Second pane"><a href="/map" data-view="map">Map</a><a href="/" data-view="play">Play</a><a href="/mods" data-view="mods">Mods <span class="n"></span></a><a href="/autobuild" data-view="autobuild">Build</a><a href="/more" data-view="more">More</a></nav>
+      <nav class="pane-nav" aria-label="Second pane"><a href="/" data-view="home" title="Home (Alt+1)"><span class="ic" aria-hidden="true">⌂</span><span class="lbl">Home</span></a><a href="/modules" data-view="modules" title="Modules (Alt+2)"><span class="ic" aria-hidden="true">☰</span><span class="lbl">Modules</span> <span class="n"></span></a><a href="/jobs" data-view="jobs" title="Jobs (Alt+3)"><span class="ic" aria-hidden="true">⚒</span><span class="lbl">Jobs</span> <span class="n jobs-n"></span></a><a href="/map" data-view="map" title="Map (Alt+4)"><span class="ic" aria-hidden="true">◎</span><span class="lbl">Map</span></a><a href="/system" data-view="system" title="System (Alt+5)"><span class="ic" aria-hidden="true">⚙</span><span class="lbl">System</span> <span class="n chat-n"></span></a></nav>
       <div class="pane-body"></div>
     </div>
     <div class="divider" data-after="1" role="separator" aria-orientation="vertical" aria-label="Resize second and third pane" tabindex="0"></div>
     <div class="pane" data-slot="2">
-      <nav class="pane-nav" aria-label="Third pane"><a href="/map" data-view="map">Map</a><a href="/" data-view="play">Play</a><a href="/mods" data-view="mods">Mods <span class="n"></span></a><a href="/autobuild" data-view="autobuild">Build</a><a href="/more" data-view="more">More</a></nav>
+      <nav class="pane-nav" aria-label="Third pane"><a href="/" data-view="home" title="Home (Alt+1)"><span class="ic" aria-hidden="true">⌂</span><span class="lbl">Home</span></a><a href="/modules" data-view="modules" title="Modules (Alt+2)"><span class="ic" aria-hidden="true">☰</span><span class="lbl">Modules</span> <span class="n"></span></a><a href="/jobs" data-view="jobs" title="Jobs (Alt+3)"><span class="ic" aria-hidden="true">⚒</span><span class="lbl">Jobs</span> <span class="n jobs-n"></span></a><a href="/map" data-view="map" title="Map (Alt+4)"><span class="ic" aria-hidden="true">◎</span><span class="lbl">Map</span></a><a href="/system" data-view="system" title="System (Alt+5)"><span class="ic" aria-hidden="true">⚙</span><span class="lbl">System</span> <span class="n chat-n"></span></a></nav>
       <div class="pane-body"></div>
     </div>
-    <!-- ========== PLAY: everything used mid-game ========== -->
-    <section id="view-play" class="view" data-view="play" aria-label="Play">
+    <!-- ========== HOME: state at a glance, no configuration forms ========== -->
+    <section id="view-home" class="view" data-view="home" aria-label="Home">
       <div id="alerts" class="alerts" aria-live="polite"></div>
 
       <!-- Shown when not in game -->
@@ -83,7 +84,6 @@
         </div>
         <div class="btn-row">
           <button id="current-play" class="btn primary" type="button" disabled>Play</button>
-          <button id="repair-bridge" class="btn" type="button" hidden>Repair bridge</button>
           <button id="open-game" class="btn" type="button">Open Minecraft</button>
         </div>
         <details id="worlds-fold" class="fold">
@@ -94,9 +94,22 @@
       </section>
 
       <!-- Shown in game -->
-      <section id="cockpit" class="cockpit" aria-label="In-game controls" hidden>
+      <section id="cockpit" class="cockpit" aria-label="In-game status" hidden>
         <div id="vitals" class="vitals" aria-live="off"></div>
         <div id="hotbar" class="hotbar" aria-label="Hotbar"></div>
+
+        <div class="line running-line" id="running-line" hidden>
+          <span class="lbl">Running</span>
+          <div id="running" class="chips" aria-live="polite"></div>
+        </div>
+
+        <div class="line chips-line">
+          <span class="lbl">Quick</span>
+          <div id="quick-chips" class="chips"></div>
+          <span id="preset-group" class="preset-group" hidden><span class="lbl">Preset</span>
+          <span id="preset-quick" class="preset-quick"></span></span>
+        </div>
+        <div id="quick-pads" class="pads"></div>
 
         <div class="line">
           <span class="lbl">X-ray</span>
@@ -117,135 +130,9 @@
           </form>
           <button id="hud-btn" class="btn sm" type="button" data-cmd=".hud" aria-pressed="false">HUD</button>
           <span class="grow"></span>
-          <span id="preset-group" class="preset-group" hidden><span class="lbl">Preset</span>
-          <div id="preset-quick" class="preset-quick"></div></span>
-        </div>
-
-        <div class="line chips-line">
-          <span class="lbl">Quick</span>
-          <div id="quick-chips" class="chips"></div>
-        </div>
-
-        <div class="tasks">
-          <div class="task" id="task-miner">
-            <span class="task-name">Miner</span>
-            <span id="miner-line" class="task-state">Idle</span>
-            <span class="task-btns">
-              <button class="btn sm primary when-idle" type="button" data-cmd=".miner start" aria-label="Start miner">Start</button>
-              <button class="btn sm danger when-running" type="button" data-cmd=".miner stop" aria-label="Stop miner">Stop</button>
-              <button class="btn sm" type="button" data-cmd=".miner home">Home</button>
-              <button class="btn sm" type="button" data-cmd=".miner sethome">Set home</button>
-              <label class="fl" title="Ignore lava, water, gravel, and unknown chunk-edge blocks while diamond mining"><input id="miner-unsafe" type="checkbox"> Unsafe</label>
-              <label class="fl">Move <select id="miner-move" class="sel sm" aria-label="Miner movement">
-                <option value="packet">Packets</option>
-                <option value="keys">Keys</option>
-                <option value="touch">Touch</option>
-              </select></label>
-            </span>
-          </div>
-          <div class="task" id="task-area">
-            <span class="task-name">Area Mine</span>
-            <span id="area-line" class="task-state">None selected</span>
-            <span class="task-btns">
-              <select id="area-mode" class="sel sm" aria-label="Area mining method">
-                <option value="top">Top → Bottom</option>
-                <option value="side">Side → Side</option>
-                <option value="nearest">Nearest First</option>
-                <option value="bottom">Bottom → Top</option>
-                <option value="perimeter">Outside → In</option>
-              </select>
-              <label class="fl" title="Ignore lava, water, gravel, and unknown chunk-edge blocks"><input id="area-unsafe" type="checkbox"> Unsafe</label>
-              <button class="btn sm" type="button" data-cmd=".miner area select" title="Tap two opposite corner blocks in game">Tap 2 Corners</button>
-              <button class="btn sm" type="button" data-cmd=".miner area pos1" title="Set corner 1 at your current position">Pos 1 Here</button>
-              <button class="btn sm" type="button" data-cmd=".miner area pos2" title="Set corner 2 at your current position">Pos 2 Here</button>
-              <button class="btn sm" type="button" data-cmd=".miner area chunk" title="Select the 16×16 chunk you are standing in">This Chunk</button>
-              <button id="area-start" class="btn sm primary when-idle" type="button" aria-label="Start area mining">Start</button>
-              <button class="btn sm danger when-running" type="button" data-cmd=".miner area stop" aria-label="Stop area mining">Stop</button>
-              <button class="btn sm" type="button" data-cmd=".miner area clear" title="Clear the selected box">Clear</button>
-            </span>
-          </div>
-          <div class="task" id="task-place">
-            <span class="task-name">Auto Place</span>
-            <span id="place-line" class="task-state">None selected</span>
-            <span class="task-btns">
-              <select id="place-mode" class="sel sm" aria-label="Auto place method">
-                <option value="bottom">Bottom → Top (Wall)</option>
-                <option value="side">Side → Side</option>
-                <option value="nearest">Nearest First (Floor)</option>
-                <option value="top">Top → Bottom</option>
-                <option value="hollow">Hollow Walls</option>
-                <option value="brush">Floor Brush</option>
-              </select>
-              <button class="btn sm" type="button" data-cmd=".place select" title="Tap two opposite corner blocks in game">Tap 2 Corners</button>
-              <button class="btn sm" type="button" data-cmd=".place pos1" title="Set corner 1 at your current position">Pos 1 Here</button>
-              <button class="btn sm" type="button" data-cmd=".place pos2" title="Set corner 2 at your current position">Pos 2 Here</button>
-              <label class="fl">Wall <input id="place-wall-len" class="num sm" type="number" min="1" max="500" value="16" aria-label="Wall length">×<input id="place-wall-h" class="num sm" type="number" min="1" max="256" value="4" aria-label="Wall height"><button id="place-wall-btn" class="btn sm" type="button" title="Select a wall in front of you">Set</button></label>
-              <label class="fl">Floor <input id="place-floor-w" class="num sm" type="number" min="1" max="256" value="16" aria-label="Floor width">×<input id="place-floor-len" class="num sm" type="number" min="1" max="256" value="16" aria-label="Floor length"><button id="place-floor-btn" class="btn sm" type="button" title="Select a floor beneath your feet">Set</button></label>
-              <button class="btn sm" type="button" data-cmd=".place chunk" title="Select the 16×16 chunk floor beneath your feet">Chunk Floor</button>
-              <label class="fl">Block <input id="place-block" class="txt sm" type="text" spellcheck="false" placeholder="held" aria-label="Block to place" title="Pin a block name or leave as 'held'"><button id="place-block-btn" class="btn sm" type="button">Pin</button></label>
-              <button id="place-start" class="btn sm primary when-idle" type="button" aria-label="Start auto placing">Start</button>
-              <button class="btn sm danger when-running" type="button" data-cmd=".place stop" aria-label="Stop auto placing">Stop</button>
-              <button class="btn sm" type="button" data-cmd=".place clear" title="Clear the selected placement area">Clear</button>
-            </span>
-          </div>
-          <div class="task" id="task-tunnel">
-            <span class="task-name">Tunnel</span>
-            <span id="tunnel-line" class="task-state">Idle</span>
-            <span class="task-btns">
-              <select id="tunnel-mode" class="sel sm" aria-label="Tunnel mode">
-                <option value="regular">Regular</option><option value="debris">Ancient Debris · Covered</option>
-              </select>
-              <select id="tunnel-dir" class="sel sm" aria-label="Tunnel direction">
-                <option value="facing">Facing</option><option value="north">North</option><option value="south">South</option><option value="east">East</option><option value="west">West</option>
-              </select>
-              <label class="fl">Blocks <input id="tunnel-len" class="num sm" type="number" min="1" max="10000" placeholder="∞" aria-label="Blocks to dig, empty for no limit" title="Leave empty to dig until you stop it"></label>
-              <label class="fl" title="Stop and quit when edible food drops to this count (0 disables)">Food <input id="tunnel-food" class="num sm" type="number" min="0" max="64" value="2" aria-label="Food reserve"></label>
-              <label class="fl" title="Leave the game whenever the tunnel stops: pickaxe worn down, food reserve, lava, mobs. For unattended runs."><input id="tunnel-quit" type="checkbox"> Quit when stopped</label>
-              <button id="tunnel-start" class="btn sm primary when-idle" type="button" aria-label="Start tunnel">Start</button>
-              <button class="btn sm when-idle" type="button" data-cmd=".autotunnel home" title="Walk back to the start of the saved tunnel without digging">Home</button>
-              <button class="btn sm" type="button" data-cmd=".autotunnel drop junk" title="Drop Nether junk stacks (keeps one lava-plugging stack)">Drop junk</button>
-              <button class="btn sm danger when-running" type="button" data-cmd=".autotunnel stop" aria-label="Stop tunnel">Stop</button>
-            </span>
-          </div>
-          <div class="task" id="task-move">
-            <span class="task-name">Go to</span>
-            <span id="move-line" class="task-state"></span>
-            <form id="goto-form" class="task-btns">
-              <label class="fl">X <input id="goto-x" class="num sm" type="number"></label>
-              <label class="fl">Y <input id="goto-y" class="num sm" type="number" placeholder="here" title="Leave empty to keep your current height"></label>
-              <label class="fl">Z <input id="goto-z" class="num sm" type="number"></label>
-              <button class="btn sm primary" type="submit" aria-label="Go to these coordinates">Go</button>
-              <button id="goto-here" class="btn sm" type="button" title="Fill in where you stand" aria-label="Fill in my position">Here</button>
-              <button class="btn sm danger when-running" type="button" data-cmd=".goto stop" aria-label="Stop walking">Stop</button>
-            </form>
-          </div>
-          <div class="task" id="task-nudge">
-            <span class="task-name">Nudge</span>
-            <span class="task-btns">
-              <label class="fl">Blocks <input id="nudge-blocks" class="num sm" type="number" min="1" max="64" value="3" aria-label="Blocks to nudge"></label>
-              <button class="btn sm" type="button" data-nudge="left">◀ Left</button>
-              <button class="btn sm" type="button" data-nudge="forward">▲ Fwd</button>
-              <button class="btn sm" type="button" data-nudge="back">▼ Back</button>
-              <button class="btn sm" type="button" data-nudge="right">Right ▶</button>
-              <button class="btn sm" type="button" data-nudge="north">N</button>
-              <button class="btn sm" type="button" data-nudge="east">E</button>
-              <button class="btn sm" type="button" data-nudge="south">S</button>
-              <button class="btn sm" type="button" data-nudge="west">W</button>
-            </span>
-          </div>
-          <div class="task" id="task-cut">
-            <span class="task-name">Packet Cut</span>
-            <span id="cut-line" class="task-state">Off</span>
-            <span class="task-btns">
-              <label class="fl">Delay ms <input id="cut-ms" class="num sm" type="number" min="0" max="5000" value="0" aria-label="Cut delay milliseconds"></label>
-              <button id="cut-arm" class="btn sm" type="button" title="Drop upstream after next inventory move">Arm</button>
-              <label class="fl">Idle s <input id="cut-idle-sec" class="num sm" type="number" min="1" max="60" value="12" aria-label="Cut idle seconds"></label>
-              <button id="cut-idle" class="btn sm" type="button" title="Drop upstream after idle seconds">Idle</button>
-              <button class="btn sm" type="button" data-cmd=".cut now" title="Cut upstream immediately">Now</button>
-              <button class="btn sm" type="button" data-cmd=".dropcut" title="Drop held stack and cut">DropCut</button>
-              <button class="btn sm danger when-running" type="button" data-cmd=".cut off" title="Disarm packet cut">Off</button>
-            </span>
-          </div>
+          <span class="lbl">World profile</span>
+          <button id="profile-save" class="btn sm" type="button" data-cmd=".profile save" title="Save X-ray, visibility and HUD as this world's profile">Save</button>
+          <button id="profile-apply" class="btn sm" type="button" data-cmd=".profile apply" title="Apply this world's saved profile">Apply</button>
         </div>
 
         <div class="split">
@@ -254,9 +141,6 @@
               <h2 id="mini-map-heading">Map <span id="mini-map-dim" class="dim-tag"></span></h2>
               <span id="mini-map-coords" class="mono muted"></span>
               <button id="mini-map-full" class="btn sm" type="button">Full map</button>
-            </div>
-            <div id="mini-map-vitals" class="sr-only" hidden>
-              <span id="mini-hp-fill"></span><span id="mini-hp-text"></span><span id="mini-food-fill"></span><span id="mini-food-text"></span>
             </div>
             <div class="mini-canvas-wrap">
               <canvas id="mini-map-canvas" width="280" height="280" tabindex="0" aria-label="Minimap. Drag to pan, wheel to zoom, click to add a waypoint."></canvas>
@@ -282,7 +166,9 @@
           </section>
 
           <section class="feed-box" aria-labelledby="feed-h">
-            <div class="block-h"><h2 id="feed-h">Proxy messages</h2><button id="feed-clear" class="btn sm" type="button">Clear</button></div>
+            <div class="block-h"><h2 id="feed-h">Activity</h2>
+              <button id="feed-chat" class="chip" type="button" aria-pressed="true" title="Show Realm chat in Activity">Chat</button>
+              <button id="feed-clear" class="btn sm" type="button">Clear</button></div>
             <ol id="feed" class="feed" aria-live="polite"></ol>
           </section>
         </div>
@@ -294,11 +180,11 @@
       </section>
     </section>
 
-    <!-- ========== MODS: every module, one fixed-order list ========== -->
-    <section id="view-mods" class="view" data-view="mods" aria-label="Mods" hidden>
+    <!-- ========== MODULES: switches only; tasks live in Jobs ========== -->
+    <section id="view-modules" class="view" data-view="modules" aria-label="Modules" hidden>
       <div class="filters">
         <label for="mod-search" class="sr-only">Search modules</label>
-        <input id="mod-search" class="txt" type="search" placeholder="Search mods  ( / )" title="Searches names, settings and commands. Enter toggles a single match." autocomplete="off">
+        <input id="mod-search" class="txt" type="search" placeholder="Search modules  ( / )" title="Searches names, settings and commands. Enter toggles a single match." autocomplete="off">
         <div id="mod-chips" class="chips" role="group" aria-label="Filter"></div>
       </div>
       <div id="presets-row" class="presets-row">
@@ -313,6 +199,7 @@
       <p id="mods-note" class="note" hidden></p>
       <div id="panel" class="mod-list" role="list" aria-busy="true"></div>
       <p id="mods-empty" class="muted" hidden>No modules match.</p>
+      <p id="addon-note" class="muted small" hidden></p>
     </section>
 
     <!-- ========== MAP ========== -->
@@ -359,9 +246,14 @@
               <form id="wp-add-form">
                 <span id="wp-add-coords" class="mono muted"></span>
                 <input id="wp-add-name" class="txt sm" maxlength="32" placeholder="Waypoint name" aria-label="Waypoint name">
-                <button class="btn sm primary" type="submit">Add</button>
+                <button class="btn sm primary" type="submit">Add waypoint</button>
                 <button id="wp-add-cancel" class="btn sm" type="button">Cancel</button>
               </form>
+              <div class="pop-actions">
+                <button id="wp-go-here" class="btn sm" type="button" title="Walk here with packet movement">Go here</button>
+                <select id="wp-corner-target" class="sel sm" aria-label="Use this spot as"></select>
+                <button id="wp-use-corner" class="btn sm" type="button">Use</button>
+              </div>
             </div>
           </div>
           <p id="map-status" class="muted small"></p>
@@ -378,6 +270,7 @@
               <span id="end-city-coords" class="mono" aria-live="polite"></span>
               <div class="end-city-options">
                 <button id="end-city-waypoint" class="btn sm" type="button">Set waypoint</button>
+                <button id="end-city-go" class="btn sm" type="button" title="Walk there with packet movement">Go</button>
                 <button id="end-city-done" class="btn sm" type="button">Mark done</button>
               </div>
             </div>
@@ -410,12 +303,136 @@
       </div>
     </section>
 
-    <!-- ========== MORE ========== -->
-    <section id="view-autobuild" class="view build-view" data-view="autobuild" aria-labelledby="build-title" hidden>
+    <!-- ========== JOBS: every task, one panel at a time ========== -->
+    <section id="view-jobs" class="view" data-view="jobs" aria-label="Jobs" hidden>
+      <nav id="job-strip" class="job-strip" aria-label="Jobs"></nav>
+      <p id="jobs-note" class="note" hidden></p>
+
+      <section id="job-miner" class="job-panel block" data-job="miner" aria-labelledby="job-miner-h" hidden>
+        <div class="block-h"><h2 id="job-miner-h">Diamond Miner</h2><span id="miner-line" class="task-state" role="status">Idle</span></div>
+        <div class="job-sec"><span class="lbl">Options</span>
+          <label class="fl" title="Ignore lava, water, gravel, and unknown chunk-edge blocks while diamond mining"><input id="miner-unsafe" type="checkbox"> Unsafe</label>
+          <label class="fl">Move <select id="miner-move" class="sel sm" aria-label="Miner movement">
+            <option value="packet">Packets</option>
+            <option value="keys">Keys</option>
+            <option value="touch">Touch</option>
+          </select></label>
+          <button class="btn sm" type="button" data-cmd=".miner home">Walk home</button>
+          <button class="btn sm" type="button" data-cmd=".miner sethome">Set home here</button>
+        </div>
+        <div class="job-go">
+          <button class="btn primary when-idle" type="button" data-cmd=".miner start">Start</button>
+          <button class="btn danger when-running" type="button" data-cmd=".miner stop">Stop</button>
+        </div>
+        <details class="fold job-adv"><summary>Advanced</summary>
+          <div class="job-settings" data-settings-for="diamondminer"><p class="muted small">Join a game to see every setting.</p></div>
+        </details>
+        <ol class="feed job-log" data-log="miner" aria-label="Diamond Miner log"></ol>
+      </section>
+      <section id="job-area" class="job-panel block" data-job="area" aria-labelledby="job-area-h" hidden>
+        <div class="block-h"><h2 id="job-area-h">Area Mine</h2><span id="area-line" class="task-state" role="status">None selected</span></div>
+        <div class="job-sec area-picker"><span class="lbl">Area</span>
+          <button class="btn sm" type="button" data-cmd=".miner area select" title="Tap two opposite corner blocks in game">Tap 2 corners</button>
+          <button class="btn sm" type="button" data-cmd=".miner area pos1" title="Set corner 1 where you stand">Corner 1 here</button>
+          <button class="btn sm" type="button" data-cmd=".miner area pos2" title="Set corner 2 where you stand">Corner 2 here</button>
+          <button class="btn sm" type="button" data-cmd=".miner area chunk" title="Select the 16×16 chunk you are standing in">This chunk</button>
+          <button class="btn sm" type="button" data-pick-map="area1" title="Open the Map, click a spot, then Use it as a corner">Pick on map</button>
+          <button class="btn sm" type="button" data-cmd=".miner area clear" title="Clear the selected box">Clear</button>
+        </div>
+        <div class="job-sec"><span class="lbl">Options</span>
+          <label class="fl">Order <select id="area-mode" class="sel sm" aria-label="Area mining method">
+            <option value="top">Top → Bottom</option>
+            <option value="side">Side → Side</option>
+            <option value="nearest">Nearest First</option>
+            <option value="bottom">Bottom → Top</option>
+            <option value="perimeter">Outside → In</option>
+          </select></label>
+          <label class="fl" title="Ignore lava, water, gravel, and unknown chunk-edge blocks"><input id="area-unsafe" type="checkbox"> Unsafe</label>
+        </div>
+        <div class="job-go">
+          <button id="area-start" class="btn primary when-idle" type="button">Start</button>
+          <button class="btn danger when-running" type="button" data-cmd=".miner area stop">Stop</button>
+        </div>
+        <ol class="feed job-log" data-log="area" aria-label="Area Mine log"></ol>
+      </section>
+      <section id="job-place" class="job-panel block" data-job="place" aria-labelledby="job-place-h" hidden>
+        <div class="block-h"><h2 id="job-place-h">Auto Place</h2><span id="place-line" class="task-state" role="status">None selected</span></div>
+        <div class="job-sec area-picker"><span class="lbl">Area</span>
+          <button class="btn sm" type="button" data-cmd=".place select" title="Tap two opposite corner blocks in game">Tap 2 corners</button>
+          <button class="btn sm" type="button" data-cmd=".place pos1" title="Set corner 1 where you stand">Corner 1 here</button>
+          <button class="btn sm" type="button" data-cmd=".place pos2" title="Set corner 2 where you stand">Corner 2 here</button>
+          <button class="btn sm" type="button" data-cmd=".place chunk" title="Select the 16×16 chunk you are standing in">This chunk</button>
+          <label class="fl">Wall <input id="place-wall-len" class="num sm" type="number" min="1" max="500" value="16" aria-label="Wall length">×<input id="place-wall-h" class="num sm" type="number" min="1" max="256" value="4" aria-label="Wall height"><button id="place-wall-btn" class="btn sm" type="button" title="Select a wall in front of you">Set</button></label>
+          <label class="fl">Floor <input id="place-floor-w" class="num sm" type="number" min="1" max="256" value="16" aria-label="Floor width">×<input id="place-floor-len" class="num sm" type="number" min="1" max="256" value="16" aria-label="Floor length"><button id="place-floor-btn" class="btn sm" type="button" title="Select a floor beneath your feet">Set</button></label>
+          <button class="btn sm" type="button" data-pick-map="place1" title="Open the Map, click a spot, then Use it as a corner">Pick on map</button>
+          <button class="btn sm" type="button" data-cmd=".place clear" title="Clear the selected box">Clear</button>
+        </div>
+        <div class="job-sec"><span class="lbl">Options</span>
+          <label class="fl">Order <select id="place-mode" class="sel sm" aria-label="Auto place method">
+            <option value="bottom">Bottom → Top (Wall)</option>
+            <option value="side">Side → Side</option>
+            <option value="nearest">Nearest First (Floor)</option>
+            <option value="top">Top → Bottom</option>
+            <option value="hollow">Hollow Walls</option>
+            <option value="brush">Floor Brush</option>
+          </select></label>
+          <label class="fl">Block <input id="place-block" class="txt sm" type="text" spellcheck="false" placeholder="held" aria-label="Block to place" title="Pin a block name or leave as 'held'"><button id="place-block-btn" class="btn sm" type="button">Pin</button></label>
+        </div>
+        <div class="job-go">
+          <button id="place-start" class="btn primary when-idle" type="button">Start</button>
+          <button class="btn danger when-running" type="button" data-cmd=".place stop">Stop</button>
+        </div>
+        <details class="fold job-adv"><summary>Advanced</summary>
+          <div class="job-settings" data-settings-for="autoplacer"><p class="muted small">Join a game to see every setting.</p></div>
+        </details>
+        <ol class="feed job-log" data-log="place" aria-label="Auto Place log"></ol>
+      </section>
+      <section id="job-tunnel" class="job-panel block" data-job="tunnel" aria-labelledby="job-tunnel-h" hidden>
+        <div class="block-h"><h2 id="job-tunnel-h">Tunnel</h2><span id="tunnel-line" class="task-state" role="status">Idle</span></div>
+        <div class="job-sec"><span class="lbl">Target</span>
+          <label class="fl">Mode <select id="tunnel-mode" class="sel sm" aria-label="Tunnel mode">
+            <option value="regular">Regular</option><option value="debris">Ancient Debris · Covered</option>
+          </select></label>
+          <label class="fl">Direction <select id="tunnel-dir" class="sel sm" aria-label="Tunnel direction">
+            <option value="facing">Facing</option><option value="north">North</option><option value="south">South</option><option value="east">East</option><option value="west">West</option>
+          </select></label>
+          <label class="fl">Blocks <input id="tunnel-len" class="num sm" type="number" min="1" max="10000" placeholder="∞" aria-label="Blocks to dig, empty for no limit" title="Leave empty to dig until you stop it"></label>
+        </div>
+        <div class="job-sec"><span class="lbl">Options</span>
+          <label class="fl" title="Stop and quit when edible food drops to this count (0 disables)">Food reserve <input id="tunnel-food" class="num sm" type="number" min="0" max="64" value="2" aria-label="Food reserve"></label>
+          <label class="fl" title="Leave the game whenever the tunnel stops: pickaxe worn down, food reserve, lava, mobs. For unattended runs."><input id="tunnel-quit" type="checkbox"> Quit when stopped</label>
+          <button class="btn sm" type="button" data-cmd=".autotunnel drop junk" title="Drop Nether junk stacks (keeps one lava-plugging stack)">Drop junk</button>
+        </div>
+        <div class="job-go">
+          <button id="tunnel-start" class="btn primary when-idle" type="button">Start</button>
+          <button class="btn when-idle" type="button" data-cmd=".autotunnel home" title="Walk back to the start of the saved tunnel without digging">Walk home</button>
+          <button class="btn danger when-running" type="button" data-cmd=".autotunnel stop">Stop</button>
+        </div>
+        <details class="fold job-adv"><summary>Advanced</summary>
+          <div class="job-settings" data-settings-for="autotunnel"><p class="muted small">Join a game to see every setting.</p></div>
+        </details>
+        <ol class="feed job-log" data-log="tunnel" aria-label="Tunnel log"></ol>
+      </section>
+      <section id="job-surface" class="job-panel block" data-job="surface" aria-labelledby="job-surface-h" hidden>
+        <div class="block-h"><h2 id="job-surface-h">Surface</h2><span id="surface-line" class="task-state" role="status">Idle</span></div>
+        <div class="job-sec"><span class="lbl">Target</span>
+          <label class="fl" title="Stop at this height. Leave empty to dig until open sky.">Stop at Y <input id="surface-y" class="num sm" type="number" min="-64" max="320" placeholder="sky" aria-label="Target height, empty for open sky"></label>
+        </div>
+        <div class="job-go">
+          <button id="surface-start" class="btn primary when-idle" type="button">Start</button>
+          <button class="btn danger when-running" type="button" data-cmd=".surface stop">Stop</button>
+        </div>
+        <details class="fold job-adv"><summary>Advanced</summary>
+          <div class="job-settings" data-settings-for="surface"><p class="muted small">Join a game to see every setting.</p></div>
+        </details>
+        <ol class="feed job-log" data-log="surface" aria-label="Surface log"></ol>
+      </section>
+    <section id="job-build" class="job-panel build-view" data-job="build" aria-labelledby="build-title" hidden>
       <header class="build-header">
         <div><h1 id="build-title">AutoBuild</h1><p id="build-session" class="muted" role="status">Connecting to the proxy…</p></div>
         <button class="btn build-emergency" type="button" data-build-action="emergency" disabled>Emergency stop</button>
       </header>
+      <nav id="build-steps" class="build-steps" aria-label="AutoBuild steps"></nav>
       <div class="build-workbench">
         <div class="build-main">
           <section class="block build-stage" aria-labelledby="build-library-title">
@@ -491,7 +508,7 @@
         <aside class="build-side" aria-label="Build setup and player">
           <form class="block build-settings" id="build-settings">
             <p id="build-live-note" class="muted small" hidden>Building: Air place, Realm-safe timing, auto-select, mob and night options apply right away. Pause to change the rest.</p>
-            <div class="block-h"><h2>1 · Place &amp; Orient</h2><div class="build-controls"><button class="btn sm" id="build-here" type="button">Snap to feet</button><button class="btn sm" id="build-ahead" type="button">5 blocks ahead</button></div></div>
+            <div class="block-h"><h2 id="build-place-h">Place &amp; orient</h2><div class="build-controls"><button class="btn sm" id="build-here" type="button" title="Anchor at your feet">Here</button><button class="btn sm" id="build-ahead" type="button">5 blocks ahead</button><button class="btn sm" type="button" data-pick-map="build" title="Open the Map, click a spot, then Use it as the anchor">Pick on map</button></div></div>
           <fieldset class="build-fieldset"><legend>World anchor</legend><div class="build-coordinates">
             <label>X <input name="anchor_x" type="number" value="0" required></label>
             <label>Y <input name="anchor_y" type="number" value="0" required></label>
@@ -507,27 +524,27 @@
             <button class="btn sm" type="button" data-build-nudge="z:1" title="Move South (+Z)">+Z</button>
             <button class="btn sm" type="button" id="build-rotate-90" title="Rotate 90 degrees clockwise">Rotate 90°</button>
             <button class="btn sm" type="button" id="build-flip-mirror" title="Cycle mirror (Off / X / Z)">Flip mirror</button>
+            <span id="build-orient" class="muted small" aria-live="polite"></span>
           </div>
           <p class="muted small build-nudge-hint">Colors match block types. Point crosshair at any box in-game to see its block name.</p></fieldset>
-            <div class="build-fields">
-              <label>Rotation <select name="rotation"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
-              <label>Mirror <select name="mirror"><option value="none">Off</option><option value="x">X</option><option value="z">Z</option></select></label>
-            </div>
+            <input type="hidden" name="rotation" value="0">
+            <input type="hidden" name="mirror" value="none">
+            <input type="hidden" name="mode" value="semi">
 
             <div class="build-step-block">
-              <div class="block-h"><h2>2 · Build Mode</h2></div>
+              <div class="block-h"><h2 id="build-mode-h">Mode</h2></div>
               <div class="build-mode-cards" role="group" aria-label="Build mode">
                 <button class="btn build-mode-btn" type="button" data-build-mode="manual"><strong>Guide Me</strong><span>Colored hologram + crosshair ID + auto-select hotbar</span></button>
                 <button class="btn build-mode-btn" type="button" data-build-mode="semi"><strong>Easy Place</strong><span>You walk, proxy places blocks in reach with exact facing</span></button>
                 <button class="btn build-mode-btn" type="button" data-build-mode="automatic"><strong>Full Auto</strong><span>Proxy walks and places blocks automatically</span></button>
+                <button class="btn build-mode-btn" type="button" data-build-mode="full"><strong>Autonomous</strong><span>Full Auto plus fetching, gathering and crafting supplies</span></button>
               </div>
-              <button class="btn sm" id="build-switch-mode" type="button" hidden>Switch mode during build</button>
+              <p class="muted small">Switching mode while building applies at once.</p>
             </div>
 
             <details class="fold"><summary>Advanced settings</summary>
               <div class="build-fields">
                 <label>Dimension <select name="dimension"><option value="0">Overworld</option><option value="1">Nether</option><option value="2">End</option></select></label>
-                <label>Build mode <select name="mode"><option value="manual">Manual assisted</option><option value="semi">Semi-automatic</option><option value="automatic">Automatic</option><option value="full">Fully autonomous</option></select></label>
                 <label>Supply <select name="material"><option value="inventory">Inventory only</option><option value="storage">Designated storage</option><option value="gather">Gather in selected area</option><option value="full">Autonomous supplies</option></select></label>
                 <label>Order <select name="algorithm"><option value="adaptive">Adaptive</option><option value="bottom_up">Bottom-up</option><option value="nearest">Nearest first</option><option value="materials">Held material first</option><option value="sections">Section by section</option></select></label>
                 <label>Placement interval (ticks) <input name="interval" type="number" min="1" max="20" required></label>
@@ -602,12 +619,11 @@
               <label class="build-check"><input name="auto_resume" type="checkbox"> Resume an active job after reconnect</label>
             </details>
             </details>
-            <button class="btn primary" id="build-apply" type="submit">Apply settings</button>
+            <button class="btn primary" id="build-apply" type="submit">Apply settings <span class="dirty-dot" aria-label="unsaved changes" hidden>●</span></button>
           </form>
           <section class="block" aria-labelledby="build-player-title">
             <div class="block-h"><h2 id="build-player-title">Player</h2></div>
             <dl id="build-player" class="build-metrics"></dl>
-            <details class="fold"><summary>Inventory</summary><ul id="build-inventory" class="build-list build-scroll"></ul></details>
           </section>
           <section class="block" aria-labelledby="build-events-title">
             <div class="block-h"><h2 id="build-events-title">Activity</h2></div>
@@ -616,10 +632,60 @@
         </aside>
       </div>
     </section>
+      <section id="job-move" class="job-panel block" data-job="move" aria-labelledby="job-move-h" hidden>
+        <div class="block-h"><h2 id="job-move-h">Move</h2><span id="move-line" class="task-state" role="status"></span></div>
+        <form id="goto-form" class="job-sec"><span class="lbl">Go to</span>
+          <label class="fl">X <input id="goto-x" class="num sm" type="number"></label>
+          <label class="fl">Y <input id="goto-y" class="num sm" type="number" placeholder="here" title="Leave empty to keep your current height"></label>
+          <label class="fl">Z <input id="goto-z" class="num sm" type="number"></label>
+          <button id="goto-here" class="btn sm" type="button" title="Fill in where you stand" aria-label="Fill in my position">Here</button>
+          <button class="btn sm" type="button" data-pick-map="go" title="Open the Map, click a spot, then choose Go here">Pick on map</button>
+          <button class="btn sm primary" type="submit">Go</button>
+          <button class="btn sm danger when-running" type="button" data-cmd=".goto stop">Stop</button>
+        </form>
+        <div class="job-sec nudge-pad"><span class="lbl">Nudge</span>
+          <label class="fl">Blocks <input id="nudge-blocks" class="num sm" type="number" min="1" max="64" value="3" aria-label="Blocks to nudge"></label>
+          <button class="btn sm" type="button" data-nudge="left">◀ Left</button>
+          <button class="btn sm" type="button" data-nudge="forward">▲ Fwd</button>
+          <button class="btn sm" type="button" data-nudge="back">▼ Back</button>
+          <button class="btn sm" type="button" data-nudge="right">Right ▶</button>
+          <button class="btn sm" type="button" data-nudge="north">N</button>
+          <button class="btn sm" type="button" data-nudge="east">E</button>
+          <button class="btn sm" type="button" data-nudge="south">S</button>
+          <button class="btn sm" type="button" data-nudge="west">W</button>
+        </div>
+        <ol class="feed job-log" data-log="move" aria-label="Move log"></ol>
+      </section>
+      <section id="job-macros" class="job-panel block" data-job="macros" aria-labelledby="macros-h" hidden>
+        <div class="block-h"><h2 id="macros-h">Macros</h2><span id="macros-line" class="task-state" role="status"></span><button id="reload-btn" class="btn sm" type="button">Reload</button><button id="stop-all-btn" class="btn sm danger" type="button">Stop all</button></div>
+        <ul id="macro-list" class="rows"></ul>
+        <details class="fold job-adv"><summary>Edit macros.json <span id="macros-path" class="muted small"></span></summary>
+          <textarea id="macros-editor" class="code" rows="14" spellcheck="false" aria-label="macros.json"></textarea>
+          <button id="save-btn" class="btn sm primary" type="button">Validate &amp; save</button>
+        </details>
+        <p id="macros-msg" class="muted small" role="status"></p>
+      </section>
+      <section id="job-cut" class="job-panel block" data-job="cut" aria-labelledby="job-cut-h" hidden>
+        <div class="block-h"><h2 id="job-cut-h">Packet Cut</h2><span id="cut-line" class="task-state" role="status">Off</span></div>
+        <div class="job-sec"><span class="lbl">Arm</span>
+          <label class="fl">Delay ms <input id="cut-ms" class="num sm" type="number" min="0" max="5000" value="0" aria-label="Cut delay milliseconds"></label>
+          <button id="cut-arm" class="btn sm" type="button" title="Drop upstream after the next inventory move">Arm</button>
+          <label class="fl">Idle s <input id="cut-idle-sec" class="num sm" type="number" min="1" max="60" value="12" aria-label="Cut idle seconds"></label>
+          <button id="cut-idle" class="btn sm" type="button" title="Drop upstream after idle seconds">Idle</button>
+        </div>
+        <div class="job-go">
+          <button class="btn" type="button" data-cmd=".cut now" title="Cut upstream immediately">Cut now</button>
+          <button class="btn" type="button" data-cmd=".dropcut" title="Drop held stack and cut">DropCut</button>
+          <button class="btn danger when-running" type="button" data-cmd=".cut off" title="Disarm packet cut">Disarm</button>
+        </div>
+        <ol class="feed job-log" data-log="cut" aria-label="Packet Cut log"></ol>
+      </section>
+    </section>
 
-    <section id="view-more" class="view" data-view="more" aria-label="More" hidden>
-      <nav class="subnav" aria-label="More sections">
-        <a href="#sec-chat" data-sec="sec-chat">Chat</a><a href="#sec-logs" data-sec="sec-logs">Logs</a><a href="#binds-section" data-sec="binds-section">Keys</a><a href="#sec-macros" data-sec="sec-macros">Macros</a><a href="#sec-conn" data-sec="sec-conn">Connection</a><a href="#sec-help" data-sec="sec-help sec-settings">Help</a>
+    <!-- ========== SYSTEM: chat, keys, logs, settings, help ========== -->
+    <section id="view-system" class="view" data-view="system" aria-label="System" hidden>
+      <nav class="subnav" aria-label="System sections">
+        <a href="#sec-chat" data-sec="sec-chat">Chat <span class="n chat-n"></span></a><a href="#binds-section" data-sec="binds-section">Keys</a><a href="#sec-logs" data-sec="sec-logs">Logs</a><a href="#sec-settings" data-sec="sec-settings">Settings</a><a href="#sec-help" data-sec="sec-help">Help</a>
       </nav>
 
       <section id="sec-chat" class="block" aria-labelledby="chat-h">
@@ -664,54 +730,23 @@
         <p id="binds-feedback" class="muted small" role="status"></p>
       </section>
 
-      <section id="sec-macros" class="block" aria-labelledby="macros-h">
-        <div class="block-h"><h2 id="macros-h">Macros</h2><button id="reload-btn" class="btn sm" type="button">Reload</button><button id="stop-all-btn" class="btn sm danger" type="button">Stop all</button></div>
-        <ul id="macro-list" class="rows"></ul>
-        <details class="fold"><summary>Edit macros.json <span id="macros-path" class="muted small"></span></summary>
-          <textarea id="macros-editor" class="code" rows="14" spellcheck="false" aria-label="macros.json"></textarea>
-          <button id="save-btn" class="btn sm primary" type="button">Validate &amp; save</button>
-        </details>
-        <p id="macros-msg" class="muted small" role="status"></p>
-      </section>
-
-      <section id="sec-conn" class="block" aria-labelledby="conn-h">
-        <div class="block-h"><h2 id="conn-h">Connection</h2><button id="more-repair" class="btn sm" type="button">Repair bridge</button></div>
-        <dl id="conn-all" class="checks all"></dl>
-        <p id="conn-meta" class="muted small"></p>
-      </section>
-
       <section id="sec-settings" class="block" aria-labelledby="set-h">
         <div class="block-h"><h2 id="set-h">Settings</h2></div>
+        <p class="small muted">The UI remembers your panes, filters, open tabs and pins in this browser.</p>
         <div class="btn-row">
           <button id="reset-ui" class="btn sm" type="button" title="Forget pins, filters and the last tab">Reset layout memory</button>
         </div>
       </section>
 
       <section id="sec-help" class="block" aria-labelledby="guide-heading">
-        <div class="block-h"><h2 id="guide-heading">Command guide</h2><span class="muted small">Click a command to put it in the command box.</span></div>
-        <div class="guide">
-          <dl>
-            <dt>Menus</dt>
-            <dd><code class="cmd">.gui</code> hacks menu · <code class="cmd">.mods</code> world mods · <code class="cmd">.hacks</code> list · <code class="cmd">.help</code></dd>
-            <dt>Hacks</dt>
-            <dd><code class="cmd">.t killaura</code> toggle · <code class="cmd">.info killaura</code> settings · <code class="cmd">.killaura range 4</code> set · <code class="cmd">.preset save pvp</code> · <code class="cmd">.friend add Steve</code></dd>
-            <dt>X-ray &amp; Visibility</dt>
-            <dd><code class="cmd">.xray outline</code> ores + chests · <code class="cmd">.xray storage</code> storage only · <code class="cmd">.xray search ancient_debris</code> block search · <code class="cmd">.xray all</code> / <code class="cmd">.xray overworld</code> / <code class="cmd">.xray nether</code> · <code class="cmd">.daylight</code> · <code class="cmd">.weather</code> · <code class="cmd">.nightvision</code> · <code class="cmd">.coords</code> · <code class="cmd">.profile save</code> · <code class="cmd">.blockesp add ancient_debris</code></dd>
-            <dt>Navigation</dt>
-            <dd><code class="cmd">.hud</code> · <code class="cmd">.wp add home</code> · <code class="cmd">.wp near</code> · <code class="cmd">.wp select home</code> · <code class="cmd">.wp beacons on</code> · <code class="cmd">.wp export</code> · <code class="cmd">.death</code> · <code class="cmd">.find diamond</code> · <code class="cmd">.goto 0 64 0</code> · <code class="cmd">.nudge forward 3</code></dd>
-            <dt>Automation</dt>
-            <dd><code class="cmd">.miner start</code> · <code class="cmd">.miner area select</code> · <code class="cmd">.miner area chunk</code> · <code class="cmd">.miner area start side</code> · <code class="cmd">.place select</code> · <code class="cmd">.place wall 16 4</code> · <code class="cmd">.place floor 16 16</code> · <code class="cmd">.place block held</code> · <code class="cmd">.place start brush</code> · <code class="cmd">.autotunnel start debris facing 0</code> · <code class="cmd">.autotunnel drop junk</code> · <code class="cmd">.vein</code> · <code class="cmd">.chop stop</code> · <code class="cmd">.build status</code> · <code class="cmd">.macro list</code> · <code class="cmd">.players</code> · <code class="cmd">.seen Steve</code> · <code class="cmd">.mute Steve</code> · <code class="cmd">.unmute Steve</code></dd>
-            <dt>Emergency</dt>
-            <dd><code class="cmd">.panic</code> everything off · <code class="cmd">.cut 0</code> / <code class="cmd">.dropcut</code> packet cut · <code class="cmd">/example:menu</code> Realm add-on menu</dd>
-          </dl>
-          <h3>Shortcuts (browser focused)</h3>
-          <p class="small"><kbd>Ctrl K</kbd> palette · <kbd>Alt 1-5</kbd> open a view in the focused pane · <kbd>Alt Shift 1-3</kbd> number of panes · <kbd>/</kbd> search mods · <kbd>.</kbd> command box · <kbd>Esc</kbd> close / clear. In game, your PC keybinds (More → Keys) work while MuMu is focused.</p>
-        </div>
-        <h3 id="mods-ref-heading">World mods reference</h3>
-        <ul id="modules" class="rows small"></ul>
+        <div class="block-h"><h2 id="guide-heading">Commands</h2><span class="muted small">Click a command to put it in the command box.</span></div>
+        <div id="help-commands" class="guide"></div>
+        <h3>Shortcuts (browser focused)</h3>
+        <p class="small"><kbd>Ctrl K</kbd> palette · <kbd>Alt 1-5</kbd> Home, Modules, Jobs, Map, System in the focused pane · <kbd>Alt Shift 1-3</kbd> number of panes · <kbd>/</kbd> search modules · <kbd>.</kbd> command box · <kbd>Esc</kbd> close / clear. In game, your PC keybinds (System → Keys) work while MuMu is focused.</p>
       </section>
     </section>
   </main>
+
 
   <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 

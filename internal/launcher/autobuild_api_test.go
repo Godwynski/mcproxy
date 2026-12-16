@@ -151,7 +151,7 @@ func TestAutoBuildLibraryWorksWithoutPlayer(t *testing.T) {
 	h := autoBuildTestHandler(t, autoBuildTestProxy(t, dir, target))
 	page := getReq(h, "/autobuild")
 	mediaType, _, _ := mime.ParseMediaType(page.Header().Get("Content-Type"))
-	if page.Code != http.StatusOK || mediaType != "text/html" || !strings.Contains(page.Body.String(), `data-view="autobuild"`) {
+	if page.Code != http.StatusOK || mediaType != "text/html" || !strings.Contains(page.Body.String(), `data-job="build"`) {
 		t.Fatalf("open AutoBuild page: status %d, media type %q", page.Code, mediaType)
 	}
 	var offline proxy.AutoBuildView

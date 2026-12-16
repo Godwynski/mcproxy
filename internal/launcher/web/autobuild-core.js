@@ -198,5 +198,24 @@
     return displayName(name) + " × " + n + " · AutoBuild can't place this block";
   }
 
-  Object.assign(globalThis, { liveOptions, settingLocked, unsupportedNote, outOf20,buildConfig, buildProjection, fitProjection, buildActionPayload, nudgeAnchor, stepRotation, nextMirror, placeAheadOfPlayer, buildActionStates, stackLabel, materialPlan });
+  // AutoBuild step strip: Structure → Place → Mode → Materials → Start. `current` is the first
+  // step that is not done yet; ids are the headings the strip scrolls to.
+  function buildSteps({ structure, placed, mode, ready = 0, total = 0, state = "idle" } = {}) {
+    const steps = [
+      { id: "build-library-title", label: "Structure", done: Boolean(structure) },
+      { id: "build-place-h", label: "Place", done: Boolean(structure) && Boolean(placed) },
+      { id: "build-mode-h", label: "Mode", done: Boolean(structure) && Boolean(mode) },
+      { id: "build-materials-title", label: "Materials", done: total > 0 && ready >= total },
+      { id: "build-progress-title", label: "Start", done: ["running", "paused", "cleanup", "complete"].includes(state) },
+    ];
+    const current = steps.findIndex((s) => !s.done);
+    return steps.map((s, i) => ({ ...s, current: i === current }));
+  }
+
+  function orientLabel(rotation, mirror) {
+    const m = String(mirror || "none");
+    return `Rotation ${Number(rotation) || 0}° · mirror ${m === "none" ? "off" : m.toUpperCase()}`;
+  }
+
+  Object.assign(globalThis, { buildSteps, orientLabel, liveOptions, settingLocked, unsupportedNote, outOf20,buildConfig, buildProjection, fitProjection, buildActionPayload, nudgeAnchor, stepRotation, nextMirror, placeAheadOfPlayer, buildActionStates, stackLabel, materialPlan });
 })();

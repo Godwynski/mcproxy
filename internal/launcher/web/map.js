@@ -48,11 +48,6 @@
   const miniAddCancelBtn = document.getElementById("mini-wp-cancel");
   const miniWpHereBtn = document.getElementById("mini-wp-here");
   const miniDimEl = document.getElementById("mini-map-dim");
-  const miniVitalsEl = document.getElementById("mini-map-vitals");
-  const miniHpFill = document.getElementById("mini-hp-fill");
-  const miniHpText = document.getElementById("mini-hp-text");
-  const miniFoodFill = document.getElementById("mini-food-fill");
-  const miniFoodText = document.getElementById("mini-food-text");
   const miniFullBtn = document.getElementById("mini-map-full");
 
   function dimName(dim) {
@@ -145,6 +140,7 @@
     redraw: () => drawScene(fullSurface),
     focus: (city) => panSurfaceTo(fullSurface, city.x, city.z),
     waypoint: (city) => openAddAtWorld(fullSurface, city.x, city.z, city.y, `End City ${city.x}, ${city.z}`),
+    go: (city) => window.goTo?.(city.x, city.y, city.z),
     reportError: (message) => window.toast?.(message, { error: true }),
   }) : null;
 
@@ -552,6 +548,17 @@
         actions.append(locBtn);
       }
 
+      const goBtn = document.createElement("button");
+      goBtn.type = "button";
+      goBtn.className = "button small";
+      goBtn.textContent = "Go";
+      goBtn.dataset.focusKey = id + "-go";
+      goBtn.setAttribute("aria-label", "Walk to " + wp.name);
+      goBtn.disabled = wp.dimension !== dim;
+      goBtn.title = wp.dimension !== dim ? "In another dimension" : "Walk there with packet movement";
+      goBtn.addEventListener("click", () => window.goTo?.(wp.x, wp.y, wp.z));
+      actions.append(goBtn);
+
       const selBtn = document.createElement("button");
       selBtn.type = "button";
       selBtn.className = "button small";
@@ -659,9 +666,41 @@
       surface.addCoordsEl.textContent = formatDisplay(surface.pendingAddCoords.x, y, surface.pendingAddCoords.z, dim);
     }
     if (surface.addNameInput) surface.addNameInput.value = name;
+    if (surface === fullSurface) syncCornerTarget();
     surface.popover.hidden = false;
     surface.addNameInput?.focus();
   }
+
+  // The full map's popover also walks there or fills a job corner / AutoBuild anchor.
+  const goHereBtn = document.getElementById("wp-go-here");
+  const cornerSel = document.getElementById("wp-corner-target");
+  const useCornerBtn = document.getElementById("wp-use-corner");
+  if (cornerSel && typeof CORNER_TARGETS !== "undefined") {
+    cornerSel.replaceChildren(...CORNER_TARGETS.map((c) => { const o = document.createElement("option"); o.value = c.id; o.textContent = c.label; return o; }));
+  }
+  function syncCornerTarget() {
+    const t = store.get("ui.cornerTarget");
+    if (cornerSel && t && t !== "go" && [...cornerSel.options].some((o) => o.value === t)) cornerSel.value = t;
+  }
+  window.addEventListener("launcher:pick", syncCornerTarget);
+  goHereBtn?.addEventListener("click", () => {
+    const c = fullSurface?.pendingAddCoords;
+    if (!c) return;
+    closeAdd(fullSurface, true);
+    window.goTo?.(c.x, c.y, c.z);
+  });
+  useCornerBtn?.addEventListener("click", () => {
+    const c = fullSurface?.pendingAddCoords;
+    if (!c || !cornerSel) return;
+    const target = cornerSel.value;
+    store.set("ui.cornerTarget", target);
+    closeAdd(fullSurface, true);
+    if (target === "build") { window.setBuildAnchor?.(c.x, c.y, c.z); return; }
+    const line = cornerCommand(target, c.x, c.y, c.z);
+    if (line) window.runCommand?.(line);
+    const job = CORNER_TARGETS.find((x) => x.id === target)?.job;
+    if (job) window.toast?.("Set. Open Jobs → " + jobById(job).label + " to start.", { action: { label: "Open", run: () => window.showJob?.(job) } });
+  });
 
   function openAdd(surface, px, py) {
     const { wx, wz } = toWorld(surface, px, py);
@@ -683,29 +722,13 @@
     }
   }
 
-  function updateMiniVitals(live) {
-    if (!miniVitalsEl) return;
-    if (!live || !live.in_game || !live.state) {
-      miniVitalsEl.hidden = true;
-      return;
-    }
-    const s = live.state;
-    const hp = Math.max(0, Math.min(20, Number(s.health) || 0));
-    const food = Math.max(0, Math.min(20, Number(s.hunger) || 0));
-    miniVitalsEl.hidden = false;
-    if (miniHpFill) miniHpFill.style.width = `${(hp / 20) * 100}%`;
-    if (miniHpText) miniHpText.textContent = `${Math.round(hp)}`;
-    if (miniFoodFill) miniFoodFill.style.width = `${(food / 20) * 100}%`;
-    if (miniFoodText) miniFoodText.textContent = `${Math.round(food)}`;
-  }
-
   function isMapViewActive() {
     return typeof window.isViewVisible === "function" && window.isViewVisible("map");
   }
 
   function isMiniDockActive() {
-    // Minimap lives in the Play cockpit; poll only while it is actually on screen.
-    const shown = typeof window.isViewVisible === "function" ? window.isViewVisible("play") : false;
+    // Minimap lives on Home; poll only while it is actually on screen.
+    const shown = typeof window.isViewVisible === "function" ? window.isViewVisible("home") : false;
     return shown && Boolean(miniSurface) && miniCanvas.offsetParent !== null;
   }
 
@@ -725,11 +748,7 @@
     if (!active.length || document.visibilityState !== "visible") return;
     const version = ++pollVersion;
     try {
-      const wantVitals = isMiniDockActive();
-      const [meta, live] = await Promise.all([
-        request("/api/map/meta"),
-        wantVitals ? request("/api/live").catch(() => null) : Promise.resolve(null),
-      ]);
+      const meta = await request("/api/map/meta");
       if (version !== pollVersion) return;
 
       if (lastMeta?.target_id !== meta.target_id) {
@@ -759,7 +778,6 @@
         beaconsBtn.classList.toggle("primary", Boolean(meta.beacons));
       }
       updateReadouts(meta);
-      if (wantVitals) updateMiniVitals(live);
       if (isMapViewActive()) renderWaypointList(meta);
 
       for (const s of active) {
@@ -1188,6 +1206,11 @@
           show.type = "button";
           show.addEventListener("click", () => panSurfaceTo(fullSurface, c.x, c.z));
           end.append(show);
+          const go = el("button", "btn sm", "Go");
+          go.type = "button";
+          go.title = "Walk to this container";
+          go.addEventListener("click", () => window.goTo?.(c.x, c.y, c.z));
+          end.append(go);
           const wp = el("button", "btn sm", "+ WP");
           wp.type = "button";
           wp.addEventListener("click", () => openAddAtWorld(fullSurface, c.x, c.z, c.y, `Chest: ${q}`));

@@ -197,7 +197,7 @@ func New(addr string, gamePort int, directory realmDirectory, device device, run
 	mux.Handle("GET /", staticWithCharset(http.FileServerFS(static)))
 	shell := serveShell(static)
 	mux.HandleFunc("GET /autobuild", shell)
-	for _, route := range []string{"GET /hacks", "GET /hacks/{$}", "GET /control", "GET /control/{$}", "GET /settings", "GET /settings/{$}", "GET /map.html", "GET /map", "GET /social.html", "GET /social", "GET /macros.html", "GET /macros", "GET /mods", "GET /mods/{$}", "GET /more", "GET /more/{$}", "GET /play", "GET /play/{$}"} {
+	for _, route := range []string{"GET /hacks", "GET /hacks/{$}", "GET /control", "GET /control/{$}", "GET /settings", "GET /settings/{$}", "GET /map.html", "GET /map", "GET /social.html", "GET /social", "GET /macros.html", "GET /macros", "GET /mods", "GET /mods/{$}", "GET /more", "GET /more/{$}", "GET /play", "GET /play/{$}", "GET /home", "GET /home/{$}", "GET /modules", "GET /modules/{$}", "GET /jobs", "GET /jobs/{$}", "GET /system", "GET /system/{$}"} {
 		mux.HandleFunc(route, shell)
 	}
 	mux.HandleFunc("GET /api/realms", h.listRealms)

@@ -480,42 +480,127 @@ test("quickChips lists on modules first, then pinned off ones, without duplicate
 });
 
 test("normalizeLayout repairs saved layouts and keeps three distinct views", () => {
-  assert.deepEqual(norm(core.normalizeLayout(null)), { count: 2, views: ["play", "mods", "map"], sizes: [1, 1, 1], focus: 0 });
-  const fixed = core.normalizeLayout({ count: 9, views: ["mods", "mods", "bogus", "autobuild"], sizes: [0, -1, 99], focus: 7 });
+  assert.deepEqual(norm(core.normalizeLayout(null)), { count: 2, views: ["home", "modules", "map"], sizes: [1, 1, 1], focus: 0 });
+  const fixed = core.normalizeLayout({ count: 9, views: ["modules", "modules", "bogus", "jobs"], sizes: [0, -1, 99], focus: 7 });
   assert.equal(fixed.count, 2);
-  assert.deepEqual(norm(fixed.views), ["mods", "autobuild", "play"]);
+  assert.deepEqual(norm(fixed.views), ["modules", "jobs", "home"]);
   assert.deepEqual(norm(fixed.sizes), [1, 1, 5]);
   assert.equal(fixed.focus, 0);
   assert.equal(core.normalizeLayout({ count: 1 }).focus, 0);
   assert.equal(core.normalizeLayout({ count: 3, focus: 2 }).focus, 2);
 });
 
+test("saved layouts from before the overhaul migrate to the new view names", () => {
+  const old = core.normalizeLayout({ count: 3, views: ["play", "autobuild", "more"], focus: 1 });
+  assert.deepEqual(norm(old.views), ["home", "jobs", "system"]);
+  assert.equal(old.focus, 1);
+  assert.deepEqual(norm(core.normalizeLayout({ views: ["mods", "modules", "map"] }).views), ["modules", "map", "home"], "an old and new name for one view collapse to one");
+  assert.equal(core.viewName("mods"), "modules");
+  assert.equal(core.viewName("map"), "map");
+  assert.equal(core.openView(core.normalizeLayout(null), "more", 1400).views[0], "system");
+});
+
 test("placeView swaps instead of showing a view twice", () => {
-  const base = core.normalizeLayout({ count: 2, views: ["map", "mods", "play"], focus: 0 });
-  const swapped = core.placeView(base, 0, "mods");
-  assert.deepEqual(norm(swapped.views), ["mods", "map", "play"]);
+  const base = core.normalizeLayout({ count: 2, views: ["map", "modules", "home"], focus: 0 });
+  const swapped = core.placeView(base, 0, "modules");
+  assert.deepEqual(norm(swapped.views), ["modules", "map", "home"]);
   assert.equal(swapped.focus, 0);
-  const fresh = core.placeView(base, 1, "autobuild");
-  assert.deepEqual(norm(fresh.views), ["map", "autobuild", "play"]);
-  assert.deepEqual(norm(core.placeView(base, 0, "nope").views), ["map", "mods", "play"]);
-  assert.deepEqual(norm(base.views), ["map", "mods", "play"], "input is not mutated");
+  const fresh = core.placeView(base, 1, "jobs");
+  assert.deepEqual(norm(fresh.views), ["map", "jobs", "home"]);
+  assert.deepEqual(norm(core.placeView(base, 0, "nope").views), ["map", "modules", "home"]);
+  assert.deepEqual(norm(base.views), ["map", "modules", "home"], "input is not mutated");
 });
 
 test("openView focuses a visible view, else loads it into the focused pane", () => {
-  const base = core.normalizeLayout({ count: 2, views: ["map", "mods", "play"], focus: 1 });
+  const base = core.normalizeLayout({ count: 2, views: ["map", "modules", "home"], focus: 1 });
   const focusMap = core.openView(base, "map", 1400);
-  assert.deepEqual(norm(focusMap.views), ["map", "mods", "play"]);
+  assert.deepEqual(norm(focusMap.views), ["map", "modules", "home"]);
   assert.equal(focusMap.focus, 0);
-  const load = core.openView(base, "autobuild", 1400);
-  assert.deepEqual(norm(load.views), ["map", "autobuild", "play"]);
+  const load = core.openView(base, "jobs", 1400);
+  assert.deepEqual(norm(load.views), ["map", "jobs", "home"]);
   assert.equal(load.focus, 1);
-  // "play" sits in hidden slot 2: it swaps into the focused pane.
-  assert.deepEqual(norm(core.openView(base, "play", 1400).views), ["map", "play", "mods"]);
+  // "home" sits in hidden slot 2: it swaps into the focused pane.
+  assert.deepEqual(norm(core.openView(base, "home", 1400).views), ["map", "home", "modules"]);
   // Narrow: only the focused pane is visible, so "map" is loaded there.
   const narrow = core.openView(base, "map", 600);
   assert.equal(narrow.views[narrow.focus], "map");
   assert.deepEqual(norm(core.visibleSlots(base, 600)), [1]);
   assert.deepEqual(norm(core.visibleSlots(core.setPaneCount(base, 3), 1400)), [0, 1, 2]);
+});
+
+test("runningJobs keeps JOBS order and never hides an unknown running id", () => {
+  assert.deepEqual(core.runningJobs({ running_jobs: ["cut", "miner", "vein"] }).map((j) => j.id), ["miner", "cut", "vein"]);
+  const unknown = core.runningJobs({ running_jobs: ["miner", "laser"] });
+  assert.deepEqual(unknown.map((j) => j.id), ["miner", "laser"]);
+  assert.equal(unknown[1].stop, "", "unknown jobs have no Stop command");
+  assert.deepEqual(core.runningJobs(null), []);
+  assert.deepEqual(core.runningJobs({ running_jobs: "miner" }), []);
+  for (const j of core.JOBS) assert.match(j.stop, /^\.[a-z]+ /, j.id + " has a stop command");
+});
+
+test("jobChips follow pins, drop non-panel and unknown jobs, and flag running ones", () => {
+  const chips = core.jobChips(["tunnel", "vein", "nope", "tunnel", "cut"], ["cut"]);
+  assert.deepEqual(chips.map((c) => [c.id, c.running]), [["tunnel", false], ["cut", true]]);
+  assert.deepEqual(core.jobChips(null, []).map((c) => c.id), core.DEFAULT_JOB_PINS);
+  assert.ok(!core.DEFAULT_JOB_PINS.includes("cut"), "Packet Cut is unpinned by default");
+  assert.deepEqual(core.jobChips([], ["miner"]), []);
+});
+
+test("moduleKind separates job rows, switches, add-ons and info rows", () => {
+  assert.equal(core.moduleKind({ hack_id: "diamondminer" }), "job");
+  assert.equal(core.moduleKind({ hack_id: "surface" }), "job");
+  assert.equal(core.moduleKind({ hack_id: "veinminer" }), "switch", "VeinMiner stays a toggle");
+  assert.equal(core.moduleKind({ hack_id: "treechop" }), "switch");
+  assert.equal(core.moduleKind({ id: "xray", state: "Off (All ores, Outline)" }), "switch");
+  assert.equal(core.moduleKind({ id: "waypoints", state: "Ready" }), "info");
+  assert.equal(core.moduleKind({ id: "addon_glide", category: "Realm Add-on" }), "addon");
+  assert.equal(core.jobForModule("autobuilder"), "build");
+  assert.equal(core.jobForModule("killaura"), null);
+});
+
+test("onCount counts hack modules and world toggles that are on, nothing else", () => {
+  const items = [
+    { hack_id: "killaura", state: "On" },
+    { hack_id: "fly", state: "Off" },
+    { hack_id: "diamondminer", state: "On" },
+    { id: "xray", state: "On (All ores, Outline)" },
+    { id: "coordinates", state: "World default (On)" },
+    { id: "daylight", state: "Off" },
+    { id: "waypoints", state: "Active: home" },
+    { id: "addon_nofall", category: "Realm Add-on", state: "Pack controlled" },
+  ];
+  assert.equal(core.onCount(items), 3);
+  assert.equal(core.onCount(null), 0);
+  assert.deepEqual(core.statusPill(3, 1), { full: "3 on · 1 running", compact: "3·1" });
+  assert.deepEqual(core.statusPill(0, 0), { full: "0 on", compact: "0" });
+});
+
+test("unreadCount, gotoCommand and cornerCommand", () => {
+  assert.equal(core.unreadCount(10, 7), 3);
+  assert.equal(core.unreadCount(5, 9), 0, "a restarted proxy resets counters: never negative");
+  assert.equal(core.unreadCount(undefined, 2), 0);
+  assert.equal(core.gotoCommand("10", "", "-5", 70.6), ".goto 10 70 -5");
+  assert.equal(core.gotoCommand(1.9, 64, 2.2), ".goto 1 64 2");
+  assert.equal(core.gotoCommand(1, 2, 3), ".goto 1 2 3");
+  assert.equal(core.gotoCommand("", 64, 3), "", "X is required");
+  assert.equal(core.gotoCommand(1, null, 3), ".goto 1 64 3");
+  assert.equal(core.cornerCommand("area1", 1, 2, 3), ".miner area pos1 1 2 3");
+  assert.equal(core.cornerCommand("place2", -4.5, 70, 9), ".place pos2 -5 70 9");
+  assert.equal(core.cornerCommand("build", 1, 2, 3), "", "AutoBuild anchors are set through the form");
+  assert.equal(core.cornerCommand("area1", 1, "", 3), "");
+  assert.equal(core.cornerCommand("nope", 1, 2, 3), "");
+});
+
+test("helpSections lists every command exactly once", () => {
+  const sections = core.helpSections(core.COMMANDS);
+  const all = sections.flatMap((s) => s.items.map((c) => c.cmd));
+  assert.equal(all.length, core.COMMANDS.length);
+  assert.equal(new Set(all).size, all.length);
+  assert.ok(sections.some((s) => s.title === "Jobs" && s.items.some((c) => c.cmd === ".surface")));
+  const extra = core.helpSections([...core.COMMANDS, { cmd: ".new", args: "", hint: "x" }]);
+  assert.equal(extra.at(-1).title, "Other");
+  assert.equal(extra.at(-1).items[0].cmd, ".new");
+  assert.deepEqual(core.helpSections(null), []);
 });
 
 test("setPaneCount and dragSizes stay in bounds", () => {
@@ -554,4 +639,31 @@ test("suggest includes newly exposed world, nav, and automation commands", () =>
     const hits = core.suggest(cmd, []);
     assert.ok(hits.some((h) => h.label.startsWith(cmd)), `expected ${cmd} in suggest()`);
   }
+});
+
+test("jobStartCommand repeats each job's last settings", () => {
+  const hacks = [
+    { hack_id: "diamondminer", settings: { areaMode: "side" } },
+    { hack_id: "autoplacer", settings: { mode: "hollow" } },
+    { hack_id: "autotunnel", settings: { mode: "debris", direction: "north", length: "40" } },
+  ];
+  assert.equal(core.jobStartCommand("area", hacks), ".miner area start side");
+  assert.equal(core.jobStartCommand("place", hacks), ".place start hollow");
+  assert.equal(core.jobStartCommand("tunnel", hacks), ".autotunnel start debris north 40");
+  assert.equal(core.jobStartCommand("tunnel", []), ".autotunnel start regular facing 0", "defaults without settings");
+  assert.equal(core.jobStartCommand("miner", null), ".miner start");
+  assert.equal(core.jobStartCommand("move", hacks), "", "Move has no one-click start");
+  assert.equal(core.jobStartCommand("cut", hacks), "");
+});
+
+test("jobLogMatch routes proxy messages to the right job log", () => {
+  assert.ok(core.jobLogMatch("miner", "[hacks] DiamondMiner on"));
+  assert.ok(core.jobLogMatch("area", "Area corner 1: 1 2 3. Set pos2 or tap the opposite corner."));
+  assert.ok(!core.jobLogMatch("miner", "Area corner 1: 1 2 3"));
+  assert.ok(core.jobLogMatch("place", "Place corner 1: 0 64 0"));
+  assert.ok(core.jobLogMatch("tunnel", "AutoTunnel: stopped (pickaxe worn)"));
+  assert.ok(core.jobLogMatch("cut", "Packet cut armed"));
+  assert.ok(!core.jobLogMatch("cut", "TreeChop: cutting oak"), "word boundary: 'cutting' is not packet cut");
+  assert.ok(!core.jobLogMatch("build", "anything"), "AutoBuild keeps its own activity list");
+  assert.ok(!core.jobLogMatch("nope", "x"));
 });

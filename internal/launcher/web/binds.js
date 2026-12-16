@@ -1,5 +1,5 @@
 // Keybinds: PC hotkeys handled by the proxy while MuMu is focused.
-// Exposes bindKeyFor(action) and captureKey(action, returnFocus, label); renders More → Keys.
+// Exposes bindKeyFor(action) and captureKey(action, returnFocus, label); renders System → Keys.
 (() => {
   let state = { keys: {}, sneak: "", supported: true };
   let target = null;          // { action, label, returnFocus, pendingCombo }

@@ -75,6 +75,9 @@ func (m *ChatLog) Recent(since uint64) ([]social.ChatEntry, uint64) {
 	return m.ring.Since(since)
 }
 
+// LatestSeq returns the newest chat sequence number, for unread badges.
+func (m *ChatLog) LatestSeq() uint64 { return m.ring.Latest() }
+
 // MutedPlayers returns the sorted list of client-side muted player names.
 func (m *ChatLog) MutedPlayers() []string {
 	if m == nil || m.mutes == nil {

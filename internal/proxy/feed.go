@@ -35,6 +35,13 @@ func (f *feed) add(text string) {
 	}
 }
 
+// latest returns the newest feed sequence number.
+func (f *feed) latest() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.seq
+}
+
 // since returns the lines with Seq > after, oldest first.
 func (f *feed) since(after uint64) []FeedLine {
 	f.mu.Lock()

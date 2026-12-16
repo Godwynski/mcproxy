@@ -6,6 +6,7 @@ test("the header launches the first playable Realm from Map and guards duplicate
   class Element extends EventTarget {
     dataset = {};
     classList = { toggle() {} };
+    setAttribute() {}
     append() {}
     replaceChildren() {}
     querySelector() { return new Element(); }
@@ -16,7 +17,6 @@ test("the header launches the first playable Realm from Map and guards duplicate
     return elements.get(id);
   };
   const launches = [];
-  const commands = [];
   let healthChanged;
   let finishLaunch;
   const repaired = [];
@@ -26,10 +26,13 @@ test("the header launches the first playable Realm from Map and guards duplicate
     window: Object.assign(new EventTarget(), { repairBridge: (button) => repaired.push(button) }),
     onHealth: (fn) => { healthChanged = fn; },
     onModules() {},
+    onLive() {}, onFeed() {}, onChat() {},
+    store: { get: (k, d) => d, set() {} },
+    document: { querySelectorAll: () => [], activeElement: null, createTextNode: (x) => ({ textContent: x }) },
     isViewVisible: (view) => view === "map",
     setInterval() {},
     toast() {},
-    runCommand: (command) => commands.push(command),
+    runCommand() {},
     request: async (url, payload) => {
       if (url === "/api/realms") {
         return { active_id: 1, items: [{ id: 1, state: "CLOSED" }, { id: 2, name: "Example", state: "OPEN" }] };
@@ -50,7 +53,7 @@ test("the header launches the first playable Realm from Map and guards duplicate
     }
   });
 
-  await import("./web/play.js");
+  await import("./web/home.js");
   const idle = { bridge: { status: "healthy" }, upstream_state: "idle", active_sessions: 0 };
   const settle = () => new Promise(setImmediate);
   healthChanged(idle);
@@ -74,12 +77,4 @@ test("the header launches the first playable Realm from Map and guards duplicate
   healthChanged({ ...idle, upstream_state: "connected", active_sessions: 1 });
   assert.equal(button.hidden, true);
 
-  get("tunnel-mode").value = "debris";
-  get("tunnel-dir").value = "east";
-  get("tunnel-len").value = "24";
-  get("tunnel-start").dispatchEvent(new Event("click"));
-  get("tunnel-mode").value = "regular";
-  get("tunnel-len").value = "";
-  get("tunnel-start").dispatchEvent(new Event("click"));
-  assert.deepEqual(commands, [".autotunnel start debris east 24", ".autotunnel start regular east 0"]);
 });

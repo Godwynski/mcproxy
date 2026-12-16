@@ -79,17 +79,17 @@ Optional auto-start on Windows sign-in (uses your user Startup folder, no admin 
 
 ### World Launcher
 
-Open **`http://127.0.0.1:8787/`** in your browser while the proxy is running. It is a split workspace: up to three panes side by side, each showing any view. The top bar is always there: connection status (click for every check), the number of modules on, a command box (Tab completes, ↑ history), and a one-click **Panic** with Undo.
+Open **`http://127.0.0.1:8787/`** in your browser while the proxy is running. It is a split workspace: up to three panes side by side, each showing any view. The top bar is always there: connection status (click for every check and Repair bridge), **N on · M running**, a command box (Tab completes, ↑ history), and a one-click **Panic** with Undo.
 
 | View | Purpose |
 | --- | --- |
-| `/` Play | In game: HP/food/position/facing, hotbar, X-ray Off/Ores/Storage, HUD, presets, a quick strip of modules that are on or pinned, Miner / Tunnel / Go to / Nudge rows, minimap, and proxy messages (warnings like low health also show as alerts at the top). Not in game: Realm Play buttons, only the failing connection checks, Repair bridge, local worlds |
-| `/mods` Mods | Every module in one fixed-order list: click a row to toggle, ⚙ for settings (with default + reset), key binding and pin. Search matches names, settings and commands; Enter toggles a single match. Filters: All / On / Pinned / category. Presets with load diff and Undo |
-| `/map` Map | Explored map (`/api/map.png`, `/api/map/meta`) with waypoints (select for HUD, rename, delete, add by clicking) |
-| `/more` More | Chat and players, logs, keys, macros (`/api/macros`, editor), full connection checks, command guide |
-| `/autobuild` Build | Structure import and preview, Survival construction, materials, and verification |
+| `/` Home | State, not configuration. In game: HP/food/position/facing, hotbar, a **Running** strip (every running job with Stop, including VeinMiner and TreeChop), a **Quick** row of pinned modules and pinned jobs (▶ start with last settings, ■ stop, ⚙ open the job), pinned control pads (Move arrows, Packet Cut), X-ray/HUD and World profile Save · Apply, minimap, and **Activity** (proxy messages, job events and Realm chat; urgent alerts pinned on top). Not in game: Realm Play buttons, only the failing connection checks (the Play button turns into Fix bridge first when needed), local worlds |
+| `/modules` Modules | Switches only, one fixed-order list grouped by category. Hack modules and world tools (X-ray, Daylight, Clear Weather, Night Vision, Coordinates, HUD in **Render**) toggle in place; ⚙ for settings (with default + reset), key binding and ☆ pin to Home. Job-backed modules (Diamond Miner, AutoTunnel, AutoPlacer, Surface, AutoBuild) show Running/Idle + Stop + **Open in Jobs**; their settings live in the job panel. Realm add-on abilities are one info line. Search, filters (All / On / Pinned / category) and presets with load diff and Undo |
+| `/jobs` Jobs | Every long-running task, one panel at a time: Diamond Miner, Area Mine, Auto Place, Tunnel, Surface, AutoBuild, Move (Go to + Nudge), Macros, Packet Cut. Each panel: Target/Area → Options → Start / Stop + status line + job log → Advanced (all module settings). Area jobs share one picker: Tap 2 corners, Corner 1/2 here, This chunk, Wall/Floor (Auto Place), Pick on map. ☆ pins a job to Home |
+| `/map` Map | Explored map (`/api/map.png`, `/api/map/meta`) with waypoints. Click the map to add a waypoint, **Go here**, or **Use** the spot as an Area Mine / Auto Place corner or the AutoBuild anchor. Waypoints, Chest Search hits and End Cities have **Go** |
+| `/system` System | Chat and players (unread badge on the tab), Keys, Logs, Settings, and Help generated from the command list. Only the open sub-tab polls |
 
-Pick 1, 2 or 3 panes in the top bar (default: Map | Mods). Each pane has its own view links. Picking a view that another pane already shows swaps the two panes. Drag a divider to resize it, or double-click it to reset. The layout is remembered. Below 900 px only one pane is shown and its links work as tabs. While the Map is open in a pane, the Play mini-map is hidden. Use `Ctrl+K` for the palette, `Alt+1-5` to open a view in the focused pane, `Alt+Shift+1-3` to set the pane count, `/` to search mods, and `.` to focus the command box. The UI is light only. The old `/hacks`, `/control`, `/map.html`, `/social.html`, `/macros.html` and `/settings` URLs still open the matching view.
+Pick 1, 2 or 3 panes in the top bar (default: Home | Modules). Each pane has its own view links (icons only in narrow panes). Picking a view that another pane already shows swaps the two panes. Drag a divider to resize it, or double-click it to reset. The layout is remembered, and layouts saved before the Home/Modules/Jobs/System rename migrate by themselves. Below 900 px only one pane is shown and its links work as tabs. While the Map is open in a pane, the Home mini-map is hidden. Use `Ctrl+K` for the palette (views, jobs, modules, commands), `Alt+1-5` for Home, Modules, Jobs, Map, System in the focused pane, `Alt+Shift+1-3` to set the pane count, `/` to search modules, and `.` to focus the command box. The UI is light only. The old `/play`, `/mods`, `/more`, `/autobuild`, `/hacks`, `/control`, `/map.html`, `/social.html`, `/macros.html` and `/settings` URLs still open the view that now holds the feature.
 
 ## Features
 
@@ -125,7 +125,7 @@ Logs are written to both `stderr` and a size-rotating file (default `logs/proxy.
 
 ### Void rescue (`voidrescue`)
 
-Turn on **VoidRescue** (Mods → Movement, or `.t voidrescue`) and keep an elytra on and firework rockets anywhere in your inventory. When you fall with nothing solid below you, it opens the elytra, takes the rockets in hand (moving a stack to the hotbar if needed), looks up and fires rockets until your feet reach **Climb to Y** (`safe_y`, default 100). Then it hands control back while you glide: steer to land.
+Turn on **VoidRescue** (Modules → Movement, or `.t voidrescue`) and keep an elytra on and firework rockets anywhere in your inventory. When you fall with nothing solid below you, it opens the elytra, takes the rockets in hand (moving a stack to the hotbar if needed), looks up and fires rockets until your feet reach **Climb to Y** (`safe_y`, default 100). Then it hands control back while you glide: steer to land.
 
 - **Rejoining mid-air:** for **After join** seconds (`join_window`, default 20) after you join or switch it on, any fall over the void triggers it. This covers quitting while falling into the void.
 - **Any other time:** it triggers once you fall within **Void margin** (`margin`, default 24) blocks above the world floor (Y 0 in the End and Nether, Y -64 in the Overworld). Falls onto known ground are ignored.
@@ -147,7 +147,7 @@ For a covered Nether tunnel, use `.autotunnel start debris facing` or choose **A
 
 `diamondminer` (transient — never auto-enabled on join) pairs a deterministic dig-aware A* planner (`internal/miner`) with server-authoritative breaking, Fortune/Efficiency pickaxe selection, lava/water/gravel safety guards, and MuMu forward-hold steering. Use `.miner start|stop|status|home|sethome|y <n>` or tune settings (`targetY`, `maxOreDist`, `minHealth`, `minHunger`, `pickReserve`, `allowStepUp`, `fortuneOnOre`, `retreatOnMob`) with `.set diamondminer <setting> <value>`.
 
-**Area mining:** `.miner area select`, then tap (don't hold) two opposite corner blocks; use `.miner area pos1 [x y z]` and `.miner area pos2 [x y z]` (omit coordinates to use where you stand); or `.miner area chunk [depth | y1 y2]` to select the 16×16 chunk you're in. Pick a mining method with `.miner area mode <top|side|nearest|bottom|perimeter>` (or `.miner area start <mode>`), or use the **Area Mine** row in the World Launcher Play cockpit:
+**Area mining:** `.miner area select`, then tap (don't hold) two opposite corner blocks; use `.miner area pos1 [x y z]` and `.miner area pos2 [x y z]` (omit coordinates to use where you stand); or `.miner area chunk [depth | y1 y2]` to select the 16×16 chunk you're in. Pick a mining method with `.miner area mode <top|side|nearest|bottom|perimeter>` (or `.miner area start <mode>`), or use **Jobs → Area Mine** in the World Launcher:
 - `top` (**Top → Bottom**, default): clears the highest two layers left, stepping down layer by layer so it never undermines itself or strands overhead blocks.
 - `side` (**Side → Side**): sweeps vertical 2-wide slices across the box's longer horizontal axis starting from the side nearest you, top-down inside each slice.
 - `nearest` (**Nearest First**): always targets the closest reachable breakable block inside the box.
@@ -211,7 +211,7 @@ All persisted runtime data resolves under a single app data directory (`os.UserC
 ├── social_seen.json             # Persisted player last-seen history (.seen / /api/players)
 ├── social_mutes.json            # Client-side muted players (.mute / .unmute)
 ├── logs/chat/YYYY-MM-DD.log     # Daily rotating chat/system logs (10 MiB/day cap)
-├── macros.json                  # User automation macros (.macro / More → Macros)
+├── macros.json                  # User automation macros (.macro / Jobs → Macros)
 ├── autobuild/                   # Imported structures and persisted Survival jobs
 └── nethernet.pem                # Local NetherNet listener identity key
 ```

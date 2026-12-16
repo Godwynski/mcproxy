@@ -102,6 +102,7 @@ kbd { border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .pill.has-on { border-color: var(--accent); color: var(--accent-text); background: var(--accent-soft); }
+.pill .compact { display: none; }
 .cmd { position: relative; flex: 1; min-width: 80px; }
 .cmd input {
   width: 100%; height: 30px; padding: 0 8px; border-radius: var(--r); border: 1px solid var(--line-2);
@@ -408,7 +409,7 @@ canvas.is-dragging { cursor: grabbing; }
 .workspace { display: flex; height: calc(100vh - 49px); min-height: 0; }
 .workspace:focus { outline: none; }
 .workspace > .view { display: none !important; } /* views live inside panes */
-.pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1 1 0; }
+.pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1 1 0; container: pane / inline-size; }
 .pane[hidden] { display: none !important; }
 .pane-nav { display: flex; gap: 2px; padding: 0 8px; height: 36px; flex: none; border-bottom: 1px solid var(--line); background: var(--bg); overflow-x: auto; }
 .pane-nav a { display: flex; align-items: center; gap: 5px; padding: 0 12px; color: var(--muted); text-decoration: none; font-weight: 600; border-bottom: 2px solid transparent; white-space: nowrap; }
@@ -421,7 +422,7 @@ canvas.is-dragging { cursor: grabbing; }
 .divider:hover, .divider.dragging, .divider:focus-visible { background: var(--sage); }
 .divider[hidden] { display: none !important; }
 body.dragging { cursor: col-resize; user-select: none; }
-/* The full map in a pane makes the Play mini-map redundant. */
+/* The full map in a pane makes the Home mini-map redundant. */
 body.map-open #mini-map-dock { display: none; }
 body.map-open .split { grid-template-columns: 1fr; }
 
@@ -440,7 +441,10 @@ body.map-open .split { grid-template-columns: 1fr; }
 
 /* ---------- narrow: beside the emulator ---------- */
 @media (max-width: 899px) {
-  .panes-pick, .wordmark, #on-count { display: none; }
+  .panes-pick, .wordmark { display: none; }
+  #on-count { padding: 0 8px; }
+  #on-count .full { display: none; }
+  #on-count .compact { display: inline; }
   .bar { gap: 6px; padding: 0 6px; }
   .conn { max-width: 38%; }
   .cmd { min-width: 60px; }
@@ -462,9 +466,56 @@ body.map-open .split { grid-template-columns: 1fr; }
   #mini-map-canvas { max-width: 260px; margin: 0 auto; }
   .bar { gap: 6px; padding: 0 6px; }
   .conn { max-width: 40%; }
-  #on-count { display: none; }
   .task-btns { flex-basis: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- pane nav: icons only in narrow panes ---------- */
+.pane-nav .ic { display: none; font-size: 15px; }
+@container pane (max-width: 420px) {
+  .pane-nav a { padding: 0 9px; }
+  .pane-nav .ic { display: inline; }
+  .pane-nav .lbl { display: none; }
+}
+
+/* ---------- Home: Running strip, job chips, control pads ---------- */
+.running-line .chips { gap: 6px; }
+.run-chip { gap: 6px; padding-right: 3px; }
+.run-chip .btn { height: 22px; padding: 0 8px; }
+.job-chip { gap: 2px; padding-right: 2px; }
+.job-chip .ib { width: 22px; height: 22px; }
+.pads .pad { border-top: 0; padding-top: 0; }
+.feed li.chat .who { font-weight: 600; flex: none; }
+.feed li.chat { color: var(--text); }
+.feed li.chat.muted { color: var(--muted); }
+
+/* ---------- Jobs ---------- */
+.job-strip { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+.job-pill { display: inline-flex; align-items: center; }
+.job-pill .ib { width: 22px; height: 22px; color: var(--muted); }
+.job-pill .ib[aria-pressed="true"] { color: var(--accent-text); }
+.job-pill.running .chip:not([aria-pressed="true"]) { border-color: var(--accent); color: var(--accent-text); }
+.job-panel .block-h h2 { flex: none; }
+.job-panel .task-state { flex: 1; min-width: 90px; text-align: right; }
+.job-panel.running .task-state { color: var(--accent-text); font-weight: 600; }
+.job-sec { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); margin: 0; }
+.job-sec > .lbl { width: 62px; flex: none; }
+.job-go { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); }
+.job-panel.running .when-idle, .job-panel:not(.running) .when-running { display: none; }
+.job-log { max-height: 160px; margin-top: 6px; }
+.job-log:empty { display: none; }
+.job-adv .job-settings { padding: 6px 0; }
+
+/* ---------- Modules: job-backed rows ---------- */
+.mod-main .job-dot { width: 30px; text-align: center; color: var(--muted); flex: none; }
+.mod-main .job-dot.on { color: var(--accent-text); }
+
+/* ---------- Map popover actions ---------- */
+.pop-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+
+/* ---------- AutoBuild step strip ---------- */
+.build-steps { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 8px; }
+.build-steps [aria-current="step"] { border-color: var(--accent); font-weight: 600; }
+.dirty-dot { color: var(--warn); margin-left: 4px; }

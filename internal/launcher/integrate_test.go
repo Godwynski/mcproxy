@@ -28,7 +28,7 @@ func TestLauncherNavigationLightThemeAndMutationMiddleware(t *testing.T) {
 	if indexRec.Code != http.StatusOK {
 		t.Fatalf("GET /: %d", indexRec.Code)
 	}
-	for _, want := range []string{`href="/mods"`, `href="/map"`, `href="/more"`, `href="/autobuild"`, `href="/"`, `href="/style.css"`} {
+	for _, want := range []string{`href="/modules"`, `href="/map"`, `href="/system"`, `href="/jobs"`, `href="/"`, `href="/style.css"`} {
 		if !strings.Contains(indexRec.Body.String(), want) {
 			t.Fatalf("index.html missing %s", want)
 		}

@@ -22,12 +22,13 @@ class Element extends EventTarget {
 
 function fixture(values = new Map([["chunkbase-link:realm:7", link], ["chunkbase-link:realm:8", link]])) {
   const elements = new Map(["end-cities", "end-cities-show", "end-cities-hide-done", "end-cities-status",
-    "end-cities-list", "end-city-selection", "end-city-coords", "end-city-waypoint", "end-city-done"]
+    "end-cities-list", "end-city-selection", "end-city-coords", "end-city-waypoint", "end-city-go", "end-city-done"]
     .map((id) => [id, new Element()]));
   const get = (id) => elements.get(id);
   get("end-cities-show").checked = true;
   const requests = [];
   const waypoints = [];
+  const walks = [];
   const focused = [];
   let load = async () => ({ cities: [other, city] });
   const create = () => globalThis.createEndCityLayer({
@@ -41,9 +42,10 @@ function fixture(values = new Map([["chunkbase-link:realm:7", link], ["chunkbase
     redraw() {},
     focus: (p) => focused.push(p),
     waypoint: (p) => waypoints.push(p),
+    go: (p) => walks.push(p),
     reportError: () => {},
   });
-  return { create, get, values, requests, waypoints, focused, setLoad: (next) => { load = next; } };
+  return { create, get, values, requests, waypoints, walks, focused, setLoad: (next) => { load = next; } };
 }
 
 test("End Cities requests use the full world seed, follow the viewport, and show distance-sorted pins", async () => {
@@ -59,6 +61,8 @@ test("End Cities requests use the full world seed, follow the viewport, and show
   assert.deepEqual(f.focused, [city]);
   f.get("end-city-waypoint").click();
   assert.deepEqual(f.waypoints, [city]);
+  f.get("end-city-go").click();
+  assert.deepEqual(f.walks, [city], "Go walks to the selected city");
 
   await layer.update({ target_id: "realm:7", player }, { x: -101, z: -1260 });
   assert.equal(f.requests.length, 1);

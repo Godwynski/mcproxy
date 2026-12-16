@@ -25,6 +25,9 @@ func TestFeedStripsColoursAndKeepsNewest(t *testing.T) {
 	if n := len(f.since(all[len(all)-2].Seq)); n != 1 {
 		t.Fatalf("since second-last returned %d, want 1", n)
 	}
+	if f.latest() != uint64(feedCap+11) {
+		t.Fatalf("latest = %d, want %d", f.latest(), feedCap+11)
+	}
 	var nilFeed *feed
 	nilFeed.add("ignored") // sessions built in tests have no feed
 }

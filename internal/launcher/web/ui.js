@@ -1,6 +1,6 @@
 // Shared shell: requests, storage, toasts, tabs, top bar (status, command box, Panic), palette, shortcuts.
 // Globals other scripts use: byId, el, request, store, toast, runCommand, showView, currentView,
-// isViewVisible, hacksCache, onHealth, onModules.
+// isViewVisible, hacksCache, onHealth, onModules, onLive, onFeed, onChat, goTo, pickOnMap.
 
 const byId = (id) => document.getElementById(id);
 function el(tag, className, text) {
@@ -79,15 +79,16 @@ window.hasGameSession = () => inGameFromHealth(lastHealth);
 // ---------- workspace panes ----------
 // Views (sections #view-*) are moved into up to three panes; the layout lives in core.js helpers.
 const VIEWS = PANE_VIEWS;
+// Old URLs keep working: they open the view that now holds the feature.
 const LEGACY = {
-  "/": "play", "/play": "play", "/control": "play",
-  "/mods": "mods", "/hacks": "mods",
+  "/": "home", "/home": "home", "/play": "home", "/control": "home",
+  "/modules": "modules", "/mods": "modules", "/hacks": "modules",
+  "/jobs": "jobs", "/autobuild": "jobs", "/macros": "jobs", "/macros.html": "jobs",
   "/map": "map", "/map.html": "map",
-  "/autobuild": "autobuild",
-  "/more": "more", "/social": "more", "/social.html": "more", "/macros": "more", "/macros.html": "more", "/settings": "more",
+  "/system": "system", "/more": "system", "/social": "system", "/social.html": "system", "/settings": "system",
 };
-const LEGACY_ANCHOR = { "/social": "sec-chat", "/social.html": "sec-chat", "/macros": "sec-macros", "/macros.html": "sec-macros", "/settings": "sec-settings" };
-const PATHS = { play: "/", mods: "/mods", map: "/map", more: "/more", autobuild: "/autobuild" };
+const LEGACY_ANCHOR = { "/social": "sec-chat", "/social.html": "sec-chat", "/settings": "sec-settings", "/autobuild": "job:build", "/macros": "job:macros", "/macros.html": "job:macros" };
+const PATHS = { home: "/", modules: "/modules", jobs: "/jobs", map: "/map", system: "/system" };
 // Direct references: a view is briefly detached while two panes swap, and byId cannot see it then.
 const viewNodes = Object.fromEntries(PANE_VIEWS.map((v) => [v, byId("view-" + v)]));
 const paneEls = [...document.querySelectorAll(".pane[data-slot]")];
@@ -142,7 +143,8 @@ function syncURL(push) {
 }
 
 function showView(name, opts = {}) {
-  if (!VIEWS.includes(name)) name = "play";
+  name = viewName(name);
+  if (!VIEWS.includes(name)) name = "home";
   layout = openView(layout, name, window.innerWidth);
   renderLayout();
   syncURL(opts.push !== false);
@@ -205,7 +207,7 @@ dividerEls.forEach((d) => {
 });
 let resizeTimer = 0;
 window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderLayout, 100); });
-window.addEventListener("popstate", () => showView(LEGACY[location.pathname] || "play", { push: false }));
+window.addEventListener("popstate", () => showView(LEGACY[location.pathname] || "home", { push: false }));
 
 // ---------- top bar: connection ----------
 const connBtn = byId("conn");
@@ -289,7 +291,7 @@ async function repairBridge(button) {
 window.repairBridge = repairBridge;
 byId("pop-repair").addEventListener("click", (e) => repairBridge(e.currentTarget));
 
-// ---------- modules poll (shared by Play and Mods) ----------
+// ---------- modules poll (shared by Home, Modules and Jobs) ----------
 let modulesBusy = 0;               // >0 while a toggle/setting write is in flight
 window.holdModules = (fn) => { modulesBusy++; return Promise.resolve().then(fn).finally(() => { modulesBusy--; }); };
 async function pollModules(force = false) {
@@ -299,14 +301,115 @@ async function pollModules(force = false) {
 }
 window.refreshModules = () => pollModules(true);
 
-onModules((data) => {
-  const on = (data.items || []).filter((m) => m.hack_id && m.state === "On").length;
-  const pill = byId("on-count");
-  pill.textContent = on + " on";
-  pill.classList.toggle("has-on", on > 0);
-  for (const n of document.querySelectorAll(".pane-nav .n")) n.textContent = on ? String(on) : "";
+// ---------- status pill + nav badges ("3 on · 1 running", Jobs dot, unread chat) ----------
+function setBadge(selector, n) {
+  for (const b of document.querySelectorAll(selector)) b.textContent = n ? String(n) : "";
+}
+function renderPill() {
+  const on = onCount(modulesCache?.items);
+  const running = runningJobs(lastHealth).length;
+  const pill = statusPill(on, running);
+  const node = byId("on-count");
+  node.querySelector(".full").textContent = pill.full;
+  node.querySelector(".compact").textContent = pill.compact;
+  node.title = pill.full + " · click to show what is on";
+  node.classList.toggle("has-on", on > 0 || running > 0);
+  setBadge('.pane-nav a[data-view="modules"] .n', on);
+  setBadge(".jobs-n", running);
+}
+onModules(renderPill);
+onHealth(renderPill);
+byId("on-count").addEventListener("click", () => {
+  if (runningJobs(lastHealth).length && !onCount(modulesCache?.items)) showView("home");
+  else window.showModsFilter?.("on");
 });
-byId("on-count").addEventListener("click", () => window.showModsFilter?.("on"));
+
+// Chat unread: the badge rides on /api/health chat_seq; reading chat (System → Chat, or Home's
+// Activity with Chat on) marks it read.
+let chatRead = null;
+function markChatRead() {
+  chatRead = Number(lastHealth?.chat_seq) || 0;
+  setBadge(".chat-n", 0);
+}
+window.markChatRead = markChatRead;
+onHealth((h) => {
+  const latest = Number(h?.chat_seq) || 0;
+  if (chatRead === null || latest < chatRead) chatRead = chatRead === null ? latest : 0;
+  setBadge(".chat-n", unreadCount(latest, chatRead));
+});
+
+// ---------- shared feeds: proxy messages and chat are fetched only when their counters move ----------
+const feedListeners = [];
+const chatListeners = [];
+const liveListeners = [];
+function onFeed(fn) { feedListeners.push(fn); }
+function onChat(fn) { chatListeners.push(fn); }
+function onLive(fn) { liveListeners.push(fn); if (lastLive) fn({ in_game: true, state: lastLive }); }
+let feedAfter = 0;
+let feedBusy = false;
+async function pullFeed(force = false) {
+  const latest = Number(lastHealth?.feed_seq) || 0;
+  if (latest < feedAfter) feedAfter = 0; // proxy restarted
+  if (feedBusy || (!force && latest <= feedAfter)) return;
+  feedBusy = true;
+  try {
+    const first = feedAfter === 0;
+    const lines = (await request("/api/feed?after=" + feedAfter)).lines || [];
+    for (const l of lines) feedAfter = Math.max(feedAfter, l.seq || 0);
+    if (lines.length) for (const fn of feedListeners) { try { fn(lines, first); } catch (e) { console.error(e); } }
+  } catch { /* top bar shows outage */ } finally { feedBusy = false; }
+}
+let chatAfter = 0;
+let chatBusy = false;
+window.chatWanted = () => false; // Home and System replace this with "is chat on screen"
+async function pullChat(force = false) {
+  const latest = Number(lastHealth?.chat_seq) || 0;
+  if (latest < chatAfter) chatAfter = 0;
+  if (chatBusy || !window.chatWanted() || (!force && latest <= chatAfter)) return;
+  chatBusy = true;
+  try {
+    const d = await request("/api/chat?since=" + chatAfter);
+    const entries = d.entries || [];
+    if (typeof d.next === "number" && d.next > chatAfter) chatAfter = d.next;
+    if (entries.length) for (const fn of chatListeners) { try { fn(entries); } catch (e) { console.error(e); } }
+  } catch { /* retry on the next counter change */ } finally { chatBusy = false; }
+}
+window.pullChat = pullChat;
+onHealth(() => { pullFeed(); pullChat(); });
+
+// Live player state: polled once a second while a view that shows it (Home, Jobs) is on screen.
+let lastLive = null;
+async function pollLive() {
+  if (document.hidden || !inGameFromHealth(lastHealth) || !(isViewVisible("home") || isViewVisible("jobs"))) return;
+  try {
+    const d = await request("/api/live");
+    if (d && d.in_game && d.state) lastLive = d.state;
+    for (const fn of liveListeners) { try { fn(d); } catch (e) { console.error(e); } }
+  } catch { /* top bar shows outage */ }
+}
+window.addEventListener("launcher:view", pollLive);
+window.liveState = () => lastLive;
+
+// Walk somewhere with packet movement; y defaults to the player's height.
+function goTo(x, y, z) {
+  const line = gotoCommand(x, y, z, lastLive ? lastLive.y + 0.001 : undefined);
+  if (!line) { toast("Enter at least X and Z.", { error: true }); return; }
+  runCommand(line, { toast: "Walking to " + line.slice(6) });
+}
+window.goTo = goTo;
+
+// "Pick on map": remember what the next map click is for, then open the Map.
+function pickOnMap(target) {
+  store.set("ui.cornerTarget", target);
+  showView("map");
+  toast(target === "go" ? "Click the map, then choose Go here." : "Click the map, then choose Use.");
+  window.dispatchEvent(new CustomEvent("launcher:pick", { detail: target }));
+}
+window.pickOnMap = pickOnMap;
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-pick-map]");
+  if (b) pickOnMap(b.dataset.pickMap);
+});
 
 // ---------- commands ----------
 let cmdHistory = store.get("ui.cmdHistory", []);
@@ -338,7 +441,7 @@ async function runCommand(line, opts = {}) {
 window.runCommand = runCommand;
 window.runProxyCommand = runCommand;
 
-// Any button with data-cmd runs that command (Play quick actions, tasks, X-ray).
+// Any button with data-cmd runs that command (Home pads, job panels, X-ray).
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button[data-cmd]");
   if (b && !b.disabled) { runCommand(b.dataset.cmd); return; }
@@ -429,6 +532,7 @@ let palIdx = 0;
 function paletteSource() {
   const items = [];
   for (const v of VIEWS) items.push({ kind: "view", label: v[0].toUpperCase() + v.slice(1), run: () => showView(v) });
+  for (const id of JOB_PANELS) items.push({ kind: "job", label: jobById(id).label, keywords: "job task " + id, run: () => window.showJob?.(id) });
   for (const m of hacksCache) {
     items.push({
       kind: m.state === "On" ? "on" : "module", label: m.name, keywords: m.hack_id + " " + (m.description || ""),
@@ -488,7 +592,7 @@ document.addEventListener("keydown", (e) => {
   const t = e.target;
   const typing = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
   if (typing || e.ctrlKey || e.altKey || e.metaKey) return;
-  if (e.key === "/") { e.preventDefault(); showView("mods"); byId("mod-search").focus(); }
+  if (e.key === "/") { e.preventDefault(); showView("modules"); byId("mod-search").focus(); }
   else if (e.key === ".") { e.preventDefault(); cmdInput.focus(); cmdInput.value = "."; renderSuggest(); }
 });
 document.addEventListener("mousedown", (e) => {
@@ -501,12 +605,15 @@ document.addEventListener("mousedown", (e) => {
   const path = location.pathname.replace(/\/$/, "") || "/";
   // "/" restores the saved layout; any other URL opens its view.
   if (path !== "/" && LEGACY[path]) layout = openView(layout, LEGACY[path], window.innerWidth);
+  // Old deep links pick a Jobs panel or System tab; those scripts load after this one and read the choice.
+  const anchor = LEGACY_ANCHOR[path];
+  if (anchor && anchor.startsWith("job:")) store.set("ui.job", anchor.slice(4));
+  else if (anchor) store.set("ui.systemSec", anchor);
   renderLayout();
   syncURL(false);
-  const anchor = LEGACY_ANCHOR[path];
-  if (anchor) requestAnimationFrame(() => { window.showMoreSection?.(anchor); byId(anchor)?.scrollIntoView(); });
   pollHealth();
   pollModules(true);
   setInterval(pollHealth, 2000);
   setInterval(() => pollModules(false), 2500);
+  setInterval(pollLive, 1000);
 })();
