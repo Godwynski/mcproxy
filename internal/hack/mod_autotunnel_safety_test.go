@@ -136,7 +136,7 @@ func TestDebrisTunnelNeedsBlockToSealLava(t *testing.T) {
 	ctx, at := &fakeCtx{}, NewAutoTunnel()
 	m := NewManager(ctx, w, "", []Module{at})
 	_, _ = m.Command(".autotunnel start debris east")
-	if at.Enabled() || !strings.Contains(strings.Join(ctx.said, "\n"), "hotbar") {
+	if at.Enabled() || !strings.Contains(strings.Join(ctx.said, "\n"), "netherrack or cobblestone") {
 		t.Fatalf("started with nothing to block lava: %v", ctx.said)
 	}
 }
@@ -280,7 +280,7 @@ func TestAutoTunnelWayOutSurvivesRestart(t *testing.T) {
 	}
 }
 
-func TestAutoTunnelHomeStopsAtBlockedPathWithoutDigging(t *testing.T) {
+func TestAutoTunnelHomeDigsOutBlockedPathButStopsAtLava(t *testing.T) {
 	dir := t.TempDir()
 	w, blocks := netherTunnelWorld(-4, 12, 60, 72, -4, 4)
 	at := NewAutoTunnel()
@@ -288,13 +288,28 @@ func TestAutoTunnelHomeStopsAtBlockedPathWithoutDigging(t *testing.T) {
 	m := NewManager(&fakeCtx{}, w, "", []Module{at})
 	_, _ = m.Command(".autotunnel start east 6")
 	driveTunnel(m, w, blocks, 1, 1500)
+
+	// A block fell into the way home with lava beside it: never dug, the walk stops.
 	blocks[protocol.BlockPos{3, 64, 0}] = "minecraft:netherrack"
+	blocks[protocol.BlockPos{3, 64, 1}] = "minecraft:lava"
+	w.Inventory[0] = damagedItem(2, 2026) // netherite pick: 5 left < reserve 30
 	ctx := &fakeCtx{}
 	m2 := NewManager(ctx, w, "", []Module{at})
 	_, _ = m2.Command(".autotunnel home")
 	broken, _, _ := driveTunnel(m2, w, blocks, 4000, 400)
 	if len(broken) != 0 || at.Enabled() || !strings.Contains(strings.Join(ctx.said, "\n"), "way home blocked") {
-		t.Fatalf("blocked home: broken=%v said=%v", broken, ctx.said)
+		t.Fatalf("blocked home next to lava: broken=%v said=%v", broken, ctx.said)
+	}
+
+	// Without the lava the fallen block is dug out, even with the pickaxe below pick_reserve.
+	blocks[protocol.BlockPos{3, 64, 1}] = "minecraft:netherrack"
+	ctx = &fakeCtx{}
+	m3 := NewManager(ctx, w, "", []Module{at})
+	_, _ = m3.Command(".autotunnel home")
+	broken, _, _ = driveTunnel(m3, w, blocks, 8000, 600)
+	if !slices.Equal(broken, []protocol.BlockPos{{3, 64, 0}}) || selfFeetPos(w) != (miner.Pos{Y: 64}) ||
+		!strings.Contains(strings.Join(ctx.said, "\n"), "back at the start") {
+		t.Fatalf("home did not dig out the fallen block: broken=%v end=%v said=%v", broken, selfFeetPos(w), ctx.said)
 	}
 }
 
@@ -532,7 +547,7 @@ func TestAutoTunnelLeavesWhenFoodOrHungerReachesOne(t *testing.T) {
 
 func TestAutoTunnelDropCommandDropsNamedItems(t *testing.T) {
 	w, _ := netherTunnelWorld(-4, 10, 60, 72, -4, 4)
-	w.Inventory[10] = item(6, 1) // diamond_shovel
+	w.Inventory[10] = item(6, 1)  // diamond_shovel
 	w.Inventory[11] = item(4, 12) // netherrack
 	ctx, at := &fakeCtx{}, NewAutoTunnel()
 	m := NewManager(ctx, w, "", []Module{at})

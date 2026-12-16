@@ -388,24 +388,22 @@
         <ol class="feed job-log" data-log="place" aria-label="Auto Place log"></ol>
       </section>
       <section id="job-tunnel" class="job-panel block" data-job="tunnel" aria-labelledby="job-tunnel-h" hidden>
-        <div class="block-h"><h2 id="job-tunnel-h">Tunnel</h2><span id="tunnel-line" class="task-state" role="status">Idle</span></div>
+        <div class="block-h"><h2 id="job-tunnel-h">Ancient Debris / Tunnel</h2><span id="tunnel-line" class="task-state" role="status">Idle</span></div>
         <div class="job-sec"><span class="lbl">Target</span>
-          <label class="fl">Mode <select id="tunnel-mode" class="sel sm" aria-label="Tunnel mode">
-            <option value="regular">Regular</option><option value="debris">Ancient Debris · Covered</option>
-          </select></label>
-          <label class="fl">Direction <select id="tunnel-dir" class="sel sm" aria-label="Tunnel direction">
+          <label class="fl">Blocks <input id="tunnel-len" class="num sm" type="number" min="1" max="10000" placeholder="∞" aria-label="How far ahead it may go, empty for no limit" title="Tunnel length, or how far ahead Ancient Debris may be. Leave empty for no limit."></label>
+          <label class="fl" title="Dig tunnel only. Mine Ancient Debris needs no direction: it goes to the nearest safe debris anywhere.">Tunnel direction <select id="tunnel-dir" class="sel sm" aria-label="Tunnel direction">
             <option value="facing">Facing</option><option value="north">North</option><option value="south">South</option><option value="east">East</option><option value="west">West</option>
           </select></label>
-          <label class="fl">Blocks <input id="tunnel-len" class="num sm" type="number" min="1" max="10000" placeholder="∞" aria-label="Blocks to dig, empty for no limit" title="Leave empty to dig until you stop it"></label>
         </div>
         <div class="job-sec"><span class="lbl">Options</span>
           <label class="fl" title="Stop and quit when edible food drops to this count (0 disables)">Food reserve <input id="tunnel-food" class="num sm" type="number" min="0" max="64" value="2" aria-label="Food reserve"></label>
           <label class="fl" title="Leave the game whenever the tunnel stops: pickaxe worn down, food reserve, lava, mobs. For unattended runs."><input id="tunnel-quit" type="checkbox"> Quit when stopped</label>
-          <button class="btn sm" type="button" data-cmd=".autotunnel drop junk" title="Drop Nether junk stacks (keeps one lava-plugging stack)">Drop junk</button>
+          <button class="btn sm" type="button" data-cmd=".autotunnel drop junk" title="Throw Nether junk out right now. A running tunnel already does this by itself when the inventory is almost full. One netherrack stack is kept for blocking lava.">Drop junk now</button>
         </div>
         <div class="job-go">
-          <button id="tunnel-start" class="btn primary when-idle" type="button">Start</button>
-          <button class="btn when-idle" type="button" data-cmd=".autotunnel home" title="Walk back to the start of the saved tunnel without digging">Walk home</button>
+          <button id="tunnel-debris-start" class="btn primary when-idle" type="button" title="Nether only. Goes to the nearest safe Ancient Debris in any direction, up or down, through covered tunnels, and picks up every drop.">Mine Ancient Debris</button>
+          <button id="tunnel-start" class="btn when-idle" type="button" title="Dig a straight covered 1×2 tunnel in the chosen direction">Dig tunnel</button>
+          <button class="btn when-idle" type="button" data-cmd=".autotunnel home" title="Walk back to the start of the saved tunnel, up and down its steps, digging out only blocks that fell into the way">Walk home</button>
           <button class="btn danger when-running" type="button" data-cmd=".autotunnel stop">Stop</button>
         </div>
         <details class="fold job-adv"><summary>Advanced</summary>

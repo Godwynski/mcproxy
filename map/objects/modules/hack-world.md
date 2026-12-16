@@ -23,7 +23,7 @@ Every module needs consistent player coordinates, health, entity positions, and 
 - Inventory & containers: `world_inventory.go` (optimistic zero-delay client `ItemStackRequest`/`ItemStackResponse` tracking with rollback) + `invscreen.go` (the shared inventory screen and the router for answers to modules' own requests; `World.applyStackSlots` copies accepted stack IDs back) + `containers.go` + `world_actions.go` handle `ItemStackRequest` / `InventoryTransaction` swaps and container indexing.
 - Live snapshot: `livestate.go` exports `LiveState` (including `Area`/`AreaActive` and `Placer`/`PlacerActive`) for World Launcher's `/api/live` HUD.
 
-Citations: `internal/hack/world.go:16-34`, `internal/hack/world.go:82-143`, `internal/hack/world.go:239`, `internal/hack/livestate.go`, `internal/hack/world_actions.go`, `internal/hack/invscreen.go`.
+Citations: `internal/hack/world.go:17-35`, `internal/hack/world.go:83-144`, `internal/hack/world.go:282`, `internal/hack/livestate.go`, `internal/hack/world_actions.go`, `internal/hack/invscreen.go`.
 
 ## Connected to
 

@@ -53,13 +53,13 @@ function loadJobs({ visible = "jobs" } = {}) {
 
 test("job panels start with the chosen options and the Move panel walks via goTo", () => {
   const j = loadJobs();
-  j.get("tunnel-mode").value = "debris";
   j.get("tunnel-dir").value = "east";
   j.get("tunnel-len").value = "24";
-  j.click("tunnel-start");
-  j.get("tunnel-mode").value = "regular";
+  j.click("tunnel-debris-start"); // no direction: it goes to the nearest debris anywhere
   j.get("tunnel-len").value = "";
   j.click("tunnel-start");
+  j.get("tunnel-len").value = "-5";
+  j.click("tunnel-debris-start");
   j.get("surface-y").value = "";
   j.click("surface-start");
   j.get("surface-y").value = "70";
@@ -69,7 +69,7 @@ test("job panels start with the chosen options and the Move panel walks via goTo
   j.get("cut-ms").value = "99999";
   j.click("cut-arm");
   assert.deepEqual(j.commands, [
-    ".autotunnel start debris east 24", ".autotunnel start regular east 0",
+    ".autotunnel start debris 24", ".autotunnel start regular east 0", ".autotunnel start debris 0",
     ".surface", ".surface 70", ".miner area start side", ".cut 5000",
   ]);
 

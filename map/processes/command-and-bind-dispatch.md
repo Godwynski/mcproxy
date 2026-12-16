@@ -27,7 +27,7 @@ Funneling all four input surfaces through `Proxy.RunCommand` / `Proxy.RunBind` -
    - Windows hotkey (`cmd/proxy/main.go:195-202`) -> `Proxy.RunBind` (`internal/proxy/keybinds.go:108`).
    - Double-tap-sneak in `PlayerAuthInput` -> `session.observeSneakGesture` (`internal/proxy/keybinds.go:127`).
 2. Expand `config.json` `aliases` once via `s.expandAlias` (no recursive alias loops).
-3. If `s.hacks != nil`, try `s.hacks.Command(line)` first (`.t`, `.set`, `.preset`, `.hacks`, `.panic`, and module `Commander` commands like `.miner`) (`internal/hack/manager.go:527-598`).
+3. If `s.hacks != nil`, try `s.hacks.Command(line)` first (`.t`, `.set`, `.preset`, `.hacks`, `.panic`, and module `Commander` commands like `.miner`) (`internal/hack/manager.go:530-601`).
 4. Otherwise dispatch built-in session commands (`.xray`, `.hud`, `.daylight`, `.weather`, `.nightvision`, `.coords`, `.profile`, `.pos`, `.ping`, `.xstats`, `.death`, `.wp`, `.cut` incl. `.cut idle`, `.dropcut`, `.help`) (`internal/proxy/session.go:422-495`).
 5. Append output lines to `Proxy.feed` and write local `packet.Text` to the client (`internal/proxy/session.go:105-111`).
 

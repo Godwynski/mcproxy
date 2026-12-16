@@ -143,7 +143,6 @@
     syncSelect("area-mode", miner.areaMode);
     syncCheck("area-unsafe", miner.areaUnsafe);
     const t = set("autotunnel");
-    syncSelect("tunnel-mode", t.mode);
     syncSelect("tunnel-dir", t.direction);
     if (t.length !== undefined && document.activeElement !== byId("tunnel-len")) byId("tunnel-len").value = t.length === "0" ? "" : t.length;
     syncCheck("tunnel-quit", t.quit_on_stop);
@@ -165,17 +164,17 @@
   byId("place-block-btn").addEventListener("click", applyPlaceBlock);
   byId("place-block").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); applyPlaceBlock(); } });
   byId("place-start").addEventListener("click", () => runCommand(".place start " + (byId("place-mode").value || "bottom")));
-  byId("tunnel-mode").addEventListener("change", (e) => runCommand(".set autotunnel mode " + e.target.value));
+  // One button per job: Ancient Debris goes to the nearest safe debris anywhere (no direction), a
+  // regular tunnel digs straight the chosen way. Each start also remembers its mode for the job chip.
+  const tunnelLen = () => Math.max(0, Math.floor(Number(byId("tunnel-len").value) || 0));
+  byId("tunnel-debris-start").addEventListener("click", () => runCommand(`.autotunnel start debris ${tunnelLen()}`));
+  byId("tunnel-start").addEventListener("click", () => runCommand(`.autotunnel start regular ${byId("tunnel-dir").value || "facing"} ${tunnelLen()}`));
   byId("tunnel-dir").addEventListener("change", (e) => runCommand(".set autotunnel direction " + e.target.value));
   byId("tunnel-quit").addEventListener("change", (e) => runCommand(".set autotunnel quit_on_stop " + (e.target.checked ? "on" : "off")));
   byId("tunnel-food").addEventListener("change", (e) => {
     const v = clampInt("tunnel-food", 0, 64, 0);
     e.target.value = String(v);
     runCommand(".set autotunnel food_reserve " + v);
-  });
-  byId("tunnel-start").addEventListener("click", () => {
-    const mode = byId("tunnel-mode").value === "debris" ? "debris" : "regular";
-    runCommand(`.autotunnel start ${mode} ${byId("tunnel-dir").value || "facing"} ${Math.max(0, Math.floor(Number(byId("tunnel-len").value) || 0))}`);
   });
   byId("surface-start").addEventListener("click", () => {
     const y = byId("surface-y").value.trim();

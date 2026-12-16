@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"mcproxy/internal/miner"
+	"mcproxy/internal/xray"
 
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft"
@@ -52,6 +53,29 @@ func netherTunnelWorld(minX, maxX, minY, maxY, minZ, maxZ int32) (*World, map[pr
 			return 1, true
 		}
 		return 0, false
+	}
+	// Like the proxy's chunk cache scan: every known block in the sphere whose state hash matches.
+	hashes := map[string]map[uint32]bool{}
+	w.ScanBlocksNear = func(_ int32, px, py, pz, radius float32, match func(uint32) bool) []BlockHit {
+		var hits []BlockHit
+		for p, name := range blocks {
+			d := mgl32.Vec3{float32(p[0]) + 0.5 - px, float32(p[1]) + 0.5 - py, float32(p[2]) + 0.5 - pz}
+			if d.Len() > radius {
+				continue
+			}
+			ids, ok := hashes[name]
+			if !ok {
+				ids = xray.ResolveBlockHashes(strings.TrimPrefix(name, "minecraft:"))
+				hashes[name] = ids
+			}
+			for id := range ids {
+				if match(id) {
+					hits = append(hits, BlockHit{X: p[0], Y: p[1], Z: p[2], ID: id})
+					break
+				}
+			}
+		}
+		return hits
 	}
 	w.Inventory[0] = item(2, 1)  // netherite_pickaxe
 	w.Inventory[1] = item(4, 64) // netherrack for bridging/sealing

@@ -16,37 +16,38 @@
   "verified_date": "2026-12-14"
  },
  "objects/modules/diamond-miner.md": {
-  "card": "585e43915b393576",
+  "card": "5cb135e6254ec51a",
   "cites": {
    "internal/hack/mod_diamondminer.go:152": "b2f792fdbf0487f9",
    "internal/hack/mod_diamondminer.go:20-75": "4f87114cf5335622",
    "internal/miner/grid.go:105": "bd46f279acbed96f",
    "internal/miner/grid.go:6": "f494dd386fa5a7f7",
-   "internal/miner/planner.go:5-78": "a1ba0310f35decb4",
+   "internal/miner/planner.go:5-78": "f248960004fbc3b1",
    "internal/miner/sim/sim.go:153": "a256da29bc7fc6c9",
    "internal/miner/sim/world.go:1": "d05db61b7db73ce5"
   },
-  "verified_date": "2026-12-16"
+  "verified_date": "2026-12-17"
  },
  "objects/modules/hack-manager.md": {
-  "card": "619e7be11bd6bf5d",
+  "card": "46ee1d78c98aa5fd",
   "cites": {
    "internal/hack/manager.go:25-45": "8a7699946119b9e3",
-   "internal/hack/manager.go:307-465": "fecdf5a68d6310a4",
-   "internal/hack/manager.go:527": "3e4a99e01f5719b2",
-   "internal/hack/manager.go:693": "67256f0b75f00c96",
+   "internal/hack/manager.go:307-465": "d420d826953e0957",
+   "internal/hack/manager.go:530": "3e4a99e01f5719b2",
+   "internal/hack/manager.go:696": "67256f0b75f00c96",
    "internal/hack/manager.go:79-120": "857cc2db43bfdb88",
    "internal/hack/module.go:18-99": "dad22831f69c90d1",
-   "internal/hack/presets.go:201-234": "45a3838303ffe91c"
+   "internal/hack/presets.go:201-234": "45a3838303ffe91c",
+   "internal/hack/world.go:155-192": "7199f498eb83a7b3"
   },
-  "verified_date": "2026-12-14"
+  "verified_date": "2026-12-16"
  },
  "objects/modules/hack-world.md": {
-  "card": "92f5cf26bec132fc",
+  "card": "0897843e979c55e6",
   "cites": {
-   "internal/hack/world.go:16-34": "3f151665d4cd9cf3",
-   "internal/hack/world.go:239": "7723bb68c0ff9972",
-   "internal/hack/world.go:82-143": "54c9ba1517a0c5b3"
+   "internal/hack/world.go:17-35": "3f151665d4cd9cf3",
+   "internal/hack/world.go:282": "7723bb68c0ff9972",
+   "internal/hack/world.go:83-144": "54c9ba1517a0c5b3"
   },
   "verified_date": "2026-12-16"
  },
@@ -240,10 +241,10 @@
   "verified_date": "2026-12-16"
  },
  "processes/command-and-bind-dispatch.md": {
-  "card": "01e9d755e5b13c63",
+  "card": "78abe499f6215f07",
   "cites": {
    "cmd/proxy/main.go:195-202": "8bdeb444b7d951ec",
-   "internal/hack/manager.go:527-598": "bb0832c987ab2d04",
+   "internal/hack/manager.go:530-601": "bb0832c987ab2d04",
    "internal/launcher/server.go:119-134": "abe5ba9cd886ca6f",
    "internal/launcher/server.go:215": "67e20240160bca60",
    "internal/proxy/keybinds.go:108": "06d1cb896ef94168",

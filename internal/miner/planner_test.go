@@ -433,3 +433,49 @@ func TestCoveredTunnelRejectsCaveExposedOreImmediately(t *testing.T) {
 		t.Fatalf("expected 0 A* expansions for cave-exposed ore, got %d", p.Expanded)
 	}
 }
+
+func TestBlockedFeetAreNeverEnteredOrUsedAsGoals(t *testing.T) {
+	g := solidGrid{}
+	fillTunnel(testGrid(g), Pos{}, Air)
+	goal := Pos{X: 4}
+	g[goal] = Ore
+	o := DefaultOptions()
+	o.MinY, o.MaxY = -2, 2
+	o.CoveredTunnel = true
+	// Block the straight line: the route must go around (via z or y), never stand on x=2, z=0.
+	o.Blocked = func(feet Pos) bool { return feet.X == 2 && feet.Z == 0 }
+	p, ok := PlanToOres(g, Pos{}, Pos{X: 1}, []Pos{goal}, o)
+	if !ok {
+		t.Fatalf("no route around the blocked cells: %+v", p)
+	}
+	for _, s := range p.Steps {
+		if s.Feet.X == 2 && s.Feet.Z == 0 {
+			t.Fatalf("route stood in a blocked cell %v: %+v", s.Feet, p.Steps)
+		}
+	}
+	// A blocked goal cell is no goal at all.
+	o.Blocked = func(feet Pos) bool { return feet.X == 4 }
+	if p, ok := PlanToOres(g, Pos{}, Pos{X: 1}, []Pos{goal}, o); ok {
+		t.Fatalf("planned to an ore whose every standing cell is blocked: %+v", p)
+	}
+}
+
+func TestCheckStepReturnsRemainingDigsAndRefusesNewLava(t *testing.T) {
+	g := solidGrid{}
+	fillTunnel(testGrid(g), Pos{}, Air)
+	o := DefaultOptions()
+	o.CoveredTunnel = true
+	up := Step{Feet: Pos{X: 1, Y: 1}, Kind: Up, Dir: Pos{X: 1}}
+	dig, ok := CheckStep(g, Pos{}, up, o)
+	if !ok || !reflect.DeepEqual(dig, []Pos{{Y: 2}, {X: 1, Y: 2}, {X: 1, Y: 1}}) {
+		t.Fatalf("step up: dig=%v ok=%v, want head room then body top first", dig, ok)
+	}
+	g[Pos{Y: 2}] = Air // head room already dug
+	if dig, ok := CheckStep(g, Pos{}, up, o); !ok || len(dig) != 2 {
+		t.Fatalf("after one dig: dig=%v ok=%v", dig, ok)
+	}
+	g[Pos{X: 2, Y: 1}] = Lava // lava now touches the body
+	if dig, ok := CheckStep(g, Pos{}, up, o); ok {
+		t.Fatalf("step next to lava accepted: dig=%v", dig)
+	}
+}
