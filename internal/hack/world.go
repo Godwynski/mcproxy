@@ -93,6 +93,7 @@ const (
 	slotBorrowAutoPlacer
 	slotBorrowSurface
 	slotBorrowVoidRescue
+	slotBorrowAutoShield
 )
 
 type breakOwner uint8
