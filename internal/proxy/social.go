@@ -56,6 +56,25 @@ func (p *Proxy) SocialPlayers() ([]social.PlayerRecord, bool) {
 	return []social.PlayerRecord{}, false
 }
 
+// SocialFriendsAndMutes returns the current friend list and client-side muted players.
+func (p *Proxy) SocialFriendsAndMutes() (friends []string, muted []string) {
+	if dir := p.resolvedDataDir(); dir != "" {
+		_ = hack.LoadFriends(filepath.Join(dir, "friends.json"))
+	}
+	friends = hack.ListFriends()
+	if m, err := p.activeHacks(); err == nil {
+		if mod, ok := m.Module("chatlog"); ok {
+			if cm, ok := mod.(*hack.ChatLog); ok {
+				muted = cm.MutedPlayers()
+			}
+		}
+	} else if dir := p.resolvedDataDir(); dir != "" {
+		ms := social.NewMuteStore(filepath.Join(dir, "social_mutes.json"))
+		muted = ms.Players()
+	}
+	return friends, muted
+}
+
 // SocialChat returns recent buffered chat entries after sequence number since.
 func (p *Proxy) SocialChat(since uint64) ([]social.ChatEntry, uint64, bool) {
 	if m, err := p.activeHacks(); err == nil {

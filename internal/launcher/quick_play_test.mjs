@@ -79,7 +79,7 @@ test("the header launches the first playable Realm from Map and guards duplicate
   get("tunnel-len").value = "24";
   get("tunnel-start").dispatchEvent(new Event("click"));
   get("tunnel-mode").value = "regular";
-  get("tunnel-len").value = "0";
+  get("tunnel-len").value = "";
   get("tunnel-start").dispatchEvent(new Event("click"));
-  assert.deepEqual(commands, [".autotunnel start debris east 24", ".autotunnel start east"]);
+  assert.deepEqual(commands, [".autotunnel start debris east 24", ".autotunnel start regular east 0"]);
 });

@@ -166,8 +166,6 @@ func xrayStyleLabel(style string) string {
 	}
 }
 
-func nextXrayStyle(string) string { return xray.StyleOutline } // glass X-ray was removed
-
 func (s *session) openVisibilityMenuLocked(retries int) error {
 	var buttons []formButton
 	var actions []func() error
@@ -179,12 +177,8 @@ func (s *session) openVisibilityMenuLocked(retries int) error {
 	content := "Visibility controls for this session."
 	if s.hashed {
 		cfg := s.currentFilter().Config()
-		style := s.currentXrayStyleLocked()
 		content += "\n" + xray.MiningLimitationNote
 		add("X-ray · "+onOffLabel(s.xray)+" ("+presetLabel(cfg.Preset)+")", s.toggleXrayLocked)
-		add("X-ray Style · "+xrayStyleLabel(style), func() error {
-			return s.setXrayStyleLocked(nextXrayStyle(style))
-		})
 		add("X-ray Mode · "+xrayModeLabel(cfg.ThroughWalls), func() error {
 			return s.setXrayThroughWallsLocked(!cfg.ThroughWalls)
 		})
@@ -406,6 +400,121 @@ func (s *session) openAddonMenuLocked(retries int) error {
 	return s.sendMenuLocked("World Mods · Realm Add-on", content, buttons, actions, s.openAddonMenuLocked, retries)
 }
 
+func parseOnOffArg(args []string, current bool) (bool, bool) {
+	if len(args) == 0 {
+		return !current, true
+	}
+	switch strings.ToLower(args[0]) {
+	case "on", "true", "1":
+		return true, true
+	case "off", "false", "0":
+		return false, true
+	case "toggle":
+		return !current, true
+	default:
+		return current, false
+	}
+}
+
+func (s *session) handleDaylightCommandLocked(args []string) error {
+	if !s.privateAllowed {
+		return s.say("Private modules disabled: " + s.privateReason)
+	}
+	if s.visuals == nil {
+		return s.say("Local Daylight unavailable.")
+	}
+	next, ok := parseOnOffArg(args, s.visuals.Daylight())
+	if !ok {
+		return s.say("Usage: .daylight [on|off]")
+	}
+	for _, pk := range s.visuals.SetDaylight(next) {
+		if err := s.client.WritePacket(pk); err != nil {
+			return err
+		}
+	}
+	return s.say("Local Daylight " + onOffLabel(next))
+}
+
+func (s *session) handleWeatherCommandLocked(args []string) error {
+	if !s.privateAllowed {
+		return s.say("Private modules disabled: " + s.privateReason)
+	}
+	if s.visuals == nil {
+		return s.say("Clear Weather unavailable.")
+	}
+	next, ok := parseOnOffArg(args, s.visuals.ClearWeather())
+	if !ok {
+		return s.say("Usage: .weather [on|off]")
+	}
+	for _, pk := range s.visuals.SetClearWeather(next) {
+		if err := s.client.WritePacket(pk); err != nil {
+			return err
+		}
+	}
+	return s.say("Clear Weather " + onOffLabel(next))
+}
+
+func (s *session) handleNightVisionCommandLocked(args []string) error {
+	if !s.privateAllowed {
+		return s.say("Private modules disabled: " + s.privateReason)
+	}
+	if s.visuals == nil {
+		return s.say("Night Vision unavailable.")
+	}
+	next, ok := parseOnOffArg(args, s.visuals.NightVision())
+	if !ok {
+		return s.say("Usage: .nightvision [on|off]")
+	}
+	s.xrayAutoNV = false
+	for _, pk := range s.visuals.SetNightVision(next, s.entityID) {
+		if err := s.client.WritePacket(pk); err != nil {
+			return err
+		}
+	}
+	return s.say("Night Vision (client-only) " + onOffLabel(next))
+}
+
+func (s *session) handleCoordsCommandLocked(args []string) error {
+	if !s.privateAllowed {
+		return s.say("Private modules disabled: " + s.privateReason)
+	}
+	if len(args) > 0 && strings.EqualFold(args[0], "default") {
+		if err := s.setCoordinatesLocked(nil); err != nil {
+			return err
+		}
+		return s.say("Coordinates: world default")
+	}
+	cur, _ := s.mods.worldCoordinates.Value.(bool)
+	if s.mods.coordinates != nil {
+		cur = *s.mods.coordinates
+	}
+	next, ok := parseOnOffArg(args, cur)
+	if !ok {
+		return s.say("Usage: .coords [on|off|default]")
+	}
+	if err := s.setCoordinatesLocked(&next); err != nil {
+		return err
+	}
+	return s.say("Coordinates " + onOffLabel(next))
+}
+
+func (s *session) handleProfileCommandLocked(args []string) error {
+	if !s.privateAllowed {
+		return s.say("Private modules disabled: " + s.privateReason)
+	}
+	if len(args) == 0 {
+		return s.say("Usage: .profile save | apply")
+	}
+	switch strings.ToLower(args[0]) {
+	case "save":
+		return s.saveProfileLocked()
+	case "apply", "load":
+		return s.applyProfileLocked()
+	default:
+		return s.say("Usage: .profile save | apply")
+	}
+}
+
 func (s *session) toggleDaylightLocked() error {
 	if s.visuals == nil {
 		return nil
@@ -561,33 +670,38 @@ func (s *session) moduleCatalog() []ModuleInfo {
 		weatherOn = s.visuals.ClearWeather()
 		nvOn = s.visuals.NightVision()
 	}
-	xrayCfg := s.currentFilter().Config()
+	xrayFilter := s.currentFilter()
+	xrayCfg := xrayFilter.Config()
+	xrayLabel := presetLabel(xrayCfg.Preset)
+	if sb := xrayFilter.SearchBlock(); sb != "" {
+		xrayLabel = "Search: " + sb
+	}
 	items := []ModuleInfo{
 		{
 			ID: "xray", Name: "X-ray", Category: "Visibility",
-			Description: "Draws color-coded 3D wireframe outlines + through-wall vein labels around ores & chests, plus optional glass walls. " + xray.MiningLimitationNote,
-			State:       onOffLabel(s.xray) + " (" + presetLabel(xrayCfg.Preset) + ", " + xrayStyleLabel(s.currentXrayStyleLocked()) + ")",
+			Description: "Draws color-coded 3D wireframe outlines + through-wall vein labels around ores, chests, or any searched block. " + xray.MiningLimitationNote,
+			State:       onOffLabel(s.xray) + " (" + xrayLabel + ", " + xrayStyleLabel(s.currentXrayStyleLocked()) + ")",
 			Available:   xrayAvail, Reason: xrayReason, Favorite: fav("xray"), ProxyControlled: true, Command: ".xray",
 		},
 		{
 			ID: "daylight", Name: "Local Daylight", Category: "Visibility",
 			Description: "Locks your client view to noon while preserving the Realm's real time.",
-			State:       onOffLabel(daylightOn), Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("daylight"), ProxyControlled: true, Command: ".mods",
+			State:       onOffLabel(daylightOn), Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("daylight"), ProxyControlled: true, Command: ".daylight",
 		},
 		{
 			ID: "clear_weather", Name: "Clear Weather", Category: "Visibility",
 			Description: "Hides rain and thunderstorms locally and restores upstream weather when off.",
-			State:       onOffLabel(weatherOn), Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("clear_weather"), ProxyControlled: true, Command: ".mods",
+			State:       onOffLabel(weatherOn), Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("clear_weather"), ProxyControlled: true, Command: ".weather",
 		},
 		{
 			ID: "night_vision", Name: "Night Vision (Experimental)", Category: "Visibility",
 			Description: "Reversible client-only Night Vision that coexists with genuine potion effects.",
-			State:       onOffLabel(nvOn), Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("night_vision"), ProxyControlled: true, Command: ".mods",
+			State:       onOffLabel(nvOn), Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("night_vision"), ProxyControlled: true, Command: ".nightvision",
 		},
 		{
 			ID: "coordinates", Name: "Coordinates", Category: "Navigation & HUD",
 			Description: "Client-side coordinate HUD toggle with Use world default restoration.",
-			State:       coordState, Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("coordinates"), ProxyControlled: true, Command: ".mods",
+			State:       coordState, Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("coordinates"), ProxyControlled: true, Command: ".coords",
 		},
 		{
 			ID: "hud", Name: "Actionbar HUD", Category: "Navigation & HUD",

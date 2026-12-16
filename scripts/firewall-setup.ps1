@@ -6,7 +6,7 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
     exit
 }
 
-$exe = Join-Path $PSScriptRoot 'proxy.exe'
+$exe = Join-Path (Split-Path $PSScriptRoot -Parent) 'proxy.exe'
 Get-NetFirewallRule -DisplayName 'mcproxy' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 foreach ($proto in 'UDP', 'TCP') {
     New-NetFirewallRule -DisplayName 'mcproxy' -Direction Inbound -Action Allow -Profile Any -Program $exe -Protocol $proto | Out-Null

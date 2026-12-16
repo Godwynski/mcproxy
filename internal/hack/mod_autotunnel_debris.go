@@ -381,12 +381,18 @@ func (m *AutoTunnel) stepDrop(ctx Ctx, w *World) bool {
 // dropItems drops every inventory slot matching any of the given slot numbers or item names.
 func (m *AutoTunnel) dropItems(ctx Ctx, w *World, targets []string) error {
 	if w == nil || len(targets) == 0 {
-		return ctx.Say("Usage: .autotunnel drop <item|slot>...")
+		return ctx.Say("Usage: .autotunnel drop <junk|item|slot>...")
 	}
 	wantSlots := map[int]bool{}
 	wantNames := map[string]bool{}
+	keepSlot := -1
 	for _, t := range targets {
-		if idx, err := strconv.Atoi(t); err == nil && idx >= 0 && idx < 36 {
+		if strings.EqualFold(t, "junk") {
+			for k := range tunnelJunk {
+				wantNames[k] = true
+			}
+			keepSlot = tunnelBridgeSlot(w)
+		} else if idx, err := strconv.Atoi(t); err == nil && idx >= 0 && idx < 36 {
 			wantSlots[idx] = true
 		} else {
 			wantNames[strings.TrimPrefix(strings.ToLower(t), "minecraft:")] = true
@@ -396,6 +402,9 @@ func (m *AutoTunnel) dropItems(ctx Ctx, w *World, targets []string) error {
 	for slot := 0; slot < min(36, len(w.Inventory)); slot++ {
 		it := w.Inventory[slot]
 		if it.Stack.Count == 0 {
+			continue
+		}
+		if slot == keepSlot && !wantSlots[slot] {
 			continue
 		}
 		name := strings.TrimPrefix(strings.ToLower(w.ItemName(it)), "minecraft:")

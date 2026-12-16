@@ -31,6 +31,7 @@ type LiveState struct {
 	PlacerActive bool       `json:"placer_active,omitempty"`
 	Tunnel       string     `json:"tunnel,omitempty"`
 	Moving       string     `json:"moving,omitempty"`
+	Cut          string     `json:"cut,omitempty"`
 }
 
 // LiveState copies the player state under the manager lock.

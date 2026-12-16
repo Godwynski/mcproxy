@@ -310,3 +310,126 @@ func TestPlanTreatsContainersAsWalls(t *testing.T) {
 		t.Fatalf("planned through a chest: %+v", p)
 	}
 }
+
+type solidGrid testGrid
+
+func (g solidGrid) Class(p Pos) Class {
+	if c, ok := g[p]; ok {
+		return c
+	}
+	return Solid
+}
+
+func (g solidGrid) BreakTicks(p Pos) int { return testGrid{p: g.Class(p)}.BreakTicks(p) }
+
+func TestCoveredTunnelAvoidsCaves(t *testing.T) {
+	// Solid world with a cave at x=2..4, z=0..2.
+	g := solidGrid{}
+	fillTunnel(testGrid(g), Pos{}, Air)
+	for x := int32(2); x <= 4; x++ {
+		for z := int32(0); z <= 2; z++ {
+			fillTunnel(testGrid(g), Pos{X: x, Z: z}, Air)
+		}
+	}
+	goal := Pos{X: 6, Z: 0}
+	g[goal] = Ore
+
+	o := DefaultOptions()
+	o.MinY, o.MaxY = 0, 0
+	// Control: without CoveredTunnel, the planner walks through the open cave (z=0).
+	pOpen, ok := PlanTo(g, Pos{}, Pos{X: 1}, goal, o)
+	if !ok {
+		t.Fatal("control plan without CoveredTunnel failed")
+	}
+	enteredCave := false
+	for _, s := range pOpen.Steps {
+		if s.Feet.X >= 2 && s.Feet.X <= 4 && s.Feet.Z >= 0 && s.Feet.Z <= 2 {
+			enteredCave = true
+		}
+	}
+	if !enteredCave {
+		t.Fatalf("control plan unexpectedly avoided cave: %+v", pOpen.Steps)
+	}
+
+	// With CoveredTunnel: must detour through solid rock (z <= -2) and never open into the cave.
+	o.CoveredTunnel = true
+	pCov, ok := PlanTo(g, Pos{}, Pos{X: 1}, goal, o)
+	if !ok {
+		t.Fatal("CoveredTunnel failed to find solid detour around cave")
+	}
+	for _, s := range pCov.Steps {
+		if s.Feet.X >= 2 && s.Feet.X <= 4 && s.Feet.Z >= -1 && s.Feet.Z <= 3 {
+			t.Fatalf("CoveredTunnel step %v entered or opened into cave", s.Feet)
+		}
+	}
+}
+
+func TestCoveredTunnelAvoidsOverheadLava(t *testing.T) {
+	g := solidGrid{}
+	fillTunnel(testGrid(g), Pos{}, Air)
+	// Lava 2 blocks above the ceiling at x=2, z=0 (ceiling is y=2, lava at y=4).
+	g[Pos{X: 2, Y: 4, Z: 0}] = Lava
+	goal := Pos{X: 4, Z: 0}
+
+	o := DefaultOptions()
+	o.MinY, o.MaxY = 0, 0
+	o.CoveredTunnel = true
+	p, ok := PlanTo(g, Pos{}, Pos{X: 1}, goal, o)
+	if !ok {
+		t.Fatal("CoveredTunnel failed to detour around overhead lava")
+	}
+	for _, s := range p.Steps {
+		if s.Feet.X == 2 && s.Feet.Z == 0 {
+			t.Fatalf("CoveredTunnel walked directly under overhead lava at %v", s.Feet)
+		}
+	}
+}
+
+func TestCoveredTunnelAllowsWalkedBranch(t *testing.T) {
+	// Previously dug tunnel along z=0 from x=0..3; branch north at x=2 into solid rock.
+	g := solidGrid{}
+	walked := map[Pos]bool{}
+	for x := int32(0); x <= 3; x++ {
+		p := Pos{X: x}
+		fillTunnel(testGrid(g), p, Air)
+		walked[p] = true
+		walked[p.above(1)] = true
+	}
+	goal := Pos{X: 2, Z: -2}
+	g[goal] = Ore
+
+	o := DefaultOptions()
+	o.MinY, o.MaxY = 0, 0
+	o.CoveredTunnel = true
+	o.Walked = walked
+	p, ok := PlanTo(g, Pos{}, Pos{X: 1}, goal, o)
+	if !ok || len(p.Steps) == 0 {
+		t.Fatalf("CoveredTunnel failed to reuse walked tunnel and branch: ok=%v plan=%+v", ok, p)
+	}
+}
+
+func TestCoveredTunnelRejectsCaveExposedOreImmediately(t *testing.T) {
+	// Cave at x=8..12, z=-2..2; diamond ore exposed on the cave wall at (8, 0, 0).
+	g := solidGrid{}
+	fillTunnel(testGrid(g), Pos{}, Air)
+	for x := int32(9); x <= 12; x++ {
+		for z := int32(-2); z <= 2; z++ {
+			fillTunnel(testGrid(g), Pos{X: x, Z: z}, Air)
+		}
+	}
+	caveOre := Pos{X: 8, Y: 0, Z: 0}
+	g[caveOre] = Ore
+	// Also expose its Z+1 side to the cave so it cannot be approached from a covered tunnel.
+	fillTunnel(testGrid(g), Pos{X: 8, Z: 1}, Air)
+
+	o := DefaultOptions()
+	o.MinY, o.MaxY = 0, 0
+	o.CoveredTunnel = true
+	p, ok := PlanToOres(g, Pos{}, Pos{X: 1}, []Pos{caveOre}, o)
+	if ok {
+		t.Fatalf("CoveredTunnel planned to a cave-exposed ore: %+v", p)
+	}
+	if p.Expanded != 0 {
+		t.Fatalf("expected 0 A* expansions for cave-exposed ore, got %d", p.Expanded)
+	}
+}

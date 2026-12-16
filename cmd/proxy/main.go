@@ -270,6 +270,10 @@ func main() {
 		}()
 		log.Info("control endpoint ready", "addr", *controlAddr)
 	}
+	p.SetEmergencyShutdown(func() {
+		log.Warn("emergency shutdown requested by safety module")
+		time.AfterFunc(250*time.Millisecond, stop)
+	})
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)

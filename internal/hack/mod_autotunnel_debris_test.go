@@ -89,6 +89,67 @@ func TestCoveredDebrisTunnelRequiresNetherAndCoveredStart(t *testing.T) {
 	}
 }
 
+func TestAutoTunnelModeSettingEndlessResetAndDropJunk(t *testing.T) {
+	w, _ := netherTunnelWorld(-5, 8, 60, 71, -5, 5)
+	ctx, at := &fakeCtx{}, NewAutoTunnel()
+	m := NewManager(ctx, w, "", []Module{at})
+
+	// Setting mode=debris and toggling AutoTunnel on starts covered debris mode.
+	if err := m.Set("autotunnel", "mode", "debris"); err != nil {
+		t.Fatalf("set mode=debris: %v", err)
+	}
+	if err := m.SetEnabled("autotunnel", true); err != nil {
+		t.Fatalf("enable autotunnel: %v", err)
+	}
+	if !at.debrisMode {
+		t.Fatal("OnEnable with mode=debris must enable covered debris mode")
+	}
+	_ = m.SetEnabled("autotunnel", false)
+
+	// Passing 0 after a finite length resets to endless (0).
+	_, _ = m.Command(".autotunnel start regular east 25")
+	if at.length.Value != 25 || at.debrisMode {
+		t.Fatalf("after finite regular start: len=%d debris=%v", at.length.Value, at.debrisMode)
+	}
+	_, _ = m.Command(".autotunnel start regular east 0")
+	if at.length.Value != 0 || at.debrisMode {
+		t.Fatalf("after 0 length reset: len=%d debris=%v", at.length.Value, at.debrisMode)
+	}
+
+	// .autotunnel drop junk drops extra junk stacks but keeps the hotbar bridge/plug stack.
+	w.Inventory[1] = item(4, 64) // hotbar netherrack (bridge/plug stack)
+	w.Inventory[9] = item(4, 64) // main inventory netherrack (junk)
+	_, _ = m.Command(".autotunnel drop junk")
+	if w.Inventory[1].Stack.Count == 0 {
+		t.Fatal("drop junk must preserve the hotbar lava-plugging netherrack stack")
+	}
+	if w.Inventory[9].Stack.Count != 0 {
+		t.Fatal("drop junk must drop extra netherrack from main inventory")
+	}
+}
+
+func TestAreaUnsafeDoesNotDisableDiamondMinerSafety(t *testing.T) {
+	w, _ := netherTunnelWorld(-2, 2, 60, 66, -2, 2)
+	ctx, dm := &fakeCtx{}, NewDiamondMiner()
+	m := NewManager(ctx, w, "", []Module{dm})
+
+	_, _ = m.Command(".miner area unsafe on")
+	if !dm.areaUnsafe.Value {
+		t.Fatal("expected areaUnsafe to be true")
+	}
+	if dm.unsafeMode.Value {
+		t.Fatal(".miner area unsafe must not toggle diamondminer.unsafe")
+	}
+	dm.area.active = false
+	if dm.isUnsafe() {
+		t.Fatal("diamond mining must remain safe when only areaUnsafe is enabled")
+	}
+	dm.area.active = true
+	if !dm.isUnsafe() {
+		t.Fatal("area mining must honor areaUnsafe when active")
+	}
+}
+
 func TestCoveredDebrisTunnelRechecksTerrainMidBreak(t *testing.T) {
 	w, blocks := netherTunnelWorld(-5, 8, 60, 71, -5, 5)
 	target := protocol.BlockPos{1, 65, 0}

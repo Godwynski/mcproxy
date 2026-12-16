@@ -1,7 +1,7 @@
 ---
 type: process
 status: verified
-verified_date: 2026-12-07
+verified_date: 2026-12-15
 description: Routing dot-commands, web commands, PC hotkeys, and double-tap-sneak gestures into session and hack.Manager
 consumes: [../objects/relay/config.md, ../objects/modules/input-automation.md, ../objects/surfaces/world-launcher.md]
 produces: [../objects/relay/session.md, ../objects/modules/hack-manager.md]
@@ -23,12 +23,12 @@ Funneling all four input surfaces through `Proxy.RunCommand` / `Proxy.RunBind` -
 
 1. Entry triggers:
    - In-game chat `Text` packet starting with `.` in `session.clientToServer` -> `session.command` (`internal/proxy/session.go:396`).
-   - Web UI `POST /api/command` (`internal/launcher/server.go:119-134`, `internal/launcher/server.go:215`) or `-control` server (`cmd/proxy/control.go`) -> `Proxy.RunCommand` (`internal/proxy/relay.go:408`).
-   - Windows hotkey (`cmd/proxy/main.go:195-202`) -> `Proxy.RunBind` (`internal/proxy/keybinds.go:93`).
-   - Double-tap-sneak in `PlayerAuthInput` -> `session.observeSneakGesture` (`internal/proxy/keybinds.go:112`).
+   - Web UI `POST /api/command` (`internal/launcher/server.go:119-134`, `internal/launcher/server.go:215`) or `-control` server (`cmd/proxy/control.go`) -> `Proxy.RunCommand` (`internal/proxy/relay.go:409`).
+   - Windows hotkey (`cmd/proxy/main.go:195-202`) -> `Proxy.RunBind` (`internal/proxy/keybinds.go:108`).
+   - Double-tap-sneak in `PlayerAuthInput` -> `session.observeSneakGesture` (`internal/proxy/keybinds.go:127`).
 2. Expand `config.json` `aliases` once via `s.expandAlias` (no recursive alias loops).
 3. If `s.hacks != nil`, try `s.hacks.Command(line)` first (`.t`, `.set`, `.preset`, `.hacks`, `.panic`, and module `Commander` commands like `.miner`) (`internal/hack/manager.go:527-598`).
-4. Otherwise dispatch built-in session commands (`.xray`, `.hud`, `.pos`, `.ping`, `.xstats`, `.death`, `.wp`, `.cut` incl. `.cut idle`, `.dropcut`, `.help`) (`internal/proxy/session.go:422-475`).
+4. Otherwise dispatch built-in session commands (`.xray`, `.hud`, `.daylight`, `.weather`, `.nightvision`, `.coords`, `.profile`, `.pos`, `.ping`, `.xstats`, `.death`, `.wp`, `.cut` incl. `.cut idle`, `.dropcut`, `.help`) (`internal/proxy/session.go:422-495`).
 5. Append output lines to `Proxy.feed` and write local `packet.Text` to the client (`internal/proxy/session.go:105-111`).
 
 ## If you change this

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Shared commit gate for every agent and human (docs/CONVENTIONS.md, "Enforcement").
+# build.ps1 installs it via: git config core.hooksPath .githooks
+cd "$(git rev-parse --show-toplevel)" || exit 1
+PY=$(command -v python || command -v python3)
+if [ -z "$PY" ]; then echo "pre-commit: python not found; workspace checks skipped" >&2; exit 0; fi
+"$PY" -I scripts/check.py || { echo "pre-commit: fix the errors above (docs/CONVENTIONS.md)" >&2; exit 1; }
+"$PY" -I map/_tools/heal.py --check >/dev/null || {
+  echo "pre-commit: System map drifted. Run: python -I map/_tools/heal.py, heal the cards it lists (map/CONTEXT.md#healing)" >&2; exit 1; }
+if command -v node >/dev/null 2>&1; then
+  node --test internal/launcher/*.mjs >/dev/null 2>&1 || { echo "pre-commit: launcher UI tests failed: node --test internal/launcher/*.mjs" >&2; exit 1; }
+fi
+exit 0

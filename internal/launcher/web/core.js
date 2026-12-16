@@ -1,7 +1,7 @@
 // Pure, side-effect-free UI helpers shared across World Launcher views and Node tests.
 
 const RISK = {
-  experimental: new Set(["fly", "nofall", "velocity"]),
+  experimental: new Set(["fly", "nofall", "velocity", "voidrescue"]),
   unitTested: new Set([
     "killaura", "dragonaura", "triggerbot", "fly", "nofall", "autototem", "autoeat",
     "autoweapon", "autoarmor", "autofish", "autoleave", "antiblind",
@@ -148,22 +148,37 @@ const COMMANDS = [
   { cmd: ".preset", args: "<save|load|list> [name]", hint: "Manage presets" },
   { cmd: ".friend", args: "<add|del|list> [player]", hint: "Manage combat friends" },
   { cmd: ".xray", args: "[on|off|outline|storage|search|all|overworld|nether]", hint: "X-ray mode or block search" },
+  { cmd: ".daylight", args: "[on|off]", hint: "Toggle local noon daylight" },
+  { cmd: ".weather", args: "[on|off]", hint: "Toggle local clear weather" },
+  { cmd: ".nightvision", args: "[on|off]", hint: "Toggle client-only night vision" },
+  { cmd: ".coords", args: "[on|off|default]", hint: "Toggle client coordinates HUD" },
+  { cmd: ".profile", args: "<save|apply>", hint: "Save or apply per-world visibility profile" },
   { cmd: ".hud", args: "", hint: "Toggle coordinates & HUD" },
   { cmd: ".pos", args: "", hint: "Show current coordinates" },
   { cmd: ".ping", args: "", hint: "Measure upstream latency" },
   { cmd: ".death", args: "", hint: "Show last death position" },
-  { cmd: ".wp", args: "<add|list|del|select|near|beacons> [name]", hint: "Waypoints & beacons" },
+  { cmd: ".wp", args: "<add|list|del|select|near|beacons|export|import> [name]", hint: "Waypoints & beacons" },
   { cmd: ".find", args: "<item>", hint: "Search indexed chests" },
+  { cmd: ".blockesp", args: "<add|remove|clear|list|lava|chests|ores|spawners>", hint: "Highlight custom blocks through walls" },
+  { cmd: ".goto", args: "<x> <y> <z>|stop", hint: "Walk to coordinates via packet movement" },
+  { cmd: ".nudge", args: "<forward|back|left|right|north|south|east|west> [blocks]", hint: "Nudge a few blocks in a direction" },
+  { cmd: ".vein", args: "[stop]", hint: "Mine connected vein of last-broken block" },
+  { cmd: ".tunnel", args: "<1-32|stop>", hint: "Short 1×2 VeinMiner tunnel" },
+  { cmd: ".chop", args: "[stop]", hint: "TreeChop status or stop" },
+  { cmd: ".build", args: "<status|start|stop|pause|resume|preview|look|help>", hint: "AutoBuild control" },
   { cmd: ".macro", args: "<list|run|stop|reload> [name]", hint: "Control macros" },
   { cmd: ".players", args: "", hint: "List online players" },
   { cmd: ".seen", args: "<player>", hint: "Check when player was last seen" },
   { cmd: ".mute", args: "<player>", hint: "Hide a player's chat" },
+  { cmd: ".unmute", args: "<player>", hint: "Unhide a player's chat" },
   { cmd: ".panic", args: "", hint: "Turn everything off & undo local changes" },
-  { cmd: ".cut", args: "[0-5000|now|off]", hint: "Arm packet cut / disconnect" },
+  { cmd: ".cut", args: "[0-5000|now|idle|off]", hint: "Arm packet cut / disconnect" },
   { cmd: ".dropcut", args: "", hint: "Drop-cut helper" },
-  { cmd: ".autotunnel", args: "<start|home|stop|status> [debris] [dir] [len]", hint: "Nether tunneling and covered Ancient Debris mining" },
-  { cmd: ".miner", args: "<start|area|stop|status|home|sethome|y>", hint: "Autonomous diamond and area mining" },
+  { cmd: ".autotunnel", args: "<start|home|drop|stop|status> [regular|debris] [dir] [len]", hint: "Nether tunneling and covered Ancient Debris mining" },
+  { cmd: ".miner", args: "<start|area|stop|status|home|sethome|y|unsafe>", hint: "Autonomous diamond and area mining" },
   { cmd: ".place", args: "<select|pos1|pos2|wall|floor|chunk|mode|block|start|stop|clear>", hint: "Auto-place walls, floors, boxes, or floor brush" },
+  { cmd: ".surface", args: "[targetY|stop|status]", hint: "Mine straight up to the surface (alias .mineup)" },
+  { cmd: ".rescue", args: "[stop]", hint: "VoidRescue: elytra + rockets up out of the void now" },
 ];
 
 const SUBCOMMANDS = {
@@ -184,6 +199,27 @@ const SUBCOMMANDS = {
     { sub: "select", hint: "Point HUD at waypoint" },
     { sub: "near", hint: "List nearby waypoints" },
     { sub: "beacons", hint: "Toggle waypoint beacons (on|off)" },
+    { sub: "export", hint: "Export waypoints JSON" },
+    { sub: "import", hint: "Import waypoints JSON (<file>)" },
+  ],
+  ".profile": [
+    { sub: "save", hint: "Save session visibility/HUD to world profile" },
+    { sub: "apply", hint: "Apply saved world profile" },
+  ],
+  ".blockesp": [
+    { sub: "add", hint: "Add custom block (<block>)" },
+    { sub: "remove", hint: "Remove custom block (<block>)" },
+    { sub: "clear", hint: "Clear custom blocks" },
+    { sub: "list", hint: "Show BlockESP status" },
+    { sub: "lava", hint: "Toggle lava highlights" },
+    { sub: "chests", hint: "Toggle chest highlights" },
+    { sub: "ores", hint: "Toggle ore highlights" },
+    { sub: "spawners", hint: "Toggle spawner highlights" },
+  ],
+  ".cut": [
+    { sub: "now", hint: "Cut upstream immediately" },
+    { sub: "idle", hint: "Cut after idle seconds (1-60)" },
+    { sub: "off", hint: "Disarm packet cut" },
   ],
   ".preset": [
     { sub: "save", hint: "Save current hacks as preset" },
@@ -203,18 +239,20 @@ const SUBCOMMANDS = {
     { sub: "list", hint: "List friends" },
   ],
   ".autotunnel": [
-    { sub: "start", hint: "Start tunneling ([debris] [facing|north|south|east|west] [length])" },
+    { sub: "start", hint: "Start tunneling ([regular|debris] [facing|north|south|east|west] [length])" },
     { sub: "home", hint: "Walk back to the start of the saved tunnel" },
+    { sub: "drop", hint: "Drop junk or specific items/slots (junk|<item>|<slot>)" },
     { sub: "stop", hint: "Stop auto-tunneling" },
     { sub: "status", hint: "Show tunnel status" },
   ],
   ".miner": [
     { sub: "start", hint: "Start diamond mining" },
-    { sub: "area", hint: "Area mining (select|pos1|pos2|chunk|mode|start|stop|clear)" },
+    { sub: "area", hint: "Area mining (select|pos1|pos2|chunk|mode|unsafe|start|stop|clear)" },
     { sub: "stop", hint: "Stop mining" },
     { sub: "status", hint: "Show miner status" },
     { sub: "home", hint: "Return to saved home" },
     { sub: "sethome", hint: "Set home at current position" },
+    { sub: "unsafe", hint: "Toggle hazard checks for diamond mining (on|off)" },
   ],
   ".place": [
     { sub: "select", hint: "Tap two opposite corner blocks" },
@@ -803,11 +841,12 @@ function riskLevel(hackId) {
   return { level: "untested", label: "Untested live", title };
 }
 
-// X-ray module state text ("Off (All ores, …)", "On (Storage, …)") -> segment id.
+// X-ray module state text ("Off (All ores, …)", "On (Storage, …)", "On (Search: ancient_debris, …)") -> segment id.
 function xrayMode(state) {
   const s = String(state || "").toLowerCase();
   if (!s || s.startsWith("off")) return "off";
-  if (s.includes("storage")) return "storage";
+  if (s.includes("search:")) return "search";
+  if (s.includes("storage") || s.includes("custom")) return "storage";
   return "ores";
 }
 
@@ -874,7 +913,7 @@ function moreSectionsFor(groups, id) {
 const PANE_VIEWS = ["map", "play", "mods", "autobuild", "more"];
 const PANE_MAX = 3;
 const PANE_NARROW = 900; // below this width only the focused pane is shown
-const DEFAULT_LAYOUT = { count: 2, views: ["map", "mods", "play"], sizes: [1, 1, 1], focus: 1 };
+const DEFAULT_LAYOUT = { count: 2, views: ["play", "mods", "map"], sizes: [1, 1, 1], focus: 0 };
 
 function normalizeLayout(saved) {
   const s = saved && typeof saved === "object" ? saved : {};

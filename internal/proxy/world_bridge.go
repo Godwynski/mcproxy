@@ -51,6 +51,17 @@ func (p *Proxy) WorldTargetID() string {
 	return p.target.snapshot().ID
 }
 
+// WorldBeaconsEnabled reports whether in-game waypoint beacons are active in the current session.
+func (p *Proxy) WorldBeaconsEnabled() bool {
+	s := p.activeSession()
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.beaconsEnabled
+}
+
 // WorldWaypoints returns all saved waypoints for the active target.
 func (p *Proxy) WorldWaypoints() ([]nav.Waypoint, error) {
 	p.mu.RLock()

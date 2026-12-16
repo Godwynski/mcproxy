@@ -24,7 +24,7 @@ NetherNet requires both HTTP/TCP signaling and WebRTC/UDP gameplay on the same l
 - Input injection (`mumu_keys.go`): holds keyboard/touch input inside MuMu via persistent ADB shell for `AutoWalk` and `DiamondMiner` (`p.SetWalker(device)` even when `-launcher` is off).
 - `cmd/mumu-relay` + `internal/udprelay`: minimal UDP forwarder deployed to `/data/local/tmp/mumu-relay`.
 
-Citations: `internal/launcher/mumu.go:20-78`, `internal/launcher/mumu.go:91-164`, `internal/launcher/mumu.go:337`, `internal/launcher/bridge_health.go:18-95`, `cmd/mumu-relay/main.go:13-27`, `internal/udprelay/relay.go:17`, `cmd/proxy/main.go:248-256`, `cmd/proxy/main.go:300-310`.
+Citations: `internal/launcher/mumu.go:20-78`, `internal/launcher/mumu.go:91-164`, `internal/launcher/mumu.go:337`, `internal/launcher/bridge_health.go:18-95`, `cmd/mumu-relay/main.go:13-27`, `internal/udprelay/relay.go:17`, `cmd/proxy/main.go:248-256`, `cmd/proxy/main.go:304-314`.
 
 ## Connected to
 

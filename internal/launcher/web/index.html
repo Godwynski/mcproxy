@@ -105,6 +105,16 @@
             <button type="button" data-cmd=".xray outline" data-xray="ores">Ores</button>
             <button type="button" data-cmd=".xray storage" data-xray="storage">Storage</button>
           </div>
+          <select id="xray-preset" class="sel sm" aria-label="X-ray ore preset">
+            <option value="all">All ores</option>
+            <option value="overworld">Overworld</option>
+            <option value="nether">Nether</option>
+          </select>
+          <form id="xray-search-form" class="inline-form">
+            <input id="xray-search" class="txt sm" type="text" spellcheck="false" placeholder="Search block…" aria-label="X-ray block search" title="Highlight a specific block (e.g. ancient_debris)">
+            <button class="btn sm" type="submit">Find</button>
+            <button id="xray-search-clear" class="btn sm" type="button" title="Clear block search" hidden>×</button>
+          </form>
           <button id="hud-btn" class="btn sm" type="button" data-cmd=".hud" aria-pressed="false">HUD</button>
           <span class="grow"></span>
           <span id="preset-group" class="preset-group" hidden><span class="lbl">Preset</span>
@@ -125,6 +135,7 @@
               <button class="btn sm danger when-running" type="button" data-cmd=".miner stop" aria-label="Stop miner">Stop</button>
               <button class="btn sm" type="button" data-cmd=".miner home">Home</button>
               <button class="btn sm" type="button" data-cmd=".miner sethome">Set home</button>
+              <label class="fl" title="Ignore lava, water, gravel, and unknown chunk-edge blocks while diamond mining"><input id="miner-unsafe" type="checkbox"> Unsafe</label>
               <label class="fl">Move <select id="miner-move" class="sel sm" aria-label="Miner movement">
                 <option value="packet">Packets</option>
                 <option value="keys">Keys</option>
@@ -168,9 +179,10 @@
               <button class="btn sm" type="button" data-cmd=".place select" title="Tap two opposite corner blocks in game">Tap 2 Corners</button>
               <button class="btn sm" type="button" data-cmd=".place pos1" title="Set corner 1 at your current position">Pos 1 Here</button>
               <button class="btn sm" type="button" data-cmd=".place pos2" title="Set corner 2 at your current position">Pos 2 Here</button>
-              <button class="btn sm" type="button" data-cmd=".place wall 16 4" title="Select a 16-long, 4-high wall in front of you">Wall 16×4</button>
-              <button class="btn sm" type="button" data-cmd=".place floor 16 16" title="Select a 16×16 floor beneath your feet">Floor 16×16</button>
+              <label class="fl">Wall <input id="place-wall-len" class="num sm" type="number" min="1" max="500" value="16" aria-label="Wall length">×<input id="place-wall-h" class="num sm" type="number" min="1" max="256" value="4" aria-label="Wall height"><button id="place-wall-btn" class="btn sm" type="button" title="Select a wall in front of you">Set</button></label>
+              <label class="fl">Floor <input id="place-floor-w" class="num sm" type="number" min="1" max="256" value="16" aria-label="Floor width">×<input id="place-floor-len" class="num sm" type="number" min="1" max="256" value="16" aria-label="Floor length"><button id="place-floor-btn" class="btn sm" type="button" title="Select a floor beneath your feet">Set</button></label>
               <button class="btn sm" type="button" data-cmd=".place chunk" title="Select the 16×16 chunk floor beneath your feet">Chunk Floor</button>
+              <label class="fl">Block <input id="place-block" class="txt sm" type="text" spellcheck="false" placeholder="held" aria-label="Block to place" title="Pin a block name or leave as 'held'"><button id="place-block-btn" class="btn sm" type="button">Pin</button></label>
               <button id="place-start" class="btn sm primary when-idle" type="button" aria-label="Start auto placing">Start</button>
               <button class="btn sm danger when-running" type="button" data-cmd=".place stop" aria-label="Stop auto placing">Stop</button>
               <button class="btn sm" type="button" data-cmd=".place clear" title="Clear the selected placement area">Clear</button>
@@ -191,6 +203,7 @@
               <label class="fl" title="Leave the game whenever the tunnel stops: pickaxe worn down, food reserve, lava, mobs. For unattended runs."><input id="tunnel-quit" type="checkbox"> Quit when stopped</label>
               <button id="tunnel-start" class="btn sm primary when-idle" type="button" aria-label="Start tunnel">Start</button>
               <button class="btn sm when-idle" type="button" data-cmd=".autotunnel home" title="Walk back to the start of the saved tunnel without digging">Home</button>
+              <button class="btn sm" type="button" data-cmd=".autotunnel drop junk" title="Drop Nether junk stacks (keeps one lava-plugging stack)">Drop junk</button>
               <button class="btn sm danger when-running" type="button" data-cmd=".autotunnel stop" aria-label="Stop tunnel">Stop</button>
             </span>
           </div>
@@ -218,6 +231,19 @@
               <button class="btn sm" type="button" data-nudge="east">E</button>
               <button class="btn sm" type="button" data-nudge="south">S</button>
               <button class="btn sm" type="button" data-nudge="west">W</button>
+            </span>
+          </div>
+          <div class="task" id="task-cut">
+            <span class="task-name">Packet Cut</span>
+            <span id="cut-line" class="task-state">Off</span>
+            <span class="task-btns">
+              <label class="fl">Delay ms <input id="cut-ms" class="num sm" type="number" min="0" max="5000" value="0" aria-label="Cut delay milliseconds"></label>
+              <button id="cut-arm" class="btn sm" type="button" title="Drop upstream after next inventory move">Arm</button>
+              <label class="fl">Idle s <input id="cut-idle-sec" class="num sm" type="number" min="1" max="60" value="12" aria-label="Cut idle seconds"></label>
+              <button id="cut-idle" class="btn sm" type="button" title="Drop upstream after idle seconds">Idle</button>
+              <button class="btn sm" type="button" data-cmd=".cut now" title="Cut upstream immediately">Now</button>
+              <button class="btn sm" type="button" data-cmd=".dropcut" title="Drop held stack and cut">DropCut</button>
+              <button class="btn sm danger when-running" type="button" data-cmd=".cut off" title="Disarm packet cut">Off</button>
             </span>
           </div>
         </div>
@@ -358,8 +384,27 @@
             <ul id="end-cities-list" class="rows" aria-label="Nearest predicted End Cities in the scan"></ul>
           </section>
           <section aria-labelledby="wp-h">
-            <div class="block-h"><h2 id="wp-h">Waypoints</h2><span class="muted small">Select sets the HUD target</span></div>
+            <div class="block-h">
+              <h2 id="wp-h">Waypoints</h2>
+              <button id="wp-beacons" class="btn sm" type="button" aria-pressed="false" title="Toggle in-game waypoint beacons">Beacons</button>
+              <button id="wp-export" class="btn sm" type="button" data-cmd=".wp export" title="Export waypoints JSON">Export</button>
+              <button id="wp-import-btn" class="btn sm" type="button" title="Import waypoints JSON">Import</button>
+            </div>
+            <form id="wp-import-form" class="inline-form" hidden>
+              <input id="wp-import-file" class="txt sm grow" placeholder="waypoints.json" aria-label="Waypoints file name in exports folder">
+              <button class="btn sm primary" type="submit">Load</button>
+              <button id="wp-import-cancel" class="btn sm" type="button">Cancel</button>
+            </form>
             <ul id="wp-list" class="rows"></ul>
+          </section>
+          <section id="chest-search-sec" aria-labelledby="chest-search-h">
+            <div class="block-h"><h2 id="chest-search-h">Chest Search</h2></div>
+            <form id="chest-search-form" class="inline-form">
+              <input id="chest-search-input" class="txt sm grow" type="search" placeholder="Search indexed chests (e.g. diamond)" aria-label="Search chests for item">
+              <button class="btn sm primary" type="submit">Find</button>
+            </form>
+            <p id="chest-search-status" class="muted small" role="status"></p>
+            <ul id="chest-search-list" class="rows"></ul>
           </section>
         </div>
       </div>
@@ -580,6 +625,12 @@
       <section id="sec-chat" class="block" aria-labelledby="chat-h">
         <div class="block-h"><h2 id="chat-h">Chat</h2><span id="players-line" class="muted small"></span><button id="refresh-players" class="btn sm" type="button">Refresh</button></div>
         <div id="online-list" class="chips"></div>
+        <form id="social-manage-form" class="inline-form">
+          <input id="social-player-input" class="txt sm grow" placeholder="Player name (for friend or mute)" aria-label="Player name">
+          <button id="social-friend-btn" class="btn sm" type="button" title="Add player to combat friends">★ Friend</button>
+          <button id="social-mute-btn" class="btn sm" type="button" title="Mute player client-side">Mute</button>
+        </form>
+        <div id="friends-mutes-bar" class="chips"></div>
         <ol id="chat-log" class="feed chat" aria-live="polite"></ol>
         <form id="chat-form" class="inline-form">
           <input id="chat-input" class="txt" maxlength="256" placeholder="Message the Realm (Enter sends)" aria-label="Chat message">
@@ -644,14 +695,14 @@
             <dd><code class="cmd">.gui</code> hacks menu · <code class="cmd">.mods</code> world mods · <code class="cmd">.hacks</code> list · <code class="cmd">.help</code></dd>
             <dt>Hacks</dt>
             <dd><code class="cmd">.t killaura</code> toggle · <code class="cmd">.info killaura</code> settings · <code class="cmd">.killaura range 4</code> set · <code class="cmd">.preset save pvp</code> · <code class="cmd">.friend add Steve</code></dd>
-            <dt>X-ray</dt>
-            <dd><code class="cmd">.xray outline</code> ores + chests · <code class="cmd">.xray storage</code> storage only · <code class="cmd">.xray all</code> · <code class="cmd">.xray nether</code> ore set · <code class="cmd">.xray</code> on/off</dd>
+            <dt>X-ray &amp; Visibility</dt>
+            <dd><code class="cmd">.xray outline</code> ores + chests · <code class="cmd">.xray storage</code> storage only · <code class="cmd">.xray search ancient_debris</code> block search · <code class="cmd">.xray all</code> / <code class="cmd">.xray overworld</code> / <code class="cmd">.xray nether</code> · <code class="cmd">.daylight</code> · <code class="cmd">.weather</code> · <code class="cmd">.nightvision</code> · <code class="cmd">.coords</code> · <code class="cmd">.profile save</code> · <code class="cmd">.blockesp add ancient_debris</code></dd>
             <dt>Navigation</dt>
-            <dd><code class="cmd">.hud</code> · <code class="cmd">.wp add home</code> · <code class="cmd">.wp near</code> · <code class="cmd">.wp select home</code> · <code class="cmd">.death</code> · <code class="cmd">.find diamond</code> · <code class="cmd">.goto 0 64 0</code> · <code class="cmd">.nudge forward 3</code></dd>
+            <dd><code class="cmd">.hud</code> · <code class="cmd">.wp add home</code> · <code class="cmd">.wp near</code> · <code class="cmd">.wp select home</code> · <code class="cmd">.wp beacons on</code> · <code class="cmd">.wp export</code> · <code class="cmd">.death</code> · <code class="cmd">.find diamond</code> · <code class="cmd">.goto 0 64 0</code> · <code class="cmd">.nudge forward 3</code></dd>
             <dt>Automation</dt>
-            <dd><code class="cmd">.miner start</code> · <code class="cmd">.miner area select</code> · <code class="cmd">.miner area chunk</code> · <code class="cmd">.miner area start side</code> · <code class="cmd">.place select</code> · <code class="cmd">.place wall 16 4</code> · <code class="cmd">.place floor 16 16</code> · <code class="cmd">.place start brush</code> · <code class="cmd">.miner status</code> · <code class="cmd">.autotunnel start facing</code> · <code class="cmd">.macro list</code> · <code class="cmd">.players</code> · <code class="cmd">.seen Steve</code> · <code class="cmd">.mute Steve</code></dd>
+            <dd><code class="cmd">.miner start</code> · <code class="cmd">.miner area select</code> · <code class="cmd">.miner area chunk</code> · <code class="cmd">.miner area start side</code> · <code class="cmd">.place select</code> · <code class="cmd">.place wall 16 4</code> · <code class="cmd">.place floor 16 16</code> · <code class="cmd">.place block held</code> · <code class="cmd">.place start brush</code> · <code class="cmd">.autotunnel start debris facing 0</code> · <code class="cmd">.autotunnel drop junk</code> · <code class="cmd">.vein</code> · <code class="cmd">.chop stop</code> · <code class="cmd">.build status</code> · <code class="cmd">.macro list</code> · <code class="cmd">.players</code> · <code class="cmd">.seen Steve</code> · <code class="cmd">.mute Steve</code> · <code class="cmd">.unmute Steve</code></dd>
             <dt>Emergency</dt>
-            <dd><code class="cmd">.panic</code> everything off · <code class="cmd">/example:menu</code> Realm add-on menu</dd>
+            <dd><code class="cmd">.panic</code> everything off · <code class="cmd">.cut 0</code> / <code class="cmd">.dropcut</code> packet cut · <code class="cmd">/example:menu</code> Realm add-on menu</dd>
           </dl>
           <h3>Shortcuts (browser focused)</h3>
           <p class="small"><kbd>Ctrl K</kbd> palette · <kbd>Alt 1-5</kbd> open a view in the focused pane · <kbd>Alt Shift 1-3</kbd> number of panes · <kbd>/</kbd> search mods · <kbd>.</kbd> command box · <kbd>Esc</kbd> close / clear. In game, your PC keybinds (More → Keys) work while MuMu is focused.</p>

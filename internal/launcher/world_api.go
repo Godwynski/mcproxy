@@ -46,6 +46,10 @@ type waypointEditor interface {
 	WorldSelectWaypoint(targetID, id string, death bool) error
 }
 
+type beaconReporter interface {
+	WorldBeaconsEnabled() bool
+}
+
 func (h *handler) registerWorldRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/waypoints", h.listWaypoints)
 	mux.HandleFunc("POST /api/waypoints", h.mutateWaypoints)
@@ -312,15 +316,21 @@ func (h *handler) serveMapMeta(w http.ResponseWriter, r *http.Request) {
 			Dimension: snap.LastDeath.Dimension,
 		}
 	}
+	beacons := false
+	if br, ok := p.(beaconReporter); ok {
+		beacons = br.WorldBeaconsEnabled()
+	}
 	writeJSON(w, http.StatusOK, struct {
 		TargetID  string         `json:"target_id"`
 		Player    MapPlayerMeta  `json:"player"`
 		LastDeath *MapDeathMeta  `json:"last_death,omitempty"`
 		Waypoints []nav.Waypoint `json:"waypoints"`
+		Beacons   bool           `json:"beacons"`
 	}{
 		TargetID:  targetID,
 		Player:    player,
 		LastDeath: lastDeath,
 		Waypoints: wps,
+		Beacons:   beacons,
 	})
 }

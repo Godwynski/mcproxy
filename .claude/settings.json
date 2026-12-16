@@ -7,6 +7,11 @@
             "type": "command",
             "command": "python -I \"$CLAUDE_PROJECT_DIR/map/_tools/heal.py\" --hook",
             "timeout": 60
+          },
+          {
+            "type": "command",
+            "command": "python -I \"$CLAUDE_PROJECT_DIR/scripts/check.py\" --hook",
+            "timeout": 60
           }
         ]
       }

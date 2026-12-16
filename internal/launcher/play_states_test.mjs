@@ -72,4 +72,5 @@ test("Play says when a Realm list is empty, and quick chips report their real on
   const chips = get("quick-chips").children.filter((c) => c.attrs);
   const pressed = Object.fromEntries(chips.map((c) => [c.children[0].textContent, c.getAttribute("aria-pressed")]));
   assert.equal(pressed.Fullbright, "true", "an On module's chip is announced as pressed");
+  assert.equal(pressed.AutoEat, "false", "DEFAULT_STARTER_PINS seeds pinned off modules on fresh load");
 });

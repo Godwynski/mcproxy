@@ -24,6 +24,21 @@ func (p *Proxy) SetWalker(w hack.Walker) {
 	p.walker = w
 }
 
+// SetEmergencyShutdown registers a callback used by safety modules (such as AutoTotem on_pop_quit)
+// to gracefully shut down the proxy after disconnecting the player.
+func (p *Proxy) SetEmergencyShutdown(fn func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.emergencyShutdown = fn
+}
+
+func (p *Proxy) emergencyShutdownFunc() func() {
+	p.mu.RLock()
+	fn := p.emergencyShutdown
+	p.mu.RUnlock()
+	return fn
+}
+
 // Walker returns the configured AutoWalk device walker, or nil if none is wired.
 func (p *Proxy) Walker() hack.Walker {
 	return p.walkerOrNil()

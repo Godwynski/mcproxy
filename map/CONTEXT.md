@@ -15,12 +15,12 @@ Load only what the current task needs: `AGENTS.md` + one router (`objects/CONTEX
 | `cmd/proxy/`, `cmd/mumu-relay/` | Product (live binaries) | **live** | Main Windows proxy + Linux/Android UDP relay |
 | `internal/*` (18 packages) | Product (core source) | **live** | Source of truth; see [objects/CONTEXT.md](objects/CONTEXT.md) |
 | `internal/launcher/web/` | Product (embedded SPA) | **live** | Embedded via `//go:embed web` in `internal/launcher/server.go:29` |
-| `build.ps1`, `firewall-setup.ps1`, `scripts/{start,stop,*startup}.ps1` | Factory / Ops | **live** | Build, firewall, background service lifecycle |
+| `build.ps1`, `scripts/firewall-setup.ps1`, `scripts/{start,stop,*startup}.ps1` | Factory / Ops | **live** | Build, firewall, background service lifecycle |
 | `config.json`, `config.example.json`, `macros.example.json` | Config / Reference | **live** | Runtime config + example templates (`token.json` is local secret) |
 | `cmd/realms/`, `cmd/minerbench/` | Diagnostic / Bench | **leftover** | Standalone CLI tools; see [repo-leftovers.md](objects/surfaces/repo-leftovers.md) |
 | `bds/`, `config.bds.json`, `scripts/minertest-*.sh`, `scripts/bds*` | Test harness | **leftover** | Local Bedrock Dedicated Server + integration scripts |
 | `addons/example-survival/` | Companion pack | **leftover** | Optional Bedrock addon (`/example:menu`); not required by proxy |
-| `docs/rd/`, `docs/hack/`, `docs/superpowers/`, `PLAN.md`, `UI_*.md` | Historical specs | **ghost** / **leftover** | Past briefs and plans; never cite as current behavior without checking code |
+| `docs/rd/`, `docs/plans/`, `docs/archive/` | Historical specs | **ghost** / **leftover** | Past briefs and plans; never cite as current behavior without checking code |
 | Root `proxy-*.exe`, `*.exe~`, `*.log`, `*.err`, `.backup/`, `bds-dl/`, `graphify-out/` | Dead / Artifacts | **leftover** | Build backups, diagnostic logs, generated graph artifacts |
 
 ## Verification rules

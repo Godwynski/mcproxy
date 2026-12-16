@@ -86,3 +86,33 @@ func TestAutoLeaveNoFireOnDeathOrCustomThreshold(t *testing.T) {
 		t.Fatal("did not fire at threshold boundary")
 	}
 }
+
+func TestAutoLeaveTotemPop(t *testing.T) {
+	w := testWorld()
+	m := NewAutoLeave()
+	ctx := &fakeCtx{}
+	_ = m.OnEnable(ctx, w)
+
+	totemSelf := &packet.ActorEvent{EntityRuntimeID: w.Self.RuntimeID, EventType: packet.ActorEventTalismanActivate}
+	totemOther := &packet.ActorEvent{EntityRuntimeID: w.Self.RuntimeID + 1, EventType: packet.ActorEventTalismanActivate}
+
+	// Disabled by default.
+	m.OnServerPacket(ctx, w, totemSelf)
+	if len(sentTo[*packet.Disconnect](ctx.toClient)) != 0 {
+		t.Fatal("disconnected on totem pop when totem_pop is false")
+	}
+
+	m.totemPop.Value = true
+	// Other entity's totem pop must not disconnect us.
+	m.OnServerPacket(ctx, w, totemOther)
+	if len(sentTo[*packet.Disconnect](ctx.toClient)) != 0 {
+		t.Fatal("disconnected on another entity's totem pop")
+	}
+
+	// Self totem pop disconnects immediately.
+	m.OnServerPacket(ctx, w, totemSelf)
+	d := sentTo[*packet.Disconnect](ctx.toClient)
+	if len(d) != 1 || !strings.Contains(d[0].Message, "totem popped") {
+		t.Fatalf("disconnects = %+v, want totem popped", d)
+	}
+}

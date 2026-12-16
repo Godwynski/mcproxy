@@ -17,3 +17,16 @@ func TestParseTargetRejectsMissingOrBrokenReplies(t *testing.T) {
 		}
 	}
 }
+
+func TestRescueRunsParsesOrder(t *testing.T) {
+	got := rescueRuns("control, rockets,rockets,bogus")
+	want := []bool{false, true, true, false}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+}

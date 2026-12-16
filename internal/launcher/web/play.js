@@ -198,12 +198,13 @@
     byId("task-place").classList.toggle("running", Boolean(s.placer_active));
     setTask("task-tunnel", "tunnel-line", s.tunnel);
     setTask("task-move", "move-line", s.moving);
+    setTask("task-cut", "cut-line", s.cut);
   }
 
   function setTask(rowId, lineId, text) {
     const t = String(text || "").trim();
-    byId(lineId).textContent = t || (rowId === "task-move" ? "" : "Idle");
-    byId(rowId).classList.toggle("running", Boolean(t) && !/^idle\b/i.test(t));
+    byId(lineId).textContent = t || (rowId === "task-move" ? "" : rowId === "task-cut" ? "Off" : "Idle");
+    byId(rowId).classList.toggle("running", Boolean(t) && !/^(idle|off)\b/i.test(t));
   }
 
   // ---- proxy messages + alerts ----
@@ -254,8 +255,9 @@
   function renderQuick(data) {
     const items = data.items || [];
     const hacks = items.filter((m) => m.hack_id);
-    const pins = store.get("launcher.pins", []);
-    const chips = quickChips(hacks, Array.isArray(pins) ? pins : []);
+    const savedPins = store.get("launcher.pins", null);
+    const pins = Array.isArray(savedPins) ? savedPins : (typeof DEFAULT_STARTER_PINS !== "undefined" ? DEFAULT_STARTER_PINS : []);
+    const chips = quickChips(hacks, pins);
     const box = byId("quick-chips");
     if (!chips.length) {
       box.replaceChildren(el("span", "muted small", "Nothing on. Star modules in Mods to keep them here."));
@@ -280,6 +282,24 @@
       b.setAttribute("aria-pressed", String(b.dataset.xray === mode));
       b.disabled = !inGame;
     }
+    const xrayPreset = byId("xray-preset");
+    if (xrayPreset) {
+      xrayPreset.disabled = !inGame;
+      const st = String(xray?.state || "").toLowerCase();
+      if (document.activeElement !== xrayPreset) {
+        if (st.includes("overworld")) xrayPreset.value = "overworld";
+        else if (st.includes("nether")) xrayPreset.value = "nether";
+        else if (st.includes("all")) xrayPreset.value = "all";
+      }
+    }
+    const xraySearch = byId("xray-search");
+    const xraySearchClear = byId("xray-search-clear");
+    if (xraySearch) {
+      xraySearch.disabled = !inGame;
+      const mSearch = String(xray?.state || "").match(/Search:\s*([^,)]+)/i);
+      if (document.activeElement !== xraySearch) xraySearch.value = mSearch ? mSearch[1].trim() : "";
+      if (xraySearchClear) xraySearchClear.hidden = !mSearch;
+    }
     const hud = items.find((m) => m.id === "hud");
     byId("hud-btn").setAttribute("aria-pressed", String(hud?.state === "On"));
     byId("hud-btn").disabled = !inGame || hud?.available === false;
@@ -287,14 +307,27 @@
     const move = miner?.settings?.move;
     const sel = byId("miner-move");
     if (move && document.activeElement !== sel) sel.value = move;
+    const minerUnsafe = byId("miner-unsafe");
+    if (minerUnsafe && miner?.settings?.unsafe !== undefined && document.activeElement !== minerUnsafe) {
+      minerUnsafe.checked = miner.settings.unsafe === "true";
+    }
     const areaMode = miner?.settings?.areaMode;
     const areaSel = byId("area-mode");
     if (areaMode && document.activeElement !== areaSel) areaSel.value = areaMode;
     const areaUnsafe = byId("area-unsafe");
-    if (areaUnsafe && miner?.settings?.unsafe !== undefined && document.activeElement !== areaUnsafe) {
-      areaUnsafe.checked = miner.settings.unsafe === "true"; // settings arrive as text
+    if (areaUnsafe && miner?.settings?.areaUnsafe !== undefined && document.activeElement !== areaUnsafe) {
+      areaUnsafe.checked = miner.settings.areaUnsafe === "true";
     }
     const tunnelMod = hacks.find((m) => m.hack_id === "autotunnel");
+    const tunnelMode = byId("tunnel-mode");
+    const tMode = tunnelMod?.settings?.mode;
+    if (tunnelMode && tMode && document.activeElement !== tunnelMode) tunnelMode.value = tMode;
+    const tunnelDir = byId("tunnel-dir");
+    const tDir = tunnelMod?.settings?.direction;
+    if (tunnelDir && tDir && document.activeElement !== tunnelDir) tunnelDir.value = tDir;
+    const tunnelLen = byId("tunnel-len");
+    const tLen = tunnelMod?.settings?.length;
+    if (tunnelLen && tLen !== undefined && document.activeElement !== tunnelLen) tunnelLen.value = tLen === "0" ? "" : tLen;
     const tunnelQuit = byId("tunnel-quit");
     const quitOnStop = tunnelMod?.settings?.quit_on_stop;
     if (tunnelQuit && quitOnStop !== undefined && document.activeElement !== tunnelQuit) tunnelQuit.checked = quitOnStop === "true";
@@ -329,12 +362,41 @@
   window.addEventListener("launcher:presets", (e) => { presets = e.detail || []; renderPresetQuick(); });
 
   // ---- tasks ----
+  byId("xray-preset")?.addEventListener("change", (e) => runCommand(".xray " + e.target.value));
+  byId("xray-search-form")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const q = byId("xray-search").value.trim();
+    runCommand(q ? ".xray search " + q : ".xray search");
+  });
+  byId("xray-search-clear")?.addEventListener("click", () => {
+    byId("xray-search").value = "";
+    runCommand(".xray search");
+  });
   byId("miner-move").addEventListener("change", (e) => runCommand(".set diamondminer move " + e.target.value));
+  byId("miner-unsafe")?.addEventListener("change", (e) => runCommand(".miner unsafe " + (e.target.checked ? "on" : "off")));
   byId("area-mode").addEventListener("change", (e) => runCommand(".miner area mode " + e.target.value));
   byId("area-unsafe").addEventListener("change", (e) => runCommand(".miner area unsafe " + (e.target.checked ? "on" : "off")));
   byId("area-start").addEventListener("click", () => runCommand(".miner area start " + (byId("area-mode").value || "top")));
   byId("place-mode").addEventListener("change", (e) => runCommand(".place mode " + e.target.value));
+  byId("place-wall-btn")?.addEventListener("click", () => {
+    const l = Math.max(1, Math.min(500, Math.floor(Number(byId("place-wall-len").value) || 16)));
+    const h = Math.max(1, Math.min(256, Math.floor(Number(byId("place-wall-h").value) || 4)));
+    runCommand(`.place wall ${l} ${h}`);
+  });
+  byId("place-floor-btn")?.addEventListener("click", () => {
+    const w = Math.max(1, Math.min(256, Math.floor(Number(byId("place-floor-w").value) || 16)));
+    const l = Math.max(1, Math.min(256, Math.floor(Number(byId("place-floor-len").value) || 16)));
+    runCommand(`.place floor ${w} ${l}`);
+  });
+  function applyPlaceBlock() {
+    const b = byId("place-block").value.trim() || "held";
+    runCommand(".place block " + b);
+  }
+  byId("place-block-btn")?.addEventListener("click", applyPlaceBlock);
+  byId("place-block")?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); applyPlaceBlock(); } });
   byId("place-start").addEventListener("click", () => runCommand(".place start " + (byId("place-mode").value || "bottom")));
+  byId("tunnel-mode")?.addEventListener("change", (e) => runCommand(".set autotunnel mode " + e.target.value));
+  byId("tunnel-dir")?.addEventListener("change", (e) => runCommand(".set autotunnel direction " + e.target.value));
   byId("tunnel-quit").addEventListener("change", (e) => runCommand(".set autotunnel quit_on_stop " + (e.target.checked ? "on" : "off")));
   byId("tunnel-food").addEventListener("change", (e) => {
     const v = Math.max(0, Math.min(64, Math.floor(Number(e.target.value) || 0)));
@@ -343,9 +405,17 @@
   });
   byId("tunnel-start").addEventListener("click", () => {
     const dir = byId("tunnel-dir").value || "facing";
-    const len = Math.floor(Number(byId("tunnel-len").value) || 0);
-    const mode = byId("tunnel-mode").value === "debris" ? " debris" : "";
-    runCommand(`.autotunnel start${mode} ${dir}${len > 0 ? " " + len : ""}`);
+    const len = Math.max(0, Math.floor(Number(byId("tunnel-len").value) || 0));
+    const mode = byId("tunnel-mode").value === "debris" ? "debris" : "regular";
+    runCommand(`.autotunnel start ${mode} ${dir} ${len}`);
+  });
+  byId("cut-arm")?.addEventListener("click", () => {
+    const ms = Math.max(0, Math.min(5000, Math.floor(Number(byId("cut-ms").value) || 0)));
+    runCommand(".cut " + ms);
+  });
+  byId("cut-idle")?.addEventListener("click", () => {
+    const sec = Math.max(1, Math.min(60, Math.floor(Number(byId("cut-idle-sec").value) || 12)));
+    runCommand(".cut idle " + sec);
   });
   byId("goto-form").addEventListener("submit", (e) => {
     e.preventDefault();

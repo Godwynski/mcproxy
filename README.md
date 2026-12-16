@@ -37,7 +37,7 @@ Run `.\proxy.exe -config config.json` once in a foreground terminal after buildi
 
 ### 3. Allow `proxy.exe` in Windows Firewall (once)
 
-Run `.\firewall-setup.ps1` once (prompts for UAC admin once). It adds an inbound rule for the stable `proxy.exe` path and cleans up stale `go-build` rules so rebuilding in place with `build.ps1` never triggers the Firewall prompt again.
+Run `.\scripts\firewall-setup.ps1` once (prompts for UAC admin once). It adds an inbound rule for the stable `proxy.exe` path and cleans up stale `go-build` rules so rebuilding in place with `build.ps1` never triggers the Firewall prompt again.
 
 ### 4. MuMu Bridge
 
@@ -122,6 +122,15 @@ Logs are written to both `stderr` and a size-rotating file (default `logs/proxy.
 - **New survival modules:** `itemesp` (labelled/filtered dropped items), `storageesp` (chests, barrels, shulkers, ender chests), `vitalshud` (low health / low armour actionbar + sound alert).
 - **Shared targeting settings:** `range`, `fov`, `priority` (`closest`, `lowest_health`, `crosshair`), `ignore_friends`, and `blacklist` across `killaura`, `triggerbot`, `esp`, `tracers`, `nametags`, and `radar`.
 - **Macros:** Define deterministic step macros in `macros.json` (see [`macros.example.json`](macros.example.json)) with triggers (`manual`, `on_join`, `on_health_below`, `interval`, `on_chat_match`), conditions (`health_below`, `hunger_below`, `has_item`, `module_on`, `module_off`, `within_radius`), and steps (`toggle`, `enable`, `disable`, `cmd`, `chat`, `wait`, `repeat`, `if`).
+
+### Void rescue (`voidrescue`)
+
+Turn on **VoidRescue** (Mods → Movement, or `.t voidrescue`) and keep an elytra on and firework rockets anywhere in your inventory. When you fall with nothing solid below you, it opens the elytra, takes the rockets in hand (moving a stack to the hotbar if needed), looks up and fires rockets until your feet reach **Climb to Y** (`safe_y`, default 100). Then it hands control back while you glide: steer to land.
+
+- **Rejoining mid-air:** for **After join** seconds (`join_window`, default 20) after you join or switch it on, any fall over the void triggers it. This covers quitting while falling into the void.
+- **Any other time:** it triggers once you fall within **Void margin** (`margin`, default 24) blocks above the world floor (Y 0 in the End and Nether, Y -64 in the Overworld). Falls onto known ground are ignored.
+- `.rescue` starts a rescue right away; `.rescue stop` ends one. **Max rockets** (`max_rockets`, default 16) caps one rescue.
+- It uses only real inputs (the glide flag and normal rocket use), which server-side movement accepts: on a local 1.26.71 server it climbed about 180 blocks in 6 seconds on 6 rockets (`go run ./cmd/elytrabench -mode rescue`). If you rejoin while already gliding, it skips opening the elytra, because that would close it. Not yet tried on a Realm.
 
 ### Covered Ancient Debris mining (`autotunnel`)
 
@@ -239,7 +248,7 @@ All `.` commands are intercepted locally and never sent to the server or Realm c
 ## Troubleshooting
 
 - **Realm join fails:** Open **Connection doctor** in the launcher to check the Windows proxy, MuMu device, TCP signaling, UDP gameplay, Microsoft sign-in, and Realm connection. The bridge timestamp shows when the shared ADB observation was made. A Realm join verifies the upstream connection.
-- **Windows Firewall admin prompt keeps appearing:** Run `.\firewall-setup.ps1` once and always rebuild via `.\build.ps1` so the binary stays at `proxy.exe`. Keep `listen_addr` on `127.0.0.1`.
+- **Windows Firewall admin prompt keeps appearing:** Run `.\scripts\firewall-setup.ps1` once and always rebuild via `.\build.ps1` so the binary stays at `proxy.exe`. Keep `listen_addr` on `127.0.0.1`.
 - **MuMu relay dies after emulator reboot:** Android kills `/data/local/tmp/mumu-relay` and drops `adb reverse` when MuMu restarts. Click **Recover Bridge** (or **Play in MuMu**) in the World Launcher at `http://127.0.0.1:8787/`, or re-run the `adb` commands above.
 - **Can't reconnect after restarting the proxy:** Cold-restart Minecraft inside MuMu (force-stop and reopen) whenever `proxy.exe` restarts so the client resets its NetherNet session cleanly.
 - **"another proxy instance is already running":** Stop the existing instance with `.\scripts\stop.ps1` or rebuild with `.\build.ps1 -Restart`.

@@ -75,6 +75,14 @@ func (m *ChatLog) Recent(since uint64) ([]social.ChatEntry, uint64) {
 	return m.ring.Since(since)
 }
 
+// MutedPlayers returns the sorted list of client-side muted player names.
+func (m *ChatLog) MutedPlayers() []string {
+	if m == nil || m.mutes == nil {
+		return nil
+	}
+	return m.mutes.Players()
+}
+
 func (m *ChatLog) OnServerPacket(_ Ctx, _ *World, pk packet.Packet) (packet.Packet, bool) {
 	p, ok := pk.(*packet.Text)
 	if !ok {

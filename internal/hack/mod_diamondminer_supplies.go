@@ -40,8 +40,10 @@ var minerFoods = map[string]minerFoodInfo{
 }
 
 // minerJunk are mining drops the miner may throw away when the inventory is nearly full.
-var minerJunk = setOf("cobbled_deepslate", "cobblestone", "tuff", "gravel", "flint", "granite", "diorite",
-	"andesite", "dirt", "calcite", "smooth_basalt", "netherrack")
+var minerJunk = setOf("cobbled_deepslate", "deepslate", "cobblestone", "stone", "tuff", "gravel", "flint",
+	"granite", "diorite", "andesite", "dirt", "calcite", "smooth_basalt", "basalt", "blackstone", "netherrack",
+	"dripstone_block", "clay", "redstone_ore", "deepslate_redstone_ore", "coal_ore", "deepslate_coal_ore",
+	"copper_ore", "deepslate_copper_ore", "lapis_ore", "deepslate_lapis_ore", "redstone", "raw_copper", "coal", "lapis_lazuli")
 
 // minerMobPlantJunk is the opt-in allowlist of mob drops and cave plants (dropMobJunk setting).
 var minerMobPlantJunk = setOf("rotten_flesh", "bone", "arrow", "bow", "leather_helmet", "leather_chestplate",
@@ -49,7 +51,7 @@ var minerMobPlantJunk = setOf("rotten_flesh", "bone", "arrow", "bow", "leather_h
 	"moss_block", "moss_carpet", "glow_lichen")
 
 // minerFiller are junk blocks worth keeping one stack of (to block lava or bridge a gap by hand).
-var minerFiller = setOf("cobbled_deepslate", "cobblestone")
+var minerFiller = setOf("cobbled_deepslate", "deepslate", "cobblestone", "stone")
 
 const (
 	minerEatHunger         = 14  // eat when hunger is at or below this
@@ -57,8 +59,8 @@ const (
 	minerHurtHealth        = 16  // below this health, top hunger up so it regenerates
 	minerEatStartTicks     = 60  // give up an eat that has not started by then
 	minerHealWaitTicks     = 400 // paused for health this long without healing: stop waiting
-	minerJunkFreeSlots     = 1   // drop junk when this few slots are free
-	minerDropIntervalTicks = 200 // at most one junk drop per 10 s, in case a stack is picked up again
+	minerJunkFreeSlots     = 3   // drop junk when this few slots are free so diamonds always have room
+	minerDropIntervalTicks = 100 // at most one junk drop per 5 s, in case a stack is picked up again
 	minerInvRetryTicks     = 100 // wait after a rejected inventory request
 	minerInvMaxFails       = 3   // stop moving items after this many rejections
 )
@@ -154,12 +156,38 @@ func minerScoreBetter(a, b []int) bool {
 }
 
 func minerHasFood(w *World) bool {
+	return minerFoodCount(w) > 0
+}
+
+// minerFoodCount returns the total count of non-emergency edible food items in the inventory.
+func minerFoodCount(w *World) int {
+	if w == nil {
+		return 0
+	}
+	total := 0
 	for i := 0; i < min(36, len(w.Inventory)); i++ {
 		if f, ok := minerFoodOf(w.ItemName(w.Inventory[i])); ok && !f.emergency && w.Inventory[i].Stack.Count > 0 {
-			return true
+			total += int(w.Inventory[i].Stack.Count)
 		}
 	}
-	return false
+	return total
+}
+
+// minerLowArmour reports any worn armour piece whose remaining durability is at or below minLeft.
+func minerLowArmour(w *World, minLeft int) (string, int, bool) {
+	if w == nil || minLeft <= 0 {
+		return "", 0, false
+	}
+	for _, it := range w.Armour {
+		if it.Stack.Count == 0 || it.Stack.NetworkID == 0 {
+			continue
+		}
+		name := w.ItemName(it)
+		if rem, _, ok := itemDurabilityLeft(w, it); ok && rem <= minLeft {
+			return name, rem, true
+		}
+	}
+	return "", 0, false
 }
 
 // minerJunkSlotWith picks the junk stack to drop: the biggest, main inventory before hotbar, never the held

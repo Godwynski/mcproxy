@@ -10,8 +10,10 @@ type Options struct {
 	WalkTicks                                int
 	HeuristicWeight     float64 // Zero uses 1.0. Values above 1 trade optimality for search speed.
 	HorizontalHeuristic bool    // Use only horizontal travel cost as a benchmark baseline.
-	Unsafe              bool    // Permit digging next to fluids, under falling blocks, and along unknown edges.
-	ReachBelow          int32   // Extra cells below each target ore to treat as reachable standing goals (e.g. 4 for ceiling blocks).
+	Unsafe              bool         // Permit digging next to fluids, under falling blocks, and along unknown edges.
+	CoveredTunnel       bool         // Only allow enclosed 1x2 tunnel cells (solid floor, ceiling, walls; never enter caves).
+	Walked              map[Pos]bool // Previously walked tunnel body cells allowed as walls/ceiling in CoveredTunnel mode.
+	ReachBelow          int32        // Extra cells below each target ore to treat as reachable standing goals (e.g. 4 for ceiling blocks).
 }
 
 func DefaultOptions() Options {
@@ -308,6 +310,9 @@ nextGoal:
 			g.blockedByUnknown = g.blockedByUnknown || g.Grid.Class(feet.above(-1)) == Unknown
 			continue
 		}
+		if o.CoveredTunnel && !o.Unsafe && !coveredGoal(g, feet, o) {
+			continue
+		}
 		// Reach-below standing cells (2+ blocks below target) must already be open air so
 		// the miner never digs tunnels below a box's floor just to stand under a solid pile.
 		reachBelow := target.Y-feet.Y >= 2
@@ -421,10 +426,143 @@ func move(g *pathGrid, from, to Pos, kind StepKind, o Options) (edge, int, bool)
 			cost += ticks
 		}
 	}
+	if o.CoveredTunnel && !o.Unsafe && !coveredMove(g, from, to, kind, o) {
+		return e, 0, false
+	}
 	if nearWater {
 		cost += o.WaterPenalty
 	}
 	return e, cost, true
+}
+
+// coveredGoal checks in O(1) whether feet can ever be entered by coveredMove so A* never burns
+// its expansion budget chasing cave-exposed ores or ores under lava pools.
+func coveredGoal(g *pathGrid, feet Pos, o Options) bool {
+	wallOK := func(p Pos) bool {
+		if o.Walked != nil && o.Walked[p] {
+			return true
+		}
+		c := g.Grid.Class(p)
+		if c == Unknown {
+			g.blockedByUnknown = true
+			return false
+		}
+		return c.supports()
+	}
+	ceil := feet.above(2)
+	if !wallOK(ceil) {
+		return false
+	}
+	for dy := int32(1); dy <= 3; dy++ {
+		if g.Grid.Class(ceil.above(dy)) == Lava {
+			return false
+		}
+	}
+	// There must be at least one cardinal approach direction whose other 3 sides are enclosed
+	// and whose approach cell is solid (diggable) or already walked — not open cave air.
+	for i, enterDir := range cardinal {
+		enter := feet.add(enterDir)
+		enterHead := enter.above(1)
+		enterOK := (o.Walked != nil && (o.Walked[enter] || o.Walked[enterHead])) ||
+			(g.Grid.Class(enter).breakable() && g.Grid.Class(enterHead).breakable())
+		if !enterOK {
+			continue
+		}
+		enclosed := true
+		for j, sideDir := range cardinal {
+			if i == j {
+				continue
+			}
+			if !wallOK(feet.add(sideDir)) || !wallOK(feet.above(1).add(sideDir)) {
+				enclosed = false
+				break
+			}
+		}
+		if enclosed {
+			return true
+		}
+	}
+	return false
+}
+
+// coveredMove enforces a solid 1x2 tunnel shell around every newly entered/dug cell so the miner
+// never breaks into or walks through caves, and keeps lava away from above the tunnel ceiling.
+func coveredMove(g *pathGrid, from, to Pos, kind StepKind, o Options) bool {
+	wallOK := func(p Pos) bool {
+		if o.Walked != nil && o.Walked[p] {
+			return true
+		}
+		if _, dug := g.dug[p.key()]; dug {
+			return true
+		}
+		c := g.Class(p)
+		if c == Unknown {
+			g.blockedByUnknown = true
+			return false
+		}
+		return c.supports()
+	}
+
+	// Build the set of cells that belong to this transition (from body + stepped/dug body)
+	// so adjacent cells in the transition itself are treated as the tunnel opening, not a cave.
+	body := [5]Pos{from, from.above(1), to, to.above(1)}
+	nBody := 4
+	switch kind {
+	case Up:
+		body[4] = from.above(2)
+		nBody = 5
+	case Down:
+		body[4] = to.above(2)
+		nBody = 5
+	}
+	inBody := func(p Pos) bool {
+		for i := 0; i < nBody; i++ {
+			if body[i] == p {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Check horizontal walls around every cell in the new step (body[2:nBody]).
+	for i := 2; i < nBody; i++ {
+		c := body[i]
+		for _, d := range cardinal {
+			side := c.add(d)
+			if inBody(side) {
+				continue
+			}
+			if !wallOK(side) {
+				return false
+			}
+		}
+	}
+
+	// Check ceilings above the new step cells.
+	var ceilings [2]Pos
+	nCeil := 1
+	switch kind {
+	case Flat:
+		ceilings[0] = to.above(2)
+	case Up:
+		ceilings[0] = to.above(2)
+		ceilings[1] = from.above(3)
+		nCeil = 2
+	case Down:
+		ceilings[0] = to.above(3)
+	}
+	for i := 0; i < nCeil; i++ {
+		if !wallOK(ceilings[i]) {
+			return false
+		}
+		// Never tunnel directly beneath a lava pool (check 3 blocks above the ceiling).
+		for dy := int32(1); dy <= 3; dy++ {
+			if g.Class(ceilings[i].above(dy)) == Lava {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func buildSteps(nodes []node, id int) []Step {

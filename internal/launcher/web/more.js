@@ -23,10 +23,18 @@
       if (atBottom) chatLog.scrollTop = chatLog.scrollHeight;
     } catch { /* retry next tick */ }
   }
+  async function socialCmd(line) {
+    await runCommand(line);
+    setTimeout(pollPlayers, 250);
+  }
   async function pollPlayers() {
     try {
       const d = await request("/api/players");
       const online = d.online || [];
+      const friends = d.friends || [];
+      const muted = d.muted || [];
+      const mutedSet = new Set(muted.map((n) => n.toLowerCase()));
+      const friendSet = new Set(friends.map((n) => n.toLowerCase()));
       byId("players-line").textContent = d.active ? `${online.length} online` : "not in game";
       // Chat only reaches a Realm during a session: say so instead of offering a Send that cannot work.
       const chatBox = byId("chat-input");
@@ -34,18 +42,76 @@
       chatBox.placeholder = d.active ? "Message the Realm (Enter sends)" : "Join a game to chat";
       byId("chat-send").disabled = !d.active;
       byId("online-list").replaceChildren(...online.map((p) => {
-        const c = el("span", "chip" + (p.friend ? " on" : ""), (p.friend ? "★ " : "") + p.name);
+        const isFr = p.friend || friendSet.has(p.name.toLowerCase());
+        const isMu = mutedSet.has(p.name.toLowerCase());
+        const c = el("span", "chip" + (isFr ? " on" : ""));
+        c.append(document.createTextNode((isFr ? "★ " : "") + p.name));
         if (p.in_range) c.append(el("span", "k", "near"));
+        const fb = el("button", "ib", isFr ? "★" : "☆");
+        fb.type = "button"; fb.title = isFr ? "Remove friend" : "Add friend";
+        fb.disabled = !d.active;
+        fb.addEventListener("click", () => socialCmd((isFr ? ".friend remove " : ".friend add ") + p.name));
+        const mb = el("button", "ib", isMu ? "🔊" : "🔇");
+        mb.type = "button"; mb.title = isMu ? "Unmute player" : "Mute player";
+        mb.disabled = !d.active;
+        mb.addEventListener("click", () => socialCmd((isMu ? ".unmute " : ".mute ") + p.name));
+        c.append(fb, mb);
         return c;
       }));
+      const fmBar = byId("friends-mutes-bar");
+      if (fmBar) {
+        const pills = [];
+        for (const f of friends) {
+          const chip = el("span", "chip on");
+          chip.append(document.createTextNode("★ " + f));
+          const x = el("button", "ib", "×");
+          x.type = "button"; x.title = "Remove friend " + f; x.disabled = !d.active;
+          x.addEventListener("click", () => socialCmd(".friend remove " + f));
+          chip.append(x);
+          pills.push(chip);
+        }
+        for (const m of muted) {
+          const chip = el("span", "chip");
+          chip.append(document.createTextNode("🔇 " + m));
+          const x = el("button", "ib", "×");
+          x.type = "button"; x.title = "Unmute " + m; x.disabled = !d.active;
+          x.addEventListener("click", () => socialCmd(".unmute " + m));
+          chip.append(x);
+          pills.push(chip);
+        }
+        fmBar.replaceChildren(...pills);
+      }
       const seen = (d.players || []).filter((p) => !p.online).sort((a, b) => String(b.last_seen).localeCompare(String(a.last_seen))).slice(0, 30);
       byId("seen-list").replaceChildren(...(seen.length ? seen.map((p) => {
+        const isFr = p.friend || friendSet.has(p.name.toLowerCase());
+        const isMu = mutedSet.has(p.name.toLowerCase());
         const li = el("li");
-        li.append(el("span", "name", p.name), el("span", "muted small", new Date(p.last_seen).toLocaleString()));
+        li.append(el("span", "name", (isFr ? "★ " : "") + p.name), el("span", "muted small", new Date(p.last_seen).toLocaleString()));
+        const end = el("span", "end");
+        const fb = el("button", "btn sm", isFr ? "Unfriend" : "Friend");
+        fb.type = "button"; fb.disabled = !d.active;
+        fb.addEventListener("click", () => socialCmd((isFr ? ".friend remove " : ".friend add ") + p.name));
+        const mb = el("button", "btn sm", isMu ? "Unmute" : "Mute");
+        mb.type = "button"; mb.disabled = !d.active;
+        mb.addEventListener("click", () => socialCmd((isMu ? ".unmute " : ".mute ") + p.name));
+        end.append(fb, mb);
+        li.append(end);
         return li;
       }) : [el("li", "muted", "Nobody seen yet.")]));
     } catch { /* retry */ }
   }
+  byId("social-friend-btn")?.addEventListener("click", () => {
+    const name = byId("social-player-input")?.value.trim();
+    if (!name) return;
+    byId("social-player-input").value = "";
+    socialCmd(".friend add " + name);
+  });
+  byId("social-mute-btn")?.addEventListener("click", () => {
+    const name = byId("social-player-input")?.value.trim();
+    if (!name) return;
+    byId("social-player-input").value = "";
+    socialCmd(".mute " + name);
+  });
   const chatInput = byId("chat-input");
   chatInput.addEventListener("input", () => { byId("chat-count").textContent = Array.from(chatInput.value).length + "/256"; });
   byId("chat-form").addEventListener("submit", async (e) => {

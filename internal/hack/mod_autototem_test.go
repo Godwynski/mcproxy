@@ -176,3 +176,101 @@ func TestAutoTotemFiltersItemStackResponse(t *testing.T) {
 		t.Fatalf("expected unrelated response untouched")
 	}
 }
+
+func TestAutoTotemOnlyOnPopAndPopQuit(t *testing.T) {
+	t.Run("only_on_pop_ignores_empty_offhand_on_tick", func(t *testing.T) {
+		w := testWorld()
+		ctx := &fakeCtx{}
+		w.Inventory[15] = item(10, 1)
+		m := NewAutoTotem()
+		m.onlyOnPop.Value = true
+		_ = m.OnEnable(ctx, w)
+
+		if err := m.OnTick(ctx, w); err != nil {
+			t.Fatal(err)
+		}
+		if len(ctx.toServer) != 0 || w.Offhand.Stack.Count != 0 {
+			t.Fatalf("only_on_pop moved totem on tick without a pop")
+		}
+	})
+
+	t.Run("pop_replaces_then_quits_and_shuts_down", func(t *testing.T) {
+		w := testWorld()
+		openTestUserInventory(w)
+		ctx := &fakeCtx{}
+		spare := item(10, 1)
+		w.Inventory[15] = spare
+		w.Offhand = item(10, 1)
+
+		m := NewAutoTotem()
+		m.onlyOnPop.Value = true
+		m.onPopQuit.Value = true
+		shutCalled := 0
+		m.SetShutdown(func() { shutCalled++ })
+		_ = m.OnEnable(ctx, w)
+
+		// Another entity's totem pop does nothing.
+		m.OnServerPacket(ctx, w, &packet.ActorEvent{EntityRuntimeID: w.Self.RuntimeID + 1, EventType: packet.ActorEventTalismanActivate})
+		if len(ctx.toServer) != 0 || len(sentTo[*packet.Disconnect](ctx.toClient)) != 0 || shutCalled != 0 {
+			t.Fatal("reacted to another entity's totem pop")
+		}
+
+		// Self totem pop: replaces offhand first, does NOT disconnect until server confirms.
+		m.OnServerPacket(ctx, w, &packet.ActorEvent{EntityRuntimeID: w.Self.RuntimeID, EventType: packet.ActorEventTalismanActivate})
+		reqs := sentTo[*packet.ItemStackRequest](ctx.toServer)
+		if len(reqs) != 1 {
+			t.Fatalf("expected 1 ItemStackRequest to equip spare totem, got %d", len(reqs))
+		}
+		if len(sentTo[*packet.Disconnect](ctx.toClient)) != 0 || shutCalled != 0 {
+			t.Fatal("disconnected before server confirmed replacement totem")
+		}
+		if w.Offhand.StackNetworkID != spare.StackNetworkID {
+			t.Fatalf("expected spare totem in offhand, got %+v", w.Offhand)
+		}
+
+		// Server confirms replacement -> fast quit + shutdown!
+		reqID := reqs[0].Requests[0].RequestID
+		serverInv(ctx, w, &packet.ItemStackResponse{
+			Responses: []protocol.ItemStackResponse{{RequestID: reqID, Status: protocol.ItemStackResponseStatusOK}},
+		})
+		if len(sentTo[*packet.Disconnect](ctx.toClient)) != 1 || shutCalled != 1 {
+			t.Fatalf("expected disconnect + shutdown after confirm, disconnects=%d shut=%d", len(sentTo[*packet.Disconnect](ctx.toClient)), shutCalled)
+		}
+	})
+
+	t.Run("pop_without_spare_quits_and_shuts_down_immediately", func(t *testing.T) {
+		w := testWorld()
+		ctx := &fakeCtx{}
+		m := NewAutoTotem()
+		m.onlyOnPop.Value = true
+		m.onPopQuit.Value = true
+		shutCalled := 0
+		m.SetShutdown(func() { shutCalled++ })
+		_ = m.OnEnable(ctx, w)
+
+		m.OnServerPacket(ctx, w, &packet.ActorEvent{EntityRuntimeID: w.Self.RuntimeID, EventType: packet.ActorEventTalismanActivate})
+		if len(sentTo[*packet.Disconnect](ctx.toClient)) != 1 || shutCalled != 1 {
+			t.Fatalf("expected immediate disconnect + shutdown with no spare, disconnects=%d shut=%d", len(sentTo[*packet.Disconnect](ctx.toClient)), shutCalled)
+		}
+	})
+
+	t.Run("pop_replace_timeout_still_quits_and_shuts_down", func(t *testing.T) {
+		w := testWorld()
+		ctx := &fakeCtx{}
+		w.Inventory[15] = item(10, 1)
+		m := NewAutoTotem()
+		m.onlyOnPop.Value = true
+		m.onPopQuit.Value = true
+		shutCalled := 0
+		m.SetShutdown(func() { shutCalled++ })
+		_ = m.OnEnable(ctx, w)
+
+		m.OnServerPacket(ctx, w, &packet.ActorEvent{EntityRuntimeID: w.Self.RuntimeID, EventType: packet.ActorEventTalismanActivate})
+		for range autototemPopQuitTimeout {
+			_ = m.OnTick(ctx, w)
+		}
+		if len(sentTo[*packet.Disconnect](ctx.toClient)) != 1 || shutCalled != 1 {
+			t.Fatalf("expected timeout disconnect + shutdown, disconnects=%d shut=%d", len(sentTo[*packet.Disconnect](ctx.toClient)), shutCalled)
+		}
+	})
+}
