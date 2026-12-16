@@ -3,7 +3,7 @@ type: object
 cluster: modules
 universe: live
 status: verified
-verified_date: 2026-12-14
+verified_date: 2026-12-16
 entity: internal/hack/manager.go
 description: Cheat/survival module registry, 20 Hz tick loop, packet dispatch, ClickGUI forms, and hacks.json presets
 ---
@@ -22,10 +22,11 @@ Modules self-register via `init()` calling `hack.Register`, so adding a new modu
 - Passive hooks for disabled modules: `passiveServerObserver` (read-only server packets) and `passiveClientObserver` (read-only client packets; DiamondMiner's area corner taps).
 - `Base` struct: embeds boilerplate (`ID`, `Name`, `Category`, `Settings` via `Bool`/`Float`/`Int`/`Enum` helpers). Its enabled flag is atomic, because web handlers read `Enabled()` without the manager lock.
 - Modules' own item moves go through `w.Inv` (`internal/hack/invscreen.go`): `Send` (or `Expect` after a direct send) routes the server's answer to the module's callback and keeps it from the client, even when the module was turned off meanwhile.
+- `HandleClient` swallows the client's `MobEquipment` echo of a slot switch a module made (`equipHotbarSlot` queues it; `World.isOwnEquipEcho`, oldest first, 1 s TTL). Modules then only see real slot picks, and a late echo can't undo a newer switch on the server.
 - Categories (display order): `Combat`, `Movement`, `Render`, `Player`, `World`, `Other`.
 - Persistence: atomic JSON (`fsutil`) at `%APPDATA%/mcproxy/hacks.json`; offline edits when no session is live go through `internal/hack/offline.go`. A file that fails to parse is moved to `hacks.json.bad`; one that cannot be read or moved sets `keepFile` and is never overwritten.
 
-Citations: `internal/hack/module.go:18-99`, `internal/hack/manager.go:25-45`, `internal/hack/manager.go:79-120`, `internal/hack/manager.go:307-465`, `internal/hack/manager.go:527`, `internal/hack/manager.go:693`, `internal/hack/presets.go:201-234`.
+Citations: `internal/hack/module.go:18-99`, `internal/hack/manager.go:25-45`, `internal/hack/manager.go:79-120`, `internal/hack/manager.go:307-465`, `internal/hack/world.go:155-192`, `internal/hack/manager.go:530`, `internal/hack/manager.go:696`, `internal/hack/presets.go:201-234`.
 
 ## Connected to
 

@@ -369,6 +369,7 @@ func equipHotbarSlot(ctx Ctx, w *World, slot int) {
 	// The client only changes its own selected slot when told with PlayerHotBar.
 	_ = ctx.SendToClient(&packet.PlayerHotBar{SelectedHotBarSlot: uint32(slot), WindowID: protocol.WindowIDInventory, SelectHotBarSlot: true})
 	w.Self.HeldSlot = slot
+	w.Self.expectEquipEcho(slot)
 }
 
 // bestPickaxe picks the best hotbar pickaxe slot (0..8), preferring highest material tier, then

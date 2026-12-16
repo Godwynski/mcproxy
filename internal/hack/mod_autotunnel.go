@@ -1,6 +1,7 @@
 package hack
 
 import (
+	"container/heap"
 	"fmt"
 	"log/slog"
 	"math"
@@ -52,6 +53,9 @@ type tunnelStep struct {
 	Feet   miner.Pos
 	Dir    miner.Pos
 	Bridge bool
+	Kind   miner.StepKind // planned debris routes step up and down too
+	// Planned steps come from the 3D debris route search and are re-checked with miner.CheckStep.
+	Planned bool
 }
 
 type tunnelBridgeState struct {
@@ -102,23 +106,25 @@ type AutoTunnel struct {
 	foodReserve  *IntSetting
 	quitOnStop   *BoolSetting
 
-	mgr         *Manager
-	pup         *puppet
-	state       tunnelState
-	statusNote  string
-	haltReason  string
-	origin      miner.Pos
-	dir         miner.Pos // locked cardinal tunnel heading
-	targetY     int32
-	route       []tunnelStep
-	breadcrumbs miner.Breadcrumbs
-	bridge      tunnelBridgeState
-	seal        minerSeal
-	breaker     blockBreaker
-	breakSlot   int
-	breakTool   string
-	walking     bool
-	lastDir     miner.Pos
+	mgr            *Manager
+	pup            *puppet
+	state          tunnelState
+	statusNote     string
+	haltReason     string
+	origin         miner.Pos
+	dir            miner.Pos // locked cardinal tunnel heading
+	targetY        int32
+	route          []tunnelStep
+	breadcrumbs    miner.Breadcrumbs
+	bridge         tunnelBridgeState
+	seal           minerSeal
+	breaker        blockBreaker
+	breakSlot      int
+	breakTool      string
+	breakBlockName string
+	breakStartPick int
+	walking        bool
+	lastDir        miner.Pos
 
 	clientYaw, clientPitch float32
 	lastHP                 float32
@@ -138,15 +144,24 @@ type AutoTunnel struct {
 	borrowedRestore int
 
 	// Ancient Debris mode.
-	debrisSkip   map[miner.Pos]uint64    // debris feet cell -> tick it may be tried again (MaxUint64: never)
-	plugOK       map[miner.Pos]miner.Pos // lava cell approved for plugging -> debris feet cell it guards
-	lavaIdx      []miner.Pos             // lava cells around the player during one plan
-	lavaIdxOn    bool
-	goal         miner.Pos
-	hasGoal      bool
-	debrisMined  int
-	drop         tunnelDropState
-	dropCooldown int
+	debrisSkip    map[miner.Pos]uint64    // Ancient Debris block -> tick it may be tried again (MaxUint64: never)
+	plugOK        map[miner.Pos]miner.Pos // lava cell approved for plugging -> debris block it guards
+	lavaIdx       map[[2]int32][]int32    // lava Ys by column around the player (see rescanDebris)
+	lavaIdxOn     bool
+	debrisIdx     miner.OreIndex  // Ancient Debris in the chunk cache around the player
+	debrisScanAt  uint64          // tick of the next debris/lava rescan
+	replan        bool            // a nearer debris showed up: plan again at the next step
+	planCh        chan debrisPlan // route search running off the tick
+	goal          miner.Pos       // the Ancient Debris block the planned route leads to
+	hasGoal       bool
+	debrisMined   int
+	shellDebris   bool
+	debrisConfirm tunnelDebrisConfirm
+	debrisPickup  tunnelDebrisPickup
+	drop          tunnelDropState
+	dropCooldown  int
+	stageBusy     bool
+	stageFails    int
 
 	// Saved way out (see mod_autotunnel_trail.go).
 	configDir    string
@@ -154,8 +169,9 @@ type AutoTunnel struct {
 	trail        []miner.Pos
 	trailDim     int32
 	trailUnsaved int
-	trailKeep    bool // the saved file could not be read: never overwrite it
+	trailKeep    bool               // the saved file could not be read: never overwrite it
 	walked       map[miner.Pos]bool // body cells of this tunnel: count as walls and ceiling, never floor
+	autoHome     bool               // the run itself turned home (pickaxe worn), so its end still quits
 }
 
 func init() { Register(func() Module { return NewAutoTunnel() }) }
@@ -237,6 +253,11 @@ func (m *AutoTunnel) resetRun(w *World, debrisMode bool) error {
 	}
 
 	dx, dz := m.resolvedDir(w)
+	if debrisMode && w != nil {
+		// Debris mode goes to the nearest safe debris in any direction; facing only sets where it
+		// explores while none is in range.
+		dx, dz = cardinalForward(w.Self.Yaw)
+	}
 	origin := miner.Pos{}
 	yaw := float32(0)
 	if w != nil {
@@ -251,14 +272,21 @@ func (m *AutoTunnel) resetRun(w *World, debrisMode bool) error {
 		if _, reason := tunnelToolFor(w, "minecraft:ancient_debris", m.pickReserve.Value); reason != "" {
 			return fmt.Errorf("Ancient Debris pickaxe: %s", reason)
 		}
-		if tunnelBridgeSlot(w) < 0 {
-			return fmt.Errorf("put netherrack or cobblestone on the hotbar first; it is used to block lava")
+		if tunnelAnyBridgeSlot(w) < 0 {
+			return fmt.Errorf("carry netherrack or cobblestone in your inventory; it is used to block lava")
 		}
-		// The starting cell may connect to the tunnel behind the player.
+		// The starting cell may connect to the tunnel behind the player, or sit in a covered-ceiling
+		// pocket/junction (solid floor + ceiling at origin) facing solid rock ahead.
 		m.loadWalked(w)
 		back := tunnelAdd(origin, miner.Pos{X: -dx, Z: -dz})
-		if reason := m.coveredTunnelShell(w, origin, back, tunnelAdd(origin, dir)); reason != "" {
-			return fmt.Errorf("start inside a covered 1×2 tunnel: %s", reason)
+		fwd := tunnelAdd(origin, dir)
+		if reason := m.coveredTunnelShell(w, origin, back, fwd); reason != "" {
+			floorName, floorOK := m.tunnelBlock(w, tunnelAbove(origin, -1))
+			ceilName, ceilOK := m.tunnelBlock(w, tunnelAbove(origin, 2))
+			originRoofed := floorOK && ceilOK && tunnelSupports(miner.Classify(floorName)) && tunnelSupports(miner.Classify(ceilName))
+			if !originRoofed || m.coveredTunnelShell(w, fwd, origin) != "" {
+				return fmt.Errorf("start inside a covered 1×2 tunnel: %s", reason)
+			}
 		}
 	}
 	if w != nil {
@@ -271,6 +299,7 @@ func (m *AutoTunnel) resetRun(w *World, debrisMode bool) error {
 
 	m.state = tunnelStateActive
 	m.debrisMode = debrisMode
+	m.autoHome = false
 	m.origin = origin
 	m.dir = dir
 	m.targetY = origin.Y
@@ -282,6 +311,7 @@ func (m *AutoTunnel) resetRun(w *World, debrisMode bool) error {
 	m.breaker.reset()
 	m.breakSlot = -1
 	m.breakTool = ""
+	m.breakBlockName = ""
 	m.statusNote = fmt.Sprintf("heading %s (%d,%d)", dirLabel(dx, dz), dx, dz)
 	m.haltReason = ""
 	m.retreatReason = ""
@@ -297,10 +327,19 @@ func (m *AutoTunnel) resetRun(w *World, debrisMode bool) error {
 	m.debrisSkip = map[miner.Pos]uint64{}
 	m.plugOK = map[miner.Pos]miner.Pos{}
 	m.lavaIdxOn = false
+	m.debrisIdx = miner.OreIndex{}
+	m.debrisScanAt = 0
+	m.replan = false
+	m.planCh = nil
 	m.hasGoal = false
 	m.debrisMined = 0
+	m.shellDebris = false
+	m.debrisConfirm = tunnelDebrisConfirm{}
+	m.debrisPickup = tunnelDebrisPickup{}
 	m.drop = tunnelDropState{}
 	m.dropCooldown = 0
+	m.stageBusy = false
+	m.stageFails = 0
 	m.breadcrumbs = miner.Breadcrumbs{}
 	if w != nil {
 		m.breadcrumbs.Push(origin)
@@ -375,7 +414,11 @@ func (m *AutoTunnel) OnDisable(ctx Ctx, w *World) error {
 	}
 	m.bridge = tunnelBridgeState{restore: -1}
 	m.borrowedRestore = -1
+	m.shellDebris = false
+	m.debrisConfirm = tunnelDebrisConfirm{}
+	m.debrisPickup = tunnelDebrisPickup{}
 	m.drop = tunnelDropState{}
+	m.stageBusy = false
 	m.state = tunnelStateHalted
 	m.saveTrail()
 	if w != nil {
@@ -401,7 +444,11 @@ func (m *AutoTunnel) halt(ctx Ctx, w *World, reason string, warn bool) {
 	}
 	m.bridge = tunnelBridgeState{restore: -1}
 	m.borrowedRestore = -1
+	m.shellDebris = false
+	m.debrisConfirm = tunnelDebrisConfirm{}
+	m.debrisPickup = tunnelDebrisPickup{}
 	m.drop = tunnelDropState{}
+	m.stageBusy = false
 	m.state = tunnelStateHalted
 	m.haltReason = reason
 	m.statusNote = reason
@@ -431,7 +478,7 @@ func (m *AutoTunnel) halt(ctx Ctx, w *World, reason string, warn bool) {
 		}
 		// Unattended runs leave rather than stand still in the tunnel; the walk home is user-driven.
 		// Inventory full stops tunneling without disconnecting so the player can inspect/clear slots.
-		if m.quitOnStop.Value && !wasHome && !strings.HasPrefix(reason, "inventory full") {
+		if m.quitOnStop.Value && (!wasHome || m.autoHome) && !strings.HasPrefix(reason, "inventory full") {
 			_ = ctx.SendToClient(&packet.Disconnect{Message: "AutoTunnel stopped: " + reason})
 		}
 	}
@@ -444,7 +491,7 @@ func (m *AutoTunnel) releasePuppet(ctx Ctx, w *World) {
 }
 
 func (m *AutoTunnel) HandleCommand(ctx Ctx, w *World, _ string, args []string) error {
-	const usage = "Usage: .autotunnel start [regular|debris] [facing|north|south|east|west] [length] | home | drop <junk|item|slot>... | stop | status"
+	const usage = "Usage: .autotunnel start [regular|debris] [facing|north|south|east|west (regular only)] [length] | home | drop <junk|item|slot>... | stop | status"
 	if len(args) == 0 {
 		if m.Enabled() {
 			return ctx.Say(m.statusLine(w))
@@ -506,7 +553,7 @@ func (m *AutoTunnel) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 		}
 		mode := ""
 		if m.debrisMode {
-			mode = " · covered Ancient Debris"
+			mode = " · covered Ancient Debris, nearest first (explores the way you face while none is in range)"
 			if m.origin.Y < 8 || m.origin.Y > 22 {
 				mode += fmt.Sprintf(" · §eY %d: most debris is at Y 8-22 (best 15)§r", m.origin.Y)
 			}
@@ -578,6 +625,21 @@ func (m *AutoTunnel) OnTick(ctx Ctx, w *World) error {
 	}
 	// Check vitals/health/damage & mobs/fluids even before PlayerAuthInput arrives.
 	if m.checkEmergencyTick(ctx, w) {
+		return nil
+	}
+	// Auto-pull lava-plugging/bridging blocks from main inventory into hotbar when needed.
+	if m.debrisMode && !m.stageBusy && tunnelBridgeSlot(w) < 0 {
+		if src := tunnelAnyBridgeSlot(w); src >= 9 && m.stageFails < minerInvMaxFails {
+			if m.stageBridgeToHotbar(ctx, w, src) {
+				m.lastProgressTick = m.tickCount
+				m.syncWorldState(w)
+				return nil
+			}
+		}
+	}
+	if m.stageBusy {
+		m.lastProgressTick = m.tickCount
+		m.syncWorldState(w)
 		return nil
 	}
 	if m.tickCount-m.lastProgressTick >= tunnelWatchdogTicks {
@@ -711,7 +773,7 @@ func (m *AutoTunnel) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet
 		return &q, false
 	}
 
-	g := m.buildPuppetGoal()
+	g := m.buildPuppetGoal(w)
 	q.Position = p.Position
 	res := m.pup.apply(ctx, w, &q, g)
 	if m.pup.failed != "" {
@@ -720,15 +782,17 @@ func (m *AutoTunnel) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet
 	return res, false
 }
 
-func (m *AutoTunnel) buildPuppetGoal() puppetGoal {
+func (m *AutoTunnel) buildPuppetGoal(w *World) puppetGoal {
 	var g puppetGoal
-	if m.walking && len(m.route) > 0 {
-		step := miner.Step{Feet: m.route[0].Feet, Kind: miner.Flat, Dir: m.route[0].Dir}
+	if pg, ok := m.debrisPickupGoal(w); ok {
+		g = pg
+	} else if m.walking && len(m.route) > 0 {
 		var next *miner.Step
 		if len(m.route) > 1 {
-			next = &miner.Step{Feet: m.route[1].Feet, Kind: miner.Flat, Dir: m.route[1].Dir}
+			s := m.route[1].minerStep()
+			next = &s
 		}
-		g = routeGoal(m.pup.body.feet, step, next)
+		g = routeGoal(m.pup.body.feet, m.route[0].minerStep(), next)
 	}
 	if m.breaker.active {
 		bp := m.breaker.pos
@@ -765,7 +829,7 @@ func (m *AutoTunnel) onAuthInput(ctx Ctx, w *World, p *packet.PlayerAuthInput) {
 
 	feet := posFromVec3(m.pup.body.feet)
 	m.breadcrumbs.Push(feet)
-	m.pushTrail(feet)
+	m.markWalked(feet) // the trail itself is recorded on step arrival: mid-jump cells are not a way home
 
 	if m.breaker.flushAbort(p) && m.state != tunnelStateActive {
 		m.syncWorldState(w)
@@ -785,7 +849,7 @@ func (m *AutoTunnel) onAuthInput(ctx Ctx, w *World, p *packet.PlayerAuthInput) {
 	}
 
 	if m.state == tunnelStateHome {
-		m.stepHome(ctx, w, feet)
+		m.stepHome(ctx, w, p, feet)
 		return
 	}
 
@@ -804,6 +868,9 @@ func (m *AutoTunnel) onAuthInput(ctx Ctx, w *World, p *packet.PlayerAuthInput) {
 		}
 		if !m.debrisMode && m.scanDebris(ctx, w, feet) {
 			return
+		}
+		if m.debrisMode {
+			m.rescanDebris(w, feet)
 		}
 	}
 
@@ -833,21 +900,24 @@ func (m *AutoTunnel) onAuthInput(ctx Ctx, w *World, p *packet.PlayerAuthInput) {
 
 	// Advance arrived steps.
 	for len(m.route) > 0 && feet == m.route[0].Feet {
+		planned := m.route[0].Planned
 		m.lastDir = m.route[0].Dir
 		m.route = m.route[1:]
+		m.pushTrail(feet)
 		m.lastProgressTick = m.tickCount
 		m.walking = false
 		if fwd := m.forwardOffset(feet); fwd > m.advanced {
 			m.advanced = fwd
 		}
-		if m.hasGoal && feet == m.goal {
-			m.hasGoal = false
-			m.debrisMined++
-			if ctx != nil {
-				_ = ctx.Say(fmt.Sprintf("§dAutoTunnel:§r Ancient Debris mined at (%d, %d, %d), %d this run.", feet.X, feet.Y, feet.Z, m.debrisMined))
-			}
+		// Plan again when a nearer debris showed up or the goal is gone (mined on the way, or by someone else).
+		if planned && (m.replan || !isAncientDebris(w, m.goal)) {
+			m.route, m.replan = nil, false
 		}
-		if m.length.Value > 0 && m.advanced >= m.length.Value {
+		if len(m.route) == 0 {
+			m.hasGoal = false
+		}
+		// In debris mode the length only limits targets and exploring, so a debris route is walked out.
+		if m.length.Value > 0 && m.advanced >= m.length.Value && !planned {
 			m.halt(ctx, w, fmt.Sprintf("completed %d-block tunnel", m.advanced), false)
 			return
 		}
@@ -865,6 +935,29 @@ func (m *AutoTunnel) onAuthInput(ctx Ctx, w *World, p *packet.PlayerAuthInput) {
 		}
 		if w.FreeSlots() == 0 && !(m.debrisMode && tunnelHasPartialStack(w, "ancient_debris")) {
 			m.halt(ctx, w, "inventory full (nothing left to drop)", true)
+			return
+		}
+	}
+
+	if m.stageBusy {
+		m.walking = false
+		m.lastProgressTick = m.tickCount
+		return
+	}
+
+	// Confirm an Ancient Debris break landed server-side before moving on; retry if still there.
+	if m.stepDebrisConfirm(ctx, w, p) {
+		return
+	}
+	// Pause briefly after confirmed Ancient Debris break until the item is actually picked up.
+	if m.stepDebrisPickup(ctx, w) {
+		return
+	}
+	// Pickaxe worn down to the reserve: stop mining and walk out through our own tunnel; the reserve is
+	// spent only on blocks that block the way home.
+	if m.debrisMode {
+		if _, why := tunnelToolFor(w, "minecraft:ancient_debris", m.pickReserve.Value); strings.Contains(why, "durability below reserve") {
+			m.walkHome(ctx, w, why)
 			return
 		}
 	}
@@ -892,7 +985,15 @@ func (m *AutoTunnel) onAuthInput(ctx Ctx, w *World, p *packet.PlayerAuthInput) {
 		}
 	}
 
-	// Need a step or detour plan?
+	// Harvest any safe Ancient Debris exposed in the ceiling, floor behind us, or side walls.
+	if m.debrisMode && m.tryDigShellDebris(ctx, w, p, feet) {
+		return
+	}
+
+	// Need a step or detour plan? Never from mid-air: plan from the cell we land in.
+	if len(m.route) == 0 && m.debrisMode && m.airborne() {
+		return
+	}
 	if len(m.route) == 0 {
 		m.planNextStep(ctx, w, feet)
 		if m.state != tunnelStateActive || len(m.route) == 0 {
@@ -901,6 +1002,10 @@ func (m *AutoTunnel) onAuthInput(ctx Ctx, w *World, p *packet.PlayerAuthInput) {
 	}
 
 	step := m.route[0]
+	if step.Planned {
+		m.stepPlanned(ctx, w, p, feet, step)
+		return
+	}
 	if !adjacentHorizontal(feet, step.Feet) || step.Feet.Y != feet.Y {
 		m.route = nil
 		m.walking = false
@@ -1007,8 +1112,17 @@ func (m *AutoTunnel) stepActiveBreak(ctx Ctx, w *World, p *packet.PlayerAuthInpu
 		w.Self.HeldSlot != m.breakSlot || w.ItemName(w.HeldItem()) != m.breakTool
 	if !invalid && m.debrisMode {
 		feet := selfFeetPos(w)
-		if mpos == tunnelAbove(feet, 1) {
-			back := tunnelAdd(feet, miner.Pos{X: -m.lastDir.X, Z: -m.lastDir.Z})
+		back := feet
+		if m.lastDir != (miner.Pos{}) {
+			back = tunnelAdd(feet, miner.Pos{X: -m.lastDir.X, Z: -m.lastDir.Z})
+		}
+		if m.shellDebris {
+			invalid = !m.shellDigSafe(w, feet, back, mpos)
+		} else if len(m.route) > 0 && m.route[0].Planned {
+			live := m.liveSearch(w)
+			_, ok := miner.CheckStep(live.grid(), feet, m.route[0].minerStep(), live.options())
+			invalid = !ok
+		} else if mpos == tunnelAbove(feet, 1) {
 			invalid = m.coveredTunnelShell(w, feet, back) != ""
 		} else if len(m.route) > 0 {
 			invalid = m.coveredTunnelShell(w, m.route[0].Feet, feet) != ""
@@ -1017,7 +1131,21 @@ func (m *AutoTunnel) stepActiveBreak(ctx Ctx, w *World, p *packet.PlayerAuthInpu
 	finished, destroyed := m.breaker.step(p, invalid)
 	if invalid {
 		m.walking = false
-		m.route = nil
+		wasDebris := m.debrisMode && m.breakBlockName == "ancient_debris"
+		m.shellDebris = false
+		m.breakBlockName = ""
+		// If the server already broke our Ancient Debris a tick before local breakTicksFor hit 0,
+		// tunnelClear(cls) triggers invalid=true — we MUST still enter pickup so we never walk away!
+		if ok && tunnelClear(cls) && wasDebris {
+			m.blocksDug++
+			m.beginDebrisPickup(ctx, w, mpos, m.breakStartPick)
+			m.lastProgressTick = m.tickCount
+			m.syncWorldState(w)
+			return
+		}
+		if m.state != tunnelStateHome { // the way home is fixed; stepHome re-checks it next tick
+			m.route = nil
+		}
 		if !ok {
 			m.waitUnloadedOrHalt(ctx, w, "unloaded block mid-break")
 		}
@@ -1027,6 +1155,25 @@ func (m *AutoTunnel) stepActiveBreak(ctx Ctx, w *World, p *packet.PlayerAuthInpu
 	m.lastProgressTick = m.tickCount
 	if finished && destroyed {
 		m.blocksDug++
+		wasShell := m.shellDebris
+		wasDebris := m.debrisMode && (m.breakBlockName == "ancient_debris" || strings.TrimPrefix(name, "minecraft:") == "ancient_debris")
+		m.shellDebris = false
+		m.breakBlockName = ""
+		if wasDebris {
+			// Wait for server UpdateBlock confirming the debris actually broke, then wait for pickup.
+			retries := 0
+			if m.debrisConfirm.pos == mpos {
+				retries = m.debrisConfirm.retries
+			}
+			m.debrisConfirm = tunnelDebrisConfirm{
+				active:      true,
+				pos:         mpos,
+				shell:       wasShell,
+				retries:     retries,
+				startPicked: m.breakStartPick,
+			}
+			m.walking = false
+		}
 	}
 	m.syncWorldState(w)
 }
@@ -1036,7 +1183,11 @@ func (m *AutoTunnel) startBreakCell(ctx Ctx, w *World, p *packet.PlayerAuthInput
 		m.halt(ctx, w, fmt.Sprintf("lava touches (%d,%d,%d)", pos.X, pos.Y, pos.Z), true)
 		return
 	}
-	slot, status := tunnelToolFor(w, blockName, m.pickReserve.Value)
+	reserve := m.pickReserve.Value
+	if m.state == tunnelStateHome {
+		reserve = tunnelHomePickReserve // getting out may spend the reserve kept for it
+	}
+	slot, status := tunnelToolFor(w, blockName, reserve)
 	if status != "" {
 		m.halt(ctx, w, status, true)
 		return
@@ -1054,8 +1205,13 @@ func (m *AutoTunnel) startBreakCell(ctx Ctx, w *World, p *packet.PlayerAuthInput
 	face := faceToward(p.Position, bpos)
 	m.breakTool = w.ItemName(held)
 	m.breakSlot = w.Self.HeldSlot
+	m.breakBlockName = strings.TrimPrefix(blockName, "minecraft:")
+	m.breakStartPick = w.PickedUp["minecraft:ancient_debris"]
 	m.lastProgressTick = m.tickCount
 	slog.Debug("autotunnel dig", "pos", pos, "block", blockName, "slot", slot, "tool", m.breakTool, "ticks", ticks)
+	if m.walked != nil {
+		m.walked[pos] = true // our own opening from now on, not a cave
+	}
 	if m.breaker.start(p, bpos, ticks, face) {
 		m.blocksDug++
 	}
@@ -1197,6 +1353,7 @@ func (m *AutoTunnel) stepRetreat(ctx Ctx, w *World, p *packet.PlayerAuthInput, f
 	for len(m.route) > 0 && feet == m.route[0].Feet {
 		m.lastDir = m.route[0].Dir
 		m.route = m.route[1:]
+		m.pushTrail(feet)
 		m.lastProgressTick = m.tickCount
 	}
 	if len(m.route) > 0 {
@@ -1286,27 +1443,10 @@ func (m *AutoTunnel) waitUnloadedOrHalt(ctx Ctx, w *World, reason string) {
 
 func (m *AutoTunnel) planNextStep(ctx Ctx, w *World, cur miner.Pos) {
 	if m.debrisMode {
-		m.indexLava(w, cur, coveredDebrisRadius+tunnelLavaCrowdRadius+2)
-		defer func() { m.lavaIdxOn = false }()
-		m.recenterLane(cur)
-		if goals := m.coveredDebrisGoals(ctx, w, cur); len(goals) > 0 {
-			route, ok := []tunnelStep(nil), false
-			if m.hasGoal && goals[m.goal] { // stick with the debris we are already heading to
-				route, ok = m.planTunnelRoute(w, cur, map[miner.Pos]bool{m.goal: true})
-			}
-			if !ok {
-				route, ok = m.planTunnelRoute(w, cur, goals)
-			}
-			if ok {
-				m.chunkWaiting = false
-				m.route = route
-				m.headFor(ctx, route[len(route)-1].Feet, len(route))
-				return
-			}
-			for g := range goals {
-				m.skipDebris(ctx, g, "", false) // no safe tunnel to it from here; try again later
-			}
+		if m.planDebrisRoute(ctx, w, cur) {
+			return
 		}
+		m.recenterLane(cur) // no debris reachable: explore straight on from here
 	}
 	next := tunnelAdd(cur, m.dir)
 
@@ -1331,7 +1471,7 @@ func (m *AutoTunnel) planNextStep(ctx Ctx, w *World, cur miner.Pos) {
 		return
 	}
 
-	route, ok := m.planTunnelRoute(w, cur, nil)
+	route, ok := m.planTunnelRoute(w, cur)
 	if !ok {
 		if isUnloadedReason(reason) {
 			m.waitUnloadedOrHalt(ctx, w, reason)
@@ -1370,7 +1510,7 @@ func (m *AutoTunnel) turnAround(ctx Ctx, w *World, cur miner.Pos, reason string)
 		if m.inspectTunnelStep(w, cur, next, d, true) == "" {
 			floorName, _ := w.Block(next.X, next.Y-1, next.Z)
 			route = []tunnelStep{{Feet: next, Dir: d, Bridge: !tunnelSupports(miner.Classify(floorName))}}
-		} else if r, ok := m.planTunnelRoute(w, cur, nil); ok {
+		} else if r, ok := m.planTunnelRoute(w, cur); ok {
 			route = r
 		} else {
 			continue
@@ -1395,7 +1535,7 @@ func isUnloadedReason(reason string) bool {
 // planDetour finds the lowest-cost safe horizontal detour at cur.Y staying within ±detour_range
 // laterally of the tunnel centerline, reaching forward progress past the hazard (preferring
 // return to centerline lat==0).
-func (m *AutoTunnel) planTunnelRoute(w *World, cur miner.Pos, debrisGoals map[miner.Pos]bool) ([]tunnelStep, bool) {
+func (m *AutoTunnel) planTunnelRoute(w *World, cur miner.Pos) ([]tunnelStep, bool) {
 	curFwd := m.forwardOffset(cur)
 	minFwd := curFwd - 1
 	maxFwd := curFwd + m.detourRange.Value + 4
@@ -1410,7 +1550,7 @@ func (m *AutoTunnel) planTunnelRoute(w *World, cur miner.Pos, debrisGoals map[mi
 	}
 	nodes := []dNode{{pos: cur, dir: m.dir, parent: -1}}
 	bestCost := map[miner.Pos]int{cur: 0}
-	queue := []int{0}
+	queue := &routeQueue{{idx: 0}} // cheapest first
 
 	goalIdx := -1
 	goalScore := math.MaxInt
@@ -1425,12 +1565,8 @@ func (m *AutoTunnel) planTunnelRoute(w *World, cur miner.Pos, debrisGoals map[mi
 	// Candidate move order: forward first, then lateral left/right, then backward.
 	dirs := [4]miner.Pos{m.dir, latDir, {X: -latDir.X, Z: -latDir.Z}, {X: -m.dir.X, Z: -m.dir.Z}}
 
-	nodeCap := tunnelMaxDetourNodes
-	if debrisGoals != nil {
-		nodeCap = debrisMaxRouteNodes
-	}
-	for headIdx := 0; headIdx < len(queue) && len(nodes) < nodeCap; headIdx++ {
-		idx := queue[headIdx]
+	for queue.Len() > 0 && len(nodes) < tunnelMaxDetourNodes {
+		idx := heap.Pop(queue).(routeItem).idx
 		n := nodes[idx]
 		if n.cost > bestCost[n.pos] {
 			continue
@@ -1438,14 +1574,7 @@ func (m *AutoTunnel) planTunnelRoute(w *World, cur miner.Pos, debrisGoals map[mi
 
 		fwd := m.forwardOffset(n.pos)
 		lat := m.lateralOffset(n.pos)
-		if debrisGoals != nil {
-			if debrisGoals[n.pos] && n.cost < goalScore {
-				goalIdx, goalScore = idx, n.cost
-			}
-			if n.cost >= goalScore {
-				continue
-			}
-		} else if idx != 0 && fwd >= wantFwd {
+		if idx != 0 && fwd >= wantFwd {
 			// Prefer returning to centerline, then lower cost, provided the next straight step is also safe
 			// (or we just reached wantFwd safely).
 			nextClear := m.inspectTunnelStep(w, n.pos, tunnelAdd(n.pos, m.dir), m.dir, true) == ""
@@ -1467,12 +1596,7 @@ func (m *AutoTunnel) planTunnelRoute(w *World, cur miner.Pos, debrisGoals map[mi
 
 		for _, d := range dirs {
 			np := tunnelAdd(n.pos, d)
-			if debrisGoals != nil {
-				// Debris may lie in any direction: stay in the searched square instead of the lane.
-				if abs32(np.X-cur.X) > coveredDebrisRadius+2 || abs32(np.Z-cur.Z) > coveredDebrisRadius+2 {
-					continue
-				}
-			} else if nf, nl := m.forwardOffset(np), m.lateralOffset(np); nf < minFwd || nf > maxFwd || absInt(nl) > maxLat {
+			if nf, nl := m.forwardOffset(np), m.lateralOffset(np); nf < minFwd || nf > maxFwd || absInt(nl) > maxLat {
 				continue
 			}
 			if m.inspectTunnelStep(w, n.pos, np, d, false) != "" {
@@ -1490,9 +1614,8 @@ func (m *AutoTunnel) planTunnelRoute(w *World, cur miner.Pos, debrisGoals map[mi
 				continue
 			}
 			bestCost[np] = nc
-			childIdx := len(nodes)
+			heap.Push(queue, routeItem{cost: nc, idx: len(nodes)})
 			nodes = append(nodes, dNode{pos: np, dir: d, cost: nc, parent: idx, bridge: bridge})
-			queue = append(queue, childIdx)
 		}
 	}
 
@@ -1508,6 +1631,22 @@ func (m *AutoTunnel) planTunnelRoute(w *World, cur miner.Pos, debrisGoals map[mi
 		rev[i], rev[j] = rev[j], rev[i]
 	}
 	return rev, len(rev) > 0
+}
+
+type routeItem struct{ cost, idx int }
+
+// routeQueue is a min-heap of route search nodes by cost.
+type routeQueue []routeItem
+
+func (q routeQueue) Len() int           { return len(q) }
+func (q routeQueue) Less(i, j int) bool { return q[i].cost < q[j].cost }
+func (q routeQueue) Swap(i, j int)      { q[i], q[j] = q[j], q[i] }
+func (q *routeQueue) Push(x any)        { *q = append(*q, x.(routeItem)) }
+func (q *routeQueue) Pop() any {
+	old := *q
+	it := old[len(old)-1]
+	*q = old[:len(old)-1]
+	return it
 }
 
 func (m *AutoTunnel) stepEstimateCost(w *World, p miner.Pos) (cost int, bridge bool, ok bool) {
@@ -1531,6 +1670,9 @@ func (m *AutoTunnel) stepEstimateCost(w *World, p miner.Pos) (cost int, bridge b
 		slot, status := tunnelToolFor(w, name, m.pickReserve.Value)
 		if status != "" || slot < 0 || slot >= len(w.Inventory) {
 			return 0, false, false
+		}
+		if strings.TrimPrefix(name, "minecraft:") == "ancient_debris" {
+			continue // mined anyway: its long break must not make body debris look farther than ceiling debris
 		}
 		ticks, known := breakTicksFor(w, name, w.Inventory[slot])
 		if !known {
@@ -1803,7 +1945,9 @@ func (m *AutoTunnel) nearbyHostile(w *World) (*Entity, bool) {
 		if d > rule.dist {
 			continue
 		}
-		if d <= minerMobTouchDist || minerSees(w, eye, minerMobEye(e)) {
+		// Ignore mobs sealed behind solid walls — they cannot reach or hit the player.
+		// Only bypass line-of-sight when a mob is practically overlapping the player's own cell.
+		if d <= 1.2 || minerSees(w, eye, minerMobEye(e)) {
 			return e, true
 		}
 	}

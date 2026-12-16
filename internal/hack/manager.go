@@ -307,6 +307,9 @@ func (m *Manager) report(mod Module, err error) {
 func (m *Manager) HandleClient(pk packet.Packet) (packet.Packet, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.world.isOwnEquipEcho(pk) {
+		return nil, true
+	}
 	m.world.Inv.ObserveClient(pk)
 	m.world.ObserveClient(pk)
 	for _, mod := range m.modules {

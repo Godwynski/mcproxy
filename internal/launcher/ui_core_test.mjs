@@ -649,7 +649,7 @@ test("jobStartCommand repeats each job's last settings", () => {
   ];
   assert.equal(core.jobStartCommand("area", hacks), ".miner area start side");
   assert.equal(core.jobStartCommand("place", hacks), ".place start hollow");
-  assert.equal(core.jobStartCommand("tunnel", hacks), ".autotunnel start debris north 40");
+  assert.equal(core.jobStartCommand("tunnel", hacks), ".autotunnel start debris 40", "debris mode has no direction");
   assert.equal(core.jobStartCommand("tunnel", []), ".autotunnel start regular facing 0", "defaults without settings");
   assert.equal(core.jobStartCommand("miner", null), ".miner start");
   assert.equal(core.jobStartCommand("move", hacks), "", "Move has no one-click start");

@@ -3,6 +3,7 @@ package hack
 import (
 	"testing"
 
+	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
@@ -232,5 +233,106 @@ func TestAutoEatLeavesEatingToTheMiner(t *testing.T) {
 	_ = mod.OnTick(ctx, w)
 	if eq := sentTo[*packet.MobEquipment](ctx.toServer); len(eq) != 1 || eq[0].HotBarSlot != 3 {
 		t.Fatalf("after the miner stopped: %+v, want a switch to the food in slot 3", eq)
+	}
+}
+
+// AFK at a mob farm: AutoShield swaps a shield in and out while AutoEat eats, and the real client
+// echoes every slot switch a tick late. AutoEat must still end back on the sword.
+func TestAutoEatSwitchesBackToSwordDespiteLateClientEchoes(t *testing.T) {
+	w := shieldTestWorld()
+	w.ItemNames[9] = "minecraft:cooked_beef"
+	w.Offhand = item(2, 1)      // totem stays in the offhand
+	w.Inventory[0] = item(3, 1) // sword
+	w.Inventory[3] = item(9, 16)
+	w.Inventory[4] = item(1, 1) // shield
+	w.Self.HeldSlot = 0
+	w.Self.Hunger = 20
+	ctx := &fakeCtx{}
+	as, ae := NewAutoShield(), NewAutoEat()
+	m := NewManager(ctx, w, "", []Module{as, ae})
+	defer m.Stop()
+	_ = m.SetEnabled("autoshield", true)
+	_ = m.SetEnabled("autoeat", true)
+	eye := mgl32.Vec3{0.5, 64 + EyeHeight, 0.5}
+	arrow := func() {
+		m.HandleServer(&packet.AddActor{EntityRuntimeID: 50, EntityUniqueID: 50, EntityType: "minecraft:arrow",
+			Position: mgl32.Vec3{0.5, 65.0, -4.5}, Velocity: mgl32.Vec3{0, 0, 1.0}})
+	}
+
+	type echo struct {
+		slot byte
+		due  uint64
+	}
+	var pending []echo
+	seen := 0
+	ate := false
+	for tick := uint64(1); tick < 100; tick++ {
+		switch tick {
+		case 5, 30: // an arrow flies in: shield up
+			arrow()
+		case 10:
+			w.Self.Hunger = 10
+		case 20, 32:
+			m.HandleServer(&packet.RemoveActor{EntityUniqueID: 50})
+		}
+		m.tickOnce()
+		// The client answers each PlayerHotBar with its own MobEquipment one tick later.
+		for ; seen < len(ctx.toClient); seen++ {
+			if hb, ok := ctx.toClient[seen].(*packet.PlayerHotBar); ok {
+				pending = append(pending, echo{byte(hb.SelectedHotBarSlot), tick + 1})
+			}
+		}
+		for len(pending) > 0 && pending[0].due <= tick {
+			e := pending[0]
+			pending = pending[1:]
+			if _, drop := m.HandleClient(&packet.MobEquipment{EntityRuntimeID: 1, HotBarSlot: e.slot, InventorySlot: e.slot, WindowID: protocol.WindowIDInventory}); !drop {
+				t.Fatalf("tick %d: echo of our own switch to slot %d reached the server", tick, e.slot)
+			}
+		}
+		m.HandleClient(authInput(eye, tick))
+		if ae.state == autoeatEating {
+			ate = true
+			if !w.Self.Eating || w.Self.HeldSlot != 3 {
+				t.Fatalf("tick %d: lost the food slot mid-meal (eating=%v held=%d)", tick, w.Self.Eating, w.Self.HeldSlot)
+			}
+		}
+		if ate && ae.state == autoeatIdle {
+			w.Self.Hunger = 20 // fed
+		}
+	}
+	if !ate {
+		t.Fatal("never ate")
+	}
+	if w.Self.HeldSlot != 0 || w.Self.SlotBorrowed() {
+		t.Fatalf("ended on slot %d (borrowed=%v), want the sword in slot 0", w.Self.HeldSlot, w.Self.SlotBorrowed())
+	}
+}
+
+func TestClientSlotPickAfterOurSwitchStillCounts(t *testing.T) {
+	ctx := &fakeCtx{}
+	w := testWorld()
+	w.Inventory[0] = item(11, 1)
+	w.Inventory[3] = item(12, 16)
+	m := NewManager(ctx, w, "", nil)
+	defer m.Stop()
+
+	equipHotbarSlot(ctx, w, 3)
+	// The player presses slot 5 before the echo: that is a real pick and goes through.
+	if _, drop := m.HandleClient(&packet.MobEquipment{EntityRuntimeID: 1, HotBarSlot: 5, WindowID: protocol.WindowIDInventory}); drop || w.Self.HeldSlot != 5 {
+		t.Fatalf("player's own pick dropped=%v held=%d, want forwarded and held=5", drop, w.Self.HeldSlot)
+	}
+	// The late echo of our switch to 3 is swallowed and does not undo the player's pick.
+	if _, drop := m.HandleClient(&packet.MobEquipment{EntityRuntimeID: 1, HotBarSlot: 3, WindowID: protocol.WindowIDInventory}); !drop || w.Self.HeldSlot != 5 {
+		t.Fatalf("stale echo dropped=%v held=%d, want dropped and held=5", drop, w.Self.HeldSlot)
+	}
+	// With nothing pending, picking slot 3 is the player's again.
+	if _, drop := m.HandleClient(&packet.MobEquipment{EntityRuntimeID: 1, HotBarSlot: 3, WindowID: protocol.WindowIDInventory}); drop || w.Self.HeldSlot != 3 {
+		t.Fatalf("second pick of slot 3 dropped=%v held=%d, want forwarded", drop, w.Self.HeldSlot)
+	}
+	// An echo that never came expires: a later pick of that slot is the player's.
+	equipHotbarSlot(ctx, w, 7)
+	w.Self.equipEchoes[0].at = w.Self.equipEchoes[0].at.Add(-2 * equipEchoTTL)
+	if _, drop := m.HandleClient(&packet.MobEquipment{EntityRuntimeID: 1, HotBarSlot: 7, WindowID: protocol.WindowIDInventory}); drop {
+		t.Fatal("pick of slot 7 swallowed by an expired echo")
 	}
 }

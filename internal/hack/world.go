@@ -4,6 +4,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft"
@@ -147,6 +148,47 @@ type Self struct {
 	toolJobs           toolJob    // modules currently running a tool-dependent job
 	syntheticBreakTick uint64     // PlayerAuthInput tick carrying a module-injected StartBreak (e.g. AutoFarm)
 	hasSyntheticBreak  bool
+	equipEchoes        []equipEcho // slots we switched the client to, oldest first, until it echoes them
+}
+
+// equipEcho is one slot switch we told the client about (equipHotbarSlot).
+type equipEcho struct {
+	slot int
+	at   time.Time
+}
+
+// equipEchoTTL is how long we wait for the client to echo a slot switch we made.
+const equipEchoTTL = time.Second
+
+// expectEquipEcho records that we selected slot on the client; it answers with its own MobEquipment.
+func (s *Self) expectEquipEcho(slot int) {
+	s.equipEchoes = append(s.equipEchoes, equipEcho{slot: slot, at: time.Now()})
+	if len(s.equipEchoes) > 8 {
+		s.equipEchoes = s.equipEchoes[1:]
+	}
+}
+
+// takeEquipEcho reports whether a client slot pick is the echo of our oldest pending switch
+// (echoes arrive in order), consuming it. Anything else is the player picking a slot.
+func (s *Self) takeEquipEcho(slot int) bool {
+	now := time.Now()
+	for len(s.equipEchoes) > 0 && now.Sub(s.equipEchoes[0].at) > equipEchoTTL {
+		s.equipEchoes = s.equipEchoes[1:]
+	}
+	if len(s.equipEchoes) == 0 || s.equipEchoes[0].slot != slot {
+		return false
+	}
+	s.equipEchoes = s.equipEchoes[1:]
+	return true
+}
+
+// isOwnEquipEcho reports whether pk is the client echoing a slot switch a module made. The server
+// already has that switch, and a late echo would undo a newer one (and look like a manual pick to
+// every module), so it is swallowed.
+func (w *World) isOwnEquipEcho(pk packet.Packet) bool {
+	eq, ok := pk.(*packet.MobEquipment)
+	return ok && eq.EntityRuntimeID == w.Self.RuntimeID && eq.WindowID == protocol.WindowIDInventory &&
+		w.Self.takeEquipEcho(int(eq.HotBarSlot))
 }
 
 func (s *Self) setSlotBorrow(owner slotBorrow, on bool) {
@@ -223,6 +265,7 @@ func (s *Self) clearModuleClaims() {
 	s.toolJobs = 0
 	s.hasSyntheticBreak = false
 	s.syntheticBreakTick = 0
+	s.equipEchoes = nil
 }
 
 // Feet returns the feet position.

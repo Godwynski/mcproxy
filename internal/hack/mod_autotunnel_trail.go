@@ -8,6 +8,8 @@ import (
 
 	"mcproxy/internal/fsutil"
 	"mcproxy/internal/miner"
+
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
 const tunnelTrailSaveSteps = 16 // save the way out at least every this many new tunnel cells
@@ -57,8 +59,8 @@ func (m *AutoTunnel) startTrail(w *World, origin miner.Pos) {
 	m.saveTrail()
 }
 
-// pushTrail records the player's cell. Coming back onto an earlier cell cuts the loop off, so the
-// path home never wanders through detours.
+// pushTrail records a cell the player arrived in. Coming back onto an earlier cell cuts the loop off,
+// so the path home never wanders through detours.
 func (m *AutoTunnel) pushTrail(p miner.Pos) {
 	m.markWalked(p)
 	n := len(m.trail)
@@ -105,7 +107,7 @@ func (m *AutoTunnel) saveTrail() {
 	m.trailUnsaved = 0
 }
 
-// startHome walks back to the start of the saved tunnel without digging.
+// startHome walks back to the start of the saved tunnel (see stepHome for what it may dig).
 func (m *AutoTunnel) startHome(ctx Ctx, w *World) error {
 	if m.Enabled() && m.state != tunnelStateHalted {
 		return ctx.Say("AutoTunnel: stop the current run first (.autotunnel stop).")
@@ -132,25 +134,9 @@ func (m *AutoTunnel) startHome(ctx Ctx, w *World) error {
 	if i == 0 {
 		return ctx.Say("AutoTunnel: you are already at the start of the saved tunnel.")
 	}
-	route := make([]tunnelStep, 0, i)
-	for j := i - 1; j >= 0; j-- {
-		prev, p := f.Path[j+1], f.Path[j]
-		route = append(route, tunnelStep{Feet: p, Dir: miner.Pos{X: p.X - prev.X, Z: p.Z - prev.Z}})
-	}
-	m.breaker.reset()
-	m.bridge = tunnelBridgeState{restore: -1}
-	m.seal = minerSeal{}
-	m.drop = tunnelDropState{}
-	m.debrisMode = false
-	m.hasGoal = false
-	m.trail, m.trailDim = f.Path[:i+1], f.Dimension
-	m.route = route
-	m.walking = false
-	m.state = tunnelStateHome
-	m.haltReason = ""
-	m.statusNote = fmt.Sprintf("going home (%d steps)", len(route))
-	m.lastProgressTick = m.tickCount
-	m.lastHP, m.hasLastHP = w.Self.Health, true
+	m.trailDim = f.Dimension
+	m.enterHome(w, f.Path[:i+1])
+	m.autoHome = false
 	if m.pup == nil {
 		m.pup = newPuppet()
 	} else if m.pup.engaged {
@@ -158,11 +144,58 @@ func (m *AutoTunnel) startHome(ctx Ctx, w *World) error {
 	}
 	m.setEnabled(true)
 	m.syncWorldState(w)
-	return ctx.Say(fmt.Sprintf("AutoTunnel: walking home through the saved tunnel (%d steps).", len(route)))
+	return ctx.Say(fmt.Sprintf("AutoTunnel: walking home through the saved tunnel (%d steps).", len(m.route)))
 }
 
-// stepHome walks the saved path back. It never digs: anything in the way stops it.
-func (m *AutoTunnel) stepHome(ctx Ctx, w *World, feet miner.Pos) {
+// walkHome ends a running debris run and walks back out through the tunnel dug so far.
+func (m *AutoTunnel) walkHome(ctx Ctx, w *World, why string) {
+	m.pushTrail(selfFeetPos(w))
+	m.enterHome(w, m.trail)
+	m.autoHome = true
+	m.saveTrail()
+	m.syncWorldState(w)
+	if ctx != nil {
+		_ = ctx.Say(fmt.Sprintf("§eAutoTunnel:§r %s: stopped mining (%d Ancient Debris), walking home through the tunnel (%d steps).",
+			why, m.debrisMined, len(m.route)))
+	}
+}
+
+// enterHome turns the way out (tunnel start .. player) into a route back to its start.
+func (m *AutoTunnel) enterHome(w *World, path []miner.Pos) {
+	route := make([]tunnelStep, 0, len(path))
+	for j := len(path) - 2; j >= 0; j-- {
+		prev, p := path[j+1], path[j]
+		kind := miner.Flat
+		if p.Y > prev.Y {
+			kind = miner.Up
+		} else if p.Y < prev.Y {
+			kind = miner.Down
+		}
+		route = append(route, tunnelStep{Feet: p, Dir: miner.Pos{X: p.X - prev.X, Z: p.Z - prev.Z}, Kind: kind})
+	}
+	m.breaker.reset()
+	m.bridge = tunnelBridgeState{restore: -1}
+	m.seal = minerSeal{}
+	m.drop = tunnelDropState{}
+	m.debrisMode = false
+	m.hasGoal = false
+	m.trail = path
+	m.route = route
+	m.walking = false
+	m.state = tunnelStateHome
+	m.haltReason = ""
+	m.statusNote = fmt.Sprintf("going home (%d steps)", len(route))
+	m.lastProgressTick = m.tickCount
+	m.lastHP, m.hasLastHP = w.Self.Health, true
+}
+
+// stepHome walks the saved path back. Only a block that fell or was placed into the way is dug out
+// (with the pickaxe reserve); lava, a missing floor or anything unsafe stops it.
+func (m *AutoTunnel) stepHome(ctx Ctx, w *World, p *packet.PlayerAuthInput, feet miner.Pos) {
+	if m.breaker.active {
+		m.stepActiveBreak(ctx, w, p)
+		return
+	}
 	for len(m.route) > 0 && feet == m.route[0].Feet {
 		m.lastDir = m.route[0].Dir
 		m.route = m.route[1:]
@@ -174,11 +207,23 @@ func (m *AutoTunnel) stepHome(ctx Ctx, w *World, feet miner.Pos) {
 		return
 	}
 	next := m.route[0].Feet
-	if !adjacentHorizontal(feet, next) {
+	if m.walking && m.route[0].midStep(feet) {
+		return
+	}
+	if abs32(feet.X-next.X)+abs32(feet.Z-next.Z) != 1 || abs32(feet.Y-next.Y) > 1 {
 		m.halt(ctx, w, fmt.Sprintf("way home has a gap at (%d,%d,%d)", next.X, next.Y, next.Z), true)
 		return
 	}
-	if reason := homeStepBlocked(w, next); reason != "" {
+	cells := homeStepCells(feet, next)
+	if reason := homeStepBlocked(w, next, cells); reason != "" {
+		if dig, name, ok := m.homeDig(w, cells); ok {
+			m.walking = false
+			m.lastProgressTick = m.tickCount
+			m.statusNote = fmt.Sprintf("digging out the way home at (%d,%d,%d)", dig.X, dig.Y, dig.Z)
+			m.startBreakCell(ctx, w, p, dig, name)
+			m.syncWorldState(w)
+			return
+		}
 		m.halt(ctx, w, "way home blocked: "+reason, true)
 		return
 	}
@@ -187,8 +232,40 @@ func (m *AutoTunnel) stepHome(ctx Ctx, w *World, feet miner.Pos) {
 	m.syncWorldState(w)
 }
 
-func homeStepBlocked(w *World, p miner.Pos) string {
-	for _, c := range [2]miner.Pos{p, tunnelAbove(p, 1)} {
+// homeStepCells lists, top first, the cells a step home moves through: the next body, plus the head
+// room to jump up from feet or to walk over the drop down to next.
+func homeStepCells(feet, next miner.Pos) []miner.Pos {
+	cells := []miner.Pos{tunnelAbove(next, 1), next}
+	switch {
+	case next.Y > feet.Y:
+		cells = append([]miner.Pos{tunnelAbove(feet, 2)}, cells...)
+	case next.Y < feet.Y:
+		cells = append([]miner.Pos{tunnelAbove(next, 2)}, cells...)
+	}
+	return cells
+}
+
+// homeDig returns the top blocked cell of the next home step when it is a plain breakable block that
+// can be dug safely (no lava or water next to it, nothing falling on it) with the pickaxe reserve.
+func (m *AutoTunnel) homeDig(w *World, cells []miner.Pos) (miner.Pos, string, bool) {
+	for _, c := range cells {
+		name, ok := w.Block(c.X, c.Y, c.Z)
+		if ok && tunnelClear(miner.Classify(name)) {
+			continue
+		}
+		if !ok || !tunnelBreakable(miner.Classify(name)) || m.checkDigSafety(w, c) != "" {
+			return miner.Pos{}, "", false
+		}
+		if _, why := tunnelToolFor(w, name, tunnelHomePickReserve); why != "" {
+			return miner.Pos{}, "", false
+		}
+		return c, name, true
+	}
+	return miner.Pos{}, "", false
+}
+
+func homeStepBlocked(w *World, p miner.Pos, cells []miner.Pos) string {
+	for _, c := range cells {
 		name, ok := w.Block(c.X, c.Y, c.Z)
 		if !ok {
 			return fmt.Sprintf("unloaded at (%d,%d,%d)", c.X, c.Y, c.Z)

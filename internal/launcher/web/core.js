@@ -239,8 +239,8 @@ const SUBCOMMANDS = {
     { sub: "list", hint: "List friends" },
   ],
   ".autotunnel": [
-    { sub: "start", hint: "Start tunneling ([regular|debris] [facing|north|south|east|west] [length])" },
-    { sub: "home", hint: "Walk back to the start of the saved tunnel" },
+    { sub: "start", hint: "Start tunneling ([regular|debris] [facing|north|south|east|west, regular only] [length])" },
+    { sub: "home", hint: "Walk back to the start of the saved tunnel (digs out only fallen blocks)" },
     { sub: "drop", hint: "Drop junk or specific items/slots (junk|<item>|<slot>)" },
     { sub: "stop", hint: "Stop auto-tunneling" },
     { sub: "status", hint: "Show tunnel status" },
@@ -906,7 +906,7 @@ const JOBS = [
   { id: "miner", label: "Diamond Miner", stop: ".miner stop", module: "diamondminer", panel: true },
   { id: "area", label: "Area Mine", stop: ".miner area stop", panel: true },
   { id: "place", label: "Auto Place", stop: ".place stop", module: "autoplacer", panel: true },
-  { id: "tunnel", label: "Tunnel", stop: ".autotunnel stop", module: "autotunnel", panel: true },
+  { id: "tunnel", label: "Ancient Debris / Tunnel", stop: ".autotunnel stop", module: "autotunnel", panel: true },
   { id: "surface", label: "Surface", stop: ".surface stop", module: "surface", panel: true },
   { id: "build", label: "AutoBuild", stop: ".build stop", module: "autobuilder", panel: true },
   { id: "move", label: "Move", stop: ".goto stop", panel: true },
@@ -959,7 +959,7 @@ function jobStartCommand(id, hacks) {
     case "tunnel": {
       const t = set("autotunnel");
       const len = Math.max(0, Math.floor(Number(t.length) || 0));
-      return `.autotunnel start ${t.mode === "debris" ? "debris" : "regular"} ${t.direction || "facing"} ${len}`;
+      return t.mode === "debris" ? `.autotunnel start debris ${len}` : `.autotunnel start regular ${t.direction || "facing"} ${len}`;
     }
     case "surface": return ".surface";
     case "build": return ".build start";

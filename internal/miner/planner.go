@@ -8,12 +8,13 @@ type Options struct {
 	AllowStepUp                              bool
 	MinY, MaxY                               int32
 	WalkTicks                                int
-	HeuristicWeight     float64 // Zero uses 1.0. Values above 1 trade optimality for search speed.
-	HorizontalHeuristic bool    // Use only horizontal travel cost as a benchmark baseline.
-	Unsafe              bool         // Permit digging next to fluids, under falling blocks, and along unknown edges.
-	CoveredTunnel       bool         // Only allow enclosed 1x2 tunnel cells (solid floor, ceiling, walls; never enter caves).
-	Walked              map[Pos]bool // Previously walked tunnel body cells allowed as walls/ceiling in CoveredTunnel mode.
-	ReachBelow          int32        // Extra cells below each target ore to treat as reachable standing goals (e.g. 4 for ceiling blocks).
+	HeuristicWeight                          float64             // Zero uses 1.0. Values above 1 trade optimality for search speed.
+	HorizontalHeuristic                      bool                // Use only horizontal travel cost as a benchmark baseline.
+	Unsafe                                   bool                // Permit digging next to fluids, under falling blocks, and along unknown edges.
+	CoveredTunnel                            bool                // Only allow enclosed 1x2 tunnel cells (solid floor, ceiling, walls; never enter caves).
+	Walked                                   map[Pos]bool        // Previously walked tunnel body cells allowed as walls/ceiling in CoveredTunnel mode.
+	ReachBelow                               int32               // Extra cells below each target ore to treat as reachable standing goals (e.g. 4 for ceiling blocks).
+	Blocked                                  func(feet Pos) bool // Feet cells a route must never stand in (e.g. a soul sand floor, lava all around).
 }
 
 func DefaultOptions() Options {
@@ -306,6 +307,9 @@ func goalBounds(g *pathGrid, goals map[Pos]Pos, o Options) []goalBound {
 	bounds := make([]goalBound, 0, len(goals))
 nextGoal:
 	for feet, target := range goals {
+		if o.Blocked != nil && o.Blocked(feet) {
+			continue
+		}
 		if !supportsAt(g.Grid, feet.above(-1), o.Unsafe) {
 			g.blockedByUnknown = g.blockedByUnknown || g.Grid.Class(feet.above(-1)) == Unknown
 			continue
@@ -381,8 +385,19 @@ func estimate(p Pos, e edge, goals []goalBound, dug map[uint64]struct{}, o Optio
 	return best * o.HeuristicWeight
 }
 
+// CheckStep re-checks one planned step against the terrain as it is now and returns the blocks it
+// still has to dig, top first.
+func CheckStep(g Grid, from Pos, s Step, o Options) ([]Pos, bool) {
+	view := pathGrid{Grid: g, dug: make(map[uint64]struct{}), neighbors: make(map[uint64]neighborSafety)}
+	e, _, ok := move(&view, from, s.Feet, s.Kind, o)
+	return append([]Pos(nil), e.dig[:e.n]...), ok
+}
+
 func move(g *pathGrid, from, to Pos, kind StepKind, o Options) (edge, int, bool) {
 	e := edge{kind: kind}
+	if o.Blocked != nil && o.Blocked(to) {
+		return e, 0, false
+	}
 	if !supportsAt(g, to.above(-1), o.Unsafe) {
 		g.blockedByUnknown = g.blockedByUnknown || g.Class(to.above(-1)) == Unknown
 		return e, 0, false

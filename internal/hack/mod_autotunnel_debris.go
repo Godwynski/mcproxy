@@ -16,27 +16,54 @@ import (
 )
 
 const (
-	coveredDebrisRadius   = 24   // blocks around the player searched for debris the proxy already knows of
-	debrisMaxRouteNodes   = 4096 // route search cap toward debris
-	debrisRetryTicks      = 600  // an unreachable debris is tried again after 30 s
-	debrisPlugMaxLava     = 3    // more lava than this near a debris: skip it instead of plugging
+	debrisColumnMax       = 5   // debris up to this far above the feet is dug out from below (4.5-block reach)
+	tunnelHomePickReserve = 2   // the walk home may dig with the pickaxe reserve, but never breaks the pickaxe
+	debrisRetryTicks      = 600 // an unreachable debris is tried again after 30 s
+	debrisPlugMaxLava     = 3   // more lava than this near a debris: skip it instead of plugging
 	debrisPlugRadius      = 3
 	tunnelLavaCrowdRadius = 4
 	tunnelLavaCrowdMax    = 6 // more lava than this around a step: the area is too risky
 	tunnelLavaOverhead    = 5 // no lava this many blocks above the head (never right under a lava pool)
 	tunnelDropRetryTicks  = 100
+	debrisConfirmTicks    = 16  // 0.8s wait for server UpdateBlock confirming Ancient Debris broke
+	debrisConfirmMaxRetry = 3   // re-mine Ancient Debris if server rejected the break
+	debrisNoDropTicks     = 40  // 2.0s with no Ancient Debris item in sight: the break dropped nothing
+	debrisForceDropTicks  = 40  // 2.0s still on the ground: our inventory view may be stale, throw junk
+	debrisPickupMaxTicks  = 200 // 10s still on the ground (or not back in place): halt, never leave it
+	debrisWiggleTicks     = 30  // 1.5s not picked up yet: circle around the spot
+	debrisWiggleEvery     = 5   // ticks per circling point
+	debrisItemRadius      = 4   // dropped item counts as ours this close to the broken block
 )
+
+type tunnelDebrisConfirm struct {
+	active      bool
+	pos         miner.Pos
+	shell       bool
+	waitTicks   int
+	retries     int
+	startPicked int
+}
+
+// tunnelDebrisPickup holds the tunnel until the dropped Ancient Debris is in our inventory. Only a
+// TakeItemActor to us counts: pickups send no InventorySlot, so the inventory count can't be trusted.
+type tunnelDebrisPickup struct {
+	active      bool
+	pos         miner.Pos // the broken block
+	home        miner.Pos // feet cell when it broke; we come back here before tunneling on
+	startPicked int
+	waitTicks   int
+	seen        bool // the item entity showed up near pos
+	done        bool // picked up, or gone / never dropped
+	dropped     bool // already threw junk once to make room
+}
 
 // tunnelJunk is what fills the inventory while tunneling in the Nether and may be thrown away.
 var tunnelJunk = setOf("netherrack", "blackstone", "basalt", "smooth_basalt", "soul_soil", "soul_sand", "gravel")
 
-// tunnelBlock reads the world, except that lava approved for plugging reads as the netherrack it
-// becomes before the block next to it is broken (see plugNextTo).
+// tunnelBlock reads the world, except that lava approved for plugging reads as a wall that is never
+// dug: it is filled before the block next to it is broken (see plugNextTo).
 func (m *AutoTunnel) tunnelBlock(w *World, p miner.Pos) (string, bool) {
-	if _, ok := m.plugOK[p]; ok {
-		return "minecraft:netherrack", true
-	}
-	return w.Block(p.X, p.Y, p.Z)
+	return m.overlay(m.liveBlock(w))(p.X, p.Y, p.Z)
 }
 
 // coveredTunnelShell requires a solid ceiling, floor and walls around the two
@@ -89,19 +116,19 @@ func lavaTouches(w *World, pos miner.Pos) bool {
 	return false
 }
 
-// indexLava lists the lava around center once, so a route search does not rescan it for every step.
-func (m *AutoTunnel) indexLava(w *World, center miner.Pos, r int32) {
-	m.lavaIdx = m.lavaIdx[:0]
-	for x := center.X - r; x <= center.X+r; x++ {
-		for z := center.Z - r; z <= center.Z+r; z++ {
-			for y := center.Y - 2; y <= center.Y+tunnelLavaOverhead+1; y++ {
-				if name, ok := w.Block(x, y, z); ok && isLava(name) {
-					m.lavaIdx = append(m.lavaIdx, miner.Pos{X: x, Y: y, Z: z})
+// countLava counts indexed lava not approved for plugging within r blocks sideways and dyMin..dyMax of p.
+func countLava(idx map[[2]int32][]int32, plug map[miner.Pos]miner.Pos, p miner.Pos, r, dyMin, dyMax int32) int {
+	n := 0
+	for x := p.X - r; x <= p.X+r; x++ {
+		for z := p.Z - r; z <= p.Z+r; z++ {
+			for _, y := range idx[[2]int32{x, z}] {
+				if _, ok := plug[miner.Pos{X: x, Y: y, Z: z}]; !ok && y >= p.Y+dyMin && y <= p.Y+dyMax {
+					n++
 				}
 			}
 		}
 	}
-	m.lavaIdxOn = true
+	return n
 }
 
 // lavaAround counts lava not approved for plugging within r blocks sideways and dyMin..dyMax of p.
@@ -113,12 +140,7 @@ func (m *AutoTunnel) lavaAround(w *World, p miner.Pos, r, dyMin, dyMax int32) in
 		}
 	}
 	if m.lavaIdxOn {
-		for _, l := range m.lavaIdx {
-			if abs32(l.X-p.X) <= r && abs32(l.Z-p.Z) <= r && l.Y >= p.Y+dyMin && l.Y <= p.Y+dyMax {
-				count(l)
-			}
-		}
-		return n
+		return countLava(m.lavaIdx, m.plugOK, p, r, dyMin, dyMax)
 	}
 	for x := p.X - r; x <= p.X+r; x++ {
 		for z := p.Z - r; z <= p.Z+r; z++ {
@@ -132,17 +154,313 @@ func (m *AutoTunnel) lavaAround(w *World, p miner.Pos, r, dyMin, dyMax int32) in
 	return n
 }
 
-func debrisAt(w *World, feet miner.Pos) bool {
-	for _, y := range []int32{feet.Y, feet.Y + 1} {
-		if name, ok := w.Block(feet.X, y, feet.Z); ok && strings.TrimPrefix(name, "minecraft:") == "ancient_debris" {
-			return true
+func isAncientDebris(w *World, p miner.Pos) bool {
+	name, ok := w.Block(p.X, p.Y, p.Z)
+	return ok && strings.TrimPrefix(name, "minecraft:") == "ancient_debris"
+}
+
+// shellDigSafe reports whether pos, a block around our body or in the column above our head, can be
+// opened without exposing lava, a cave, a falling block or an unsupported pit: every neighbour must be
+// solid except our own tunnel (body, the cell behind us, walked cells, the column cell under it).
+func (m *AutoTunnel) shellDigSafe(w *World, feet, back, pos miner.Pos) bool {
+	if lavaTouches(w, pos) || m.checkDigSafety(w, pos) != "" {
+		return false
+	}
+	inColumn := pos.X == feet.X && pos.Z == feet.Z && pos.Y > feet.Y+1
+	allowedOpen := [4]miner.Pos{feet, tunnelAbove(feet, 1), back, tunnelAbove(back, 1)}
+	for _, d := range [6]miner.Pos{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}, {Y: 1}, {Y: -1}} {
+		nb := tunnelAdd(pos, d)
+		if slices.Contains(allowedOpen[:], nb) || m.walked[nb] || (inColumn && d.Y == -1) {
+			continue
+		}
+		name, ok := w.Block(nb.X, nb.Y, nb.Z)
+		if !ok || !tunnelSupports(miner.Classify(name)) {
+			return false
 		}
 	}
+	return true
+}
+
+// columnDig returns the next block to dig in the column above our head (feet+2 .. feet+debrisColumnMax)
+// toward the lowest Ancient Debris in it, provided every block up to that debris can be opened safely.
+func (m *AutoTunnel) columnDig(w *World, feet, back miner.Pos) (miner.Pos, bool) {
+	top := int32(0)
+	for dy := int32(2); dy <= debrisColumnMax && top == 0; dy++ {
+		if isAncientDebris(w, tunnelAbove(feet, dy)) {
+			top = dy
+		}
+	}
+	if top == 0 {
+		return miner.Pos{}, false
+	}
+	var dig miner.Pos
+	found := false
+	for dy := int32(2); dy <= top; dy++ {
+		p := tunnelAbove(feet, dy)
+		if name, ok := w.Block(p.X, p.Y, p.Z); ok && tunnelClear(miner.Classify(name)) {
+			continue // already dug out
+		}
+		if !m.shellDigSafe(w, feet, back, p) {
+			return miner.Pos{}, false
+		}
+		if !found {
+			dig, found = p, true
+		}
+	}
+	return dig, found
+}
+
+// tryDigShellDebris mines safe Ancient Debris around the body: the floor right behind us (back-1, so we
+// stand on solid ground while mining it), side walls, and the column above our head (ceiling first,
+// netherrack under higher debris dug out so the drop falls to our feet).
+func (m *AutoTunnel) tryDigShellDebris(ctx Ctx, w *World, p *packet.PlayerAuthInput, feet miner.Pos) bool {
+	back := feet
+	if m.lastDir != (miner.Pos{}) {
+		back = tunnelAdd(feet, miner.Pos{X: -m.lastDir.X, Z: -m.lastDir.Z})
+	}
+	candidates := make([]miner.Pos, 0, 9)
+	// 1. Floor behind us (we already stepped off it, so mining it never drops us; the cell must be open,
+	// or the drop would be sealed in).
+	if back != feet && minerCellClear(w, back) {
+		candidates = append(candidates, tunnelAbove(back, -1))
+	}
+	// 2. Side walls at feet & head height (skip the next route step's body cells).
+	var nextFeet, nextHead miner.Pos
+	if len(m.route) > 0 {
+		nextFeet = m.route[0].Feet
+		nextHead = tunnelAbove(nextFeet, 1)
+	}
+	for _, d := range [4]miner.Pos{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}} {
+		side := tunnelAdd(feet, d)
+		if side != nextFeet && side != back {
+			candidates = append(candidates, tunnelAbove(side, 1), side)
+		}
+	}
+	dig, found := miner.Pos{}, false
+	for _, pos := range candidates {
+		if pos != nextFeet && pos != nextHead && isAncientDebris(w, pos) && m.shellDigSafe(w, feet, back, pos) {
+			dig, found = pos, true
+			break
+		}
+	}
+	if !found {
+		dig, found = m.columnDig(w, feet, back)
+	}
+	if !found || blockCenterDist(p.Position, protocol.BlockPos{dig.X, dig.Y, dig.Z}) > maxBlockReach {
+		return false
+	}
+	name, _ := w.Block(dig.X, dig.Y, dig.Z)
+	m.walking = false
+	m.shellDebris = true
+	m.statusNote = fmt.Sprintf("digging to Ancient Debris at (%d,%d,%d)", dig.X, dig.Y, dig.Z)
+	m.startBreakCell(ctx, w, p, dig, name)
+	m.syncWorldState(w)
+	return true
+}
+
+// stepDebrisConfirm waits for server UpdateBlock confirming an Ancient Debris break landed, retrying
+// up to debrisConfirmMaxRetry times if the block is still there.
+func (m *AutoTunnel) stepDebrisConfirm(ctx Ctx, w *World, p *packet.PlayerAuthInput) bool {
+	if !m.debrisConfirm.active {
+		return false
+	}
+	m.walking = false
+	m.lastProgressTick = m.tickCount
+	dc := &m.debrisConfirm
+	name, ok := w.Block(dc.pos.X, dc.pos.Y, dc.pos.Z)
+	cls := miner.Classify(name)
+	if ok && tunnelClear(cls) {
+		pos, startPick := dc.pos, dc.startPicked
+		m.debrisConfirm = tunnelDebrisConfirm{}
+		m.beginDebrisPickup(ctx, w, pos, startPick)
+		m.syncWorldState(w)
+		return true
+	}
+	dc.waitTicks++
+	if dc.waitTicks < debrisConfirmTicks {
+		m.syncWorldState(w)
+		return true
+	}
+	if ok && strings.TrimPrefix(name, "minecraft:") == "ancient_debris" && dc.retries < debrisConfirmMaxRetry {
+		dc.retries++
+		dc.active = false
+		dc.waitTicks = 0
+		m.shellDebris = dc.shell
+		m.startBreakCell(ctx, w, p, dc.pos, name)
+		m.syncWorldState(w)
+		return true
+	}
+	m.debrisConfirm = tunnelDebrisConfirm{}
 	return false
 }
 
-// debrisPlugs decides whether the debris at feet cell g may be mined. A little still lava right
-// beside it is plugged with a block first; anything more, or any lava above it, skips the debris.
+// beginDebrisPickup counts a confirmed Ancient Debris break and holds the tunnel until it is picked up.
+func (m *AutoTunnel) beginDebrisPickup(ctx Ctx, w *World, pos miner.Pos, startPicked int) {
+	m.debrisMined++
+	home := selfFeetPos(w)
+	// Debris dug as part of the next route step: that step is open now, so wait in it.
+	if len(m.route) > 0 && m.route[0].Planned && (pos == m.route[0].Feet || pos == tunnelAbove(m.route[0].Feet, 1)) {
+		home = m.route[0].Feet
+	}
+	m.debrisPickup = tunnelDebrisPickup{active: true, pos: pos, home: home, startPicked: startPicked}
+	slog.Info("autotunnel: Ancient Debris mined", "debris", pos, "run_total", m.debrisMined)
+	m.statusNote = fmt.Sprintf("picking up Ancient Debris (%d mined)", m.debrisMined)
+	if ctx != nil {
+		_ = ctx.Say(fmt.Sprintf("§dAutoTunnel:§r Ancient Debris mined at (%d, %d, %d), %d this run.", pos.X, pos.Y, pos.Z, m.debrisMined))
+	}
+}
+
+// debrisItem returns the dropped Ancient Debris item nearest the broken block at pos. Other items
+// (junk we threw behind us, netherrack drops) are ignored so we never walk off after them.
+func debrisItem(w *World, pos miner.Pos) (*Entity, bool) {
+	c := mgl32.Vec3{float32(pos.X) + 0.5, float32(pos.Y) + 0.5, float32(pos.Z) + 0.5}
+	var best *Entity
+	bestDist := float32(debrisItemRadius)
+	for _, e := range w.Entities {
+		if !e.IsItem() || e.ItemName != "minecraft:ancient_debris" {
+			continue
+		}
+		d := e.Pos.Sub(c)
+		if d[1] < 0 { // a drop from the column above our head falls down it to our feet
+			d[1] = min(0, d[1]+debrisColumnMax)
+		}
+		if l := d.Len(); l < bestDist {
+			best, bestDist = e, l
+		}
+	}
+	return best, best != nil
+}
+
+// debrisStandable reports whether we may step from feet into the next-door cell to pick up an item
+// resting there: same level, one down (a floor hole; we jump back out) or one up (we jump in).
+func debrisStandable(w *World, feet, cell miner.Pos) bool {
+	if abs32(cell.X-feet.X)+abs32(cell.Z-feet.Z) != 1 || abs32(cell.Y-feet.Y) > 1 {
+		return false
+	}
+	if name, ok := w.Block(cell.X, cell.Y-1, cell.Z); !ok || !tunnelSupports(miner.Classify(name)) {
+		return false
+	}
+	open := func(x, y, z int32) bool {
+		name, ok := w.Block(x, y, z)
+		return ok && tunnelClear(miner.Classify(name)) && !isLava(name)
+	}
+	for y := cell.Y; y <= max(feet.Y, cell.Y)+1; y++ {
+		if !open(cell.X, y, cell.Z) {
+			return false
+		}
+	}
+	return cell.Y <= feet.Y || open(feet.X, feet.Y+2, feet.Z) // room to jump
+}
+
+// wiggle circles around t inside the cell once the item has waited debrisWiggleTicks, so a drop at an
+// odd spot (a corner, a ledge) still ends up inside the pickup range.
+func (dp tunnelDebrisPickup) wiggle(t mgl32.Vec2, cell miner.Pos, reach float32) mgl32.Vec2 {
+	if dp.done || dp.waitTicks < debrisWiggleTicks {
+		return t
+	}
+	o := [4]mgl32.Vec2{{0.3, 0}, {0, 0.3}, {-0.3, 0}, {0, -0.3}}[(dp.waitTicks/debrisWiggleEvery)%4]
+	cx, cz := float32(cell.X)+0.5, float32(cell.Z)+0.5
+	return mgl32.Vec2{max(cx-reach, min(cx+reach, t[0]+o[0])), max(cz-reach, min(cz+reach, t[1]+o[1]))}
+}
+
+// debrisPickupGoal walks onto the dropped Ancient Debris (or the broken block) when it is safe to
+// step there, else leans to the edge of our cell so the item is inside the pickup range. Once it is
+// collected, it walks (and jumps) back to the cell we stood in when the debris broke.
+func (m *AutoTunnel) debrisPickupGoal(w *World) (puppetGoal, bool) {
+	if !m.debrisPickup.active || w == nil {
+		return puppetGoal{}, false
+	}
+	dp := m.debrisPickup
+	if dp.done {
+		home := mgl32.Vec2{float32(dp.home.X) + 0.5, float32(dp.home.Z) + 0.5}
+		return puppetGoal{active: true, target: home, stop: true, jump: true}, true
+	}
+	tx, tz, ty := float32(dp.pos.X)+0.5, float32(dp.pos.Z)+0.5, dp.pos.Y
+	if e, ok := debrisItem(w, dp.pos); ok {
+		tx, tz, ty = e.Pos[0], e.Pos[2], posFromVec3(e.Pos).Y
+	}
+	feet := selfFeetPos(w)
+	cell := miner.Pos{X: int32(math.Floor(float64(tx))), Y: ty, Z: int32(math.Floor(float64(tz)))}
+	if cell.X == feet.X && cell.Z == feet.Z {
+		return puppetGoal{active: true, target: dp.wiggle(mgl32.Vec2{tx, tz}, feet, 0.3), stop: true}, true
+	}
+	if debrisStandable(w, feet, cell) {
+		// The cell centre, not the item: an item at the edge of a floor hole would leave us standing on
+		// the rim above it, out of pickup range.
+		c := mgl32.Vec2{float32(cell.X) + 0.5, float32(cell.Z) + 0.5}
+		return puppetGoal{active: true, target: dp.wiggle(c, cell, 0.3), stop: true, jump: cell.Y > feet.Y}, true
+	}
+	// Cannot step there (head-height debris resting on a solid block, a 1-high side-wall pocket):
+	// lean to the closest edge of our cell so the item is within the ~1-block pickup range.
+	cx, cz := float32(feet.X)+0.5, float32(feet.Z)+0.5
+	dx := max(float32(-0.45), min(float32(0.45), tx-cx))
+	dz := max(float32(-0.45), min(float32(0.45), tz-cz))
+	return puppetGoal{active: true, target: dp.wiggle(mgl32.Vec2{cx + dx, cz + dz}, feet, 0.45), stop: true}, true
+}
+
+// stepDebrisPickup holds the tunnel until the dropped Ancient Debris is picked up (or is gone, or
+// never dropped) and we are back where we stood. If it stays on the ground it halts rather than
+// walking away from it.
+func (m *AutoTunnel) stepDebrisPickup(ctx Ctx, w *World) bool {
+	if !m.debrisPickup.active {
+		return false
+	}
+	m.walking = false
+	m.lastProgressTick = m.tickCount
+	dp := &m.debrisPickup
+	dp.waitTicks++
+	_, onGround := debrisItem(w, dp.pos)
+	if !dp.done {
+		dp.seen = dp.seen || onGround
+		switch {
+		case w.PickedUp["minecraft:ancient_debris"] > dp.startPicked:
+			dp.done = true
+			slog.Info("autotunnel: Ancient Debris picked up", "debris", dp.pos, "ticks", dp.waitTicks)
+		case dp.seen && !onGround: // despawned, burned, or another player took it
+			dp.done = true
+			slog.Info("autotunnel: Ancient Debris item gone without a pickup", "debris", dp.pos, "ticks", dp.waitTicks)
+		case !dp.seen && dp.waitTicks >= debrisNoDropTicks: // the break dropped nothing we can see
+			dp.done = true
+			slog.Info("autotunnel: Ancient Debris dropped no item", "debris", dp.pos)
+		}
+	}
+	if dp.done && selfFeetPos(w) == dp.home {
+		hole, home := dp.pos, dp.home
+		m.debrisPickup = tunnelDebrisPickup{}
+		// Floor debris left a hole in the tunnel floor: fill it back so the way home and later routes
+		// can walk over it.
+		if hole.Y == home.Y-1 && adjacentHorizontal(tunnelAbove(hole, 1), home) {
+			if name, ok := w.Block(hole.X, hole.Y, hole.Z); ok && tunnelClear(miner.Classify(name)) && !lavaTouches(w, hole) {
+				m.beginBridge(ctx, w, home, miner.Pos{X: hole.X - home.X, Z: hole.Z - home.Z}, hole)
+				return m.bridge.active
+			}
+		}
+		return false
+	}
+	if dp.waitTicks >= debrisPickupMaxTicks {
+		pos := dp.pos
+		why := "not picked up"
+		if dp.done {
+			why = "picked up, but could not get back into the tunnel"
+		}
+		m.halt(ctx, w, fmt.Sprintf("Ancient Debris at (%d,%d,%d) %s", pos.X, pos.Y, pos.Z, why), true)
+		return true
+	}
+	// No room for it: throw a junk stack once. FreeSlots can be stale (pickups send no InventorySlot),
+	// so also do it when the item has been sitting here a while.
+	if !dp.done && onGround && !dp.dropped && m.dropCooldown == 0 && !tunnelHasPartialStack(w, "ancient_debris") &&
+		(w.FreeSlots() == 0 || dp.waitTicks >= debrisForceDropTicks) {
+		if m.stepDrop(ctx, w) {
+			dp.dropped = true
+			return true
+		}
+	}
+	m.syncWorldState(w)
+	return true
+}
+
+// debrisPlugs decides whether the debris block g may be mined. A little still lava right beside it is
+// plugged with a block first; anything more, lava over or under it, or lava higher up skips the debris.
 func debrisPlugs(w *World, g miner.Pos) (plugs []miner.Pos, why string) {
 	count := 0
 	for x := g.X - debrisPlugRadius; x <= g.X+debrisPlugRadius; x++ {
@@ -152,8 +470,11 @@ func debrisPlugs(w *World, g miner.Pos) (plugs []miner.Pos, why string) {
 				if !ok || !isLava(name) {
 					continue
 				}
-				if y >= g.Y+2 {
+				if y >= g.Y+2 || (x == g.X && z == g.Z && y == g.Y+1) {
 					return nil, "lava above it"
+				}
+				if x == g.X && z == g.Z && y == g.Y-1 {
+					return nil, "lava under it"
 				}
 				if count++; count > debrisPlugMaxLava {
 					return nil, "too much lava around it"
@@ -167,47 +488,84 @@ func debrisPlugs(w *World, g miner.Pos) (plugs []miner.Pos, why string) {
 			}
 		}
 	}
-	if len(plugs) > 0 && tunnelBridgeSlot(w) < 0 {
-		return nil, "no block on the hotbar to block its lava"
+	if len(plugs) > 0 && tunnelAnyBridgeSlot(w) < 0 {
+		return nil, "no block in inventory to block its lava"
 	}
 	return plugs, ""
 }
 
-// coveredDebrisGoals lists the tunnel cells (at the tunnel's height) that hold Ancient Debris within
-// coveredDebrisRadius, and rebuilds the set of lava approved for plugging on the way to them.
-func (m *AutoTunnel) coveredDebrisGoals(ctx Ctx, w *World, start miner.Pos) map[miner.Pos]bool {
-	clear(m.plugOK)
-	var goals map[miner.Pos]bool
-	for dx := int32(-coveredDebrisRadius); dx <= coveredDebrisRadius; dx++ {
-		for dz := int32(-coveredDebrisRadius); dz <= coveredDebrisRadius; dz++ {
-			if dx == 0 && dz == 0 {
-				continue
-			}
-			feet := miner.Pos{X: start.X + dx, Y: start.Y, Z: start.Z + dz}
-			if m.length.Value > 0 && m.forwardOffset(feet) > m.length.Value {
-				continue
-			}
-			if until, skipped := m.debrisSkip[feet]; skipped && m.tickCount < until {
-				continue
-			}
-			if !debrisAt(w, feet) {
-				continue
-			}
-			plugs, why := debrisPlugs(w, feet)
-			if why != "" {
-				m.skipDebris(ctx, feet, why, true)
-				continue
-			}
-			for _, l := range plugs {
-				m.plugOK[l] = feet
-			}
-			if goals == nil {
-				goals = make(map[miner.Pos]bool)
-			}
-			goals[feet] = true
+// tunnelAnyBridgeSlot returns a hotbar slot (0..8) with a lava-plugging/bridging block if present,
+// otherwise the largest matching stack in main inventory (9..35), or -1 if none exists.
+func tunnelAnyBridgeSlot(w *World) int {
+	if s := tunnelBridgeSlot(w); s >= 0 {
+		return s
+	}
+	if w == nil {
+		return -1
+	}
+	best, bestN := -1, 0
+	for i := 9; i < min(36, len(w.Inventory)); i++ {
+		it := w.Inventory[i]
+		if it.Stack.Count > 0 && tunnelPlaceBlocks[strings.TrimPrefix(w.ItemName(it), "minecraft:")] && int(it.Stack.Count) > bestN {
+			best, bestN = i, int(it.Stack.Count)
 		}
 	}
-	return goals
+	return best
+}
+
+// stageBridgeToHotbar moves a lava-plugging/bridging block stack from main inventory into a hotbar slot.
+func (m *AutoTunnel) stageBridgeToHotbar(ctx Ctx, w *World, src int) bool {
+	dst, ok := minerHotbarDest(w)
+	if !ok || ctx == nil {
+		return false
+	}
+	srcItem, dstItem := w.Inventory[src], w.Inventory[dst]
+	if srcItem.Stack.Count == 0 {
+		return false
+	}
+	var act protocol.StackRequestAction
+	if dstItem.Stack.Count == 0 {
+		act = &protocol.PlaceStackRequestAction{
+			Count:       byte(srcItem.Stack.Count),
+			Source:      minerSlotInfo(src, srcItem),
+			Destination: minerSlotInfo(dst, dstItem),
+		}
+	} else {
+		act = &protocol.SwapStackRequestAction{
+			Source:      minerSlotInfo(src, srcItem),
+			Destination: minerSlotInfo(dst, dstItem),
+		}
+	}
+	reqID := w.Inv.NextRequestID()
+	m.stageBusy = true
+	m.walking = false
+	m.statusNote = "pulling blocks to hotbar"
+	w.Inventory[src], w.Inventory[dst] = dstItem, srcItem
+	_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(src), NewItem: dstItem})
+	_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(dst), NewItem: srcItem})
+
+	undo := func() {
+		w.Inventory[src], w.Inventory[dst] = srcItem, dstItem
+		_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(src), NewItem: srcItem})
+		_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(dst), NewItem: dstItem})
+		m.stageBusy = false
+		m.stageFails++
+	}
+	done := func(r protocol.ItemStackResponse) {
+		m.stageBusy = false
+		if r.Status != protocol.ItemStackResponseStatusOK {
+			undo()
+			return
+		}
+		w.applyStackSlots(ctx, r)
+		m.lastProgressTick = m.tickCount
+	}
+	req := protocol.ItemStackRequest{RequestID: reqID, Actions: []protocol.StackRequestAction{act}}
+	if err := w.Inv.Send(ctx, w.Self.RuntimeID, req, undo, done); err != nil {
+		undo()
+		return false
+	}
+	return true
 }
 
 // skipDebris stops heading for the debris at g: for good when why says it is unsafe, otherwise for a while.
@@ -220,6 +578,7 @@ func (m *AutoTunnel) skipDebris(ctx Ctx, g miner.Pos, why string, forever bool) 
 		return
 	}
 	m.debrisSkip[g] = math.MaxUint64
+	slog.Info("autotunnel: skipping Ancient Debris", "debris", g, "why", why)
 	if ctx != nil {
 		_ = ctx.Say(fmt.Sprintf("§eAutoTunnel:§r skipping Ancient Debris at (%d, %d, %d): %s.", g.X, g.Y, g.Z, why))
 	}
@@ -236,9 +595,9 @@ func (m *AutoTunnel) headFor(ctx Ctx, g miner.Pos, steps int) {
 	}
 }
 
-// plugNextTo returns approved lava beside the block about to be broken, which must be plugged first.
+// plugNextTo returns approved lava next to the block about to be broken, which must be plugged first.
 func (m *AutoTunnel) plugNextTo(w *World, dig miner.Pos) (miner.Pos, bool) {
-	for _, d := range [4]miner.Pos{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}} {
+	for _, d := range [6]miner.Pos{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}, {Y: 1}, {Y: -1}} {
 		nb := tunnelAdd(dig, d)
 		if _, ok := m.plugOK[nb]; !ok {
 			continue
@@ -260,6 +619,12 @@ func (m *AutoTunnel) beginPlug(ctx Ctx, w *World, through, lava miner.Pos) {
 		return
 	}
 	face, clicked := blockFaceForStep(lava.X-through.X, lava.Z-through.Z)
+	switch lava.Y - through.Y {
+	case 1:
+		face, clicked = 1, mgl32.Vec3{0.5, 1, 0.5}
+	case -1:
+		face, clicked = 0, mgl32.Vec3{0.5, 0, 0.5}
+	}
 	restore := -1
 	if w.Self.HeldSlot != slot {
 		restore = w.Self.HeldSlot
