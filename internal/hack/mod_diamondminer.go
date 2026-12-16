@@ -217,6 +217,7 @@ type DiamondMiner struct {
 	areaUnsafe      *BoolSetting
 	autoYield       *BoolSetting
 	autoResume      *BoolSetting
+	lookAtMining    *BoolSetting
 	moveMode        *EnumSetting // "packet": proxy-simulated movement; "keys": emulator WASD; "touch": joystick + turning
 	areaMode        *EnumSetting // "top", "side", "nearest", "bottom", "perimeter"
 	pauseNearPlayer *IntSetting
@@ -310,6 +311,7 @@ func NewDiamondMiner() *DiamondMiner {
 		areaUnsafe:      b.Bool("areaUnsafe", "Area Unsafe Mode", false),
 		autoYield:       b.Bool("autoYield", "Yield On Manual Move", false),
 		autoResume:      b.Bool("autoResume", "Auto Resume After Idle", false),
+		lookAtMining:    b.Bool("lookAtMining", "Look At Mining (Camera)", true),
 		moveMode:        b.Enum("move", "Movement", "packet", "packet", "keys", "touch"),
 		areaMode:        b.Enum("areaMode", "Area Method", "top", "top", "side", "nearest", "bottom", "perimeter"),
 		pauseNearPlayer: b.Int("pauseNearPlayer", "Pause Near Player (0=off)", 0, 0, 64),
@@ -493,7 +495,12 @@ func (m *DiamondMiner) halt(ctx Ctx, w *World, reason string) {
 	}
 }
 
+// minerShouldQuitReason reports whether Quit On Stop should disconnect for this halt: danger and
+// failures do; normal endings (finishing an area, user stop, death) do not.
 func minerShouldQuitReason(reason string) bool {
+	if strings.HasPrefix(reason, "area cleared") || strings.HasPrefix(reason, "area done") {
+		return false
+	}
 	switch reason {
 	case "", "stopped", "returned home", "respawned", "changed dimension", "player died":
 		return false
@@ -1029,6 +1036,7 @@ func (m *DiamondMiner) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (pack
 		g.look = protocol.Option(look)
 	}
 	m.avoidEndermanGaze(w, &g)
+	m.pup.camFollow = m.lookAtMining.Value
 	qp.Position = p.Position // client eye, for the sync distance
 	res := m.pup.apply(ctx, w, qp, g)
 	if m.sv.edgeCenterActive && miner.StandableWith(liveWorldGrid{w: w}, posFromVec3(m.pup.body.feet), m.isUnsafe()) {

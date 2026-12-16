@@ -400,3 +400,70 @@ func TestPuppetWalksAtTheServerMovementAttribute(t *testing.T) {
 		t.Fatalf("replay ended %v from the simulated position (mixed speeds not replayed)", d)
 	}
 }
+
+func TestPuppetCamFollowTurnsClientCameraSmoothlyToLookTarget(t *testing.T) {
+	blocks := blockSet{}.floor(-1, -5, 20, -2, 2)
+	w := blocks.world()
+	ctx := &fakeCtx{}
+	pp := newPuppet()
+	pp.engage(w, mgl32.Vec3{0.5, EyeHeight, 0.5}, 0)
+	pp.camFollow = true
+
+	// Block due east (+X, yaw -90) at eye height; the user's camera faces south (yaw 0).
+	g := puppetGoal{look: protocol.Option(mgl32.Vec3{3.5, EyeHeight, 0.5})}
+	clientYaw := float32(0)
+	var turns []*packet.MovePlayer
+	for tick := uint64(1); tick <= 10; tick++ {
+		ctx.toClient = nil
+		out := pp.apply(ctx, w, &packet.PlayerAuthInput{Position: pp.eye(), Yaw: clientYaw, Tick: tick}, g)
+		if !near(out.Yaw, -90, 0.5) {
+			t.Fatalf("tick %d: server yaw %v, want -90 (server snaps to the block)", tick, out.Yaw)
+		}
+		mp := sentTo[*packet.MovePlayer](ctx.toClient)
+		if len(mp) == 1 {
+			if d := yawAngleDiff(mp[0].Yaw, clientYaw); d > puppetCamTurnDeg+0.01 {
+				t.Fatalf("tick %d: camera jumped %v°, max %v", tick, d, puppetCamTurnDeg)
+			}
+			if mp[0].Mode != packet.MoveModeReset || mp[0].Position != pp.eye() {
+				t.Fatalf("turn packet %+v: want reset at the puppet's eye", mp[0])
+			}
+			clientYaw = mp[0].Yaw // the client adopts the turn
+			turns = append(turns, mp[0])
+		}
+	}
+	if len(turns) != 6 || !near(clientYaw, -90, 0.5) {
+		t.Fatalf("camera turns=%d final yaw %v, want 6 steps of 15° ending at -90", len(turns), clientYaw)
+	}
+	// Once aimed, no more turn packets.
+	ctx.toClient = nil
+	pp.apply(ctx, w, &packet.PlayerAuthInput{Position: pp.eye(), Yaw: clientYaw, Tick: 11}, g)
+	if n := len(sentTo[*packet.MovePlayer](ctx.toClient)); n != 0 {
+		t.Fatalf("aimed camera still sent %d turn packets", n)
+	}
+}
+
+func TestPuppetCamFollowOffLeavesClientCameraAlone(t *testing.T) {
+	blocks := blockSet{}.floor(-1, -5, 20, -2, 2)
+	w := blocks.world()
+	ctx := &fakeCtx{}
+	pp := newPuppet()
+	pp.engage(w, mgl32.Vec3{0.5, EyeHeight, 0.5}, 0)
+
+	g := puppetGoal{look: protocol.Option(mgl32.Vec3{3.5, EyeHeight, 0.5})}
+	for tick := uint64(1); tick <= 5; tick++ {
+		pp.apply(ctx, w, &packet.PlayerAuthInput{Position: pp.eye(), Yaw: 0, Tick: tick}, g)
+	}
+	if n := len(sentTo[*packet.MovePlayer](ctx.toClient)); n != 0 {
+		t.Fatalf("camFollow off sent %d camera turns", n)
+	}
+}
+
+func TestSignedYawDiffWrapsShortestWay(t *testing.T) {
+	for _, tc := range []struct{ a, b, want float32 }{
+		{-90, 0, -90}, {170, -170, -20}, {-170, 170, 20}, {0, 0, 0}, {540, 0, 180},
+	} {
+		if got := signedYawDiff(tc.a, tc.b); !near(got, tc.want, 1e-3) && !(near(tc.want, 180, 1e-3) && near(got, -180, 1e-3)) {
+			t.Fatalf("signedYawDiff(%v,%v)=%v want %v", tc.a, tc.b, got, tc.want)
+		}
+	}
+}

@@ -72,9 +72,10 @@ func TestPacketMinerTunnelsToOreWithoutEmulatorInput(t *testing.T) {
 	env := newPacketMinerEnv(t)
 	ore := miner.Pos{X: 0, Y: -58, Z: 6}
 	env.setBlock(ore, "minecraft:deepslate_diamond_ore")
+	_ = env.mod.lookAtMining.Set("false")
 	runPacketMiner(t, env, ore, 600, nil)
 
-	// The camera was never turned: no MovePlayer to the client while mining, only position syncs.
+	// Look At Mining off: the camera was never turned: no MovePlayer to the client while mining, only position syncs.
 	for _, mp := range sentTo[*packet.MovePlayer](env.ctx.toClient) {
 		t.Fatalf("camera-turning MovePlayer sent while packet-walking: %+v", mp)
 	}
@@ -196,5 +197,30 @@ func TestPacketMinerUsesPuppetGroundStateForBreakTimes(t *testing.T) {
 	grounded, _ := breakTicksFor(ref, "minecraft:deepslate", env.w.HeldItem())
 	if env.mod.breaker.ticksRemaining > grounded {
 		t.Fatalf("break takes %d ticks, want the grounded %d", env.mod.breaker.ticksRemaining, grounded)
+	}
+}
+
+func TestPacketMinerLookAtMiningTurnsCameraTowardBlocks(t *testing.T) {
+	env := newPacketMinerEnv(t)
+	ore := miner.Pos{X: 0, Y: -58, Z: 6}
+	env.setBlock(ore, "minecraft:deepslate_diamond_ore")
+	if !env.mod.lookAtMining.Value {
+		t.Fatal("Look At Mining should default on")
+	}
+	runPacketMiner(t, env, ore, 600, nil)
+
+	turns := sentTo[*packet.MovePlayer](env.ctx.toClient)
+	if len(turns) == 0 {
+		t.Fatal("Look At Mining on: camera never turned toward the mined blocks")
+	}
+	var prev *packet.MovePlayer
+	for _, mp := range turns {
+		if mp.Mode != packet.MoveModeReset {
+			t.Fatalf("camera turn mode %v, want reset", mp.Mode)
+		}
+		if prev != nil && mp.Tick == prev.Tick+1 && yawAngleDiff(mp.Yaw, prev.Yaw) > puppetCamTurnDeg+0.01 {
+			t.Fatalf("camera snapped %v° in one tick", yawAngleDiff(mp.Yaw, prev.Yaw))
+		}
+		prev = mp
 	}
 }

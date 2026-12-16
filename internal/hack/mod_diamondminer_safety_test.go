@@ -350,3 +350,30 @@ func TestDiamondMinerSilkTouchOnOreSelectsSilkPick(t *testing.T) {
 		t.Fatalf("pickSlot(forOre=true) with silkTouchOnOre = (%d, %v), want (5, true)", slot, ok)
 	}
 }
+
+func TestQuitOnStopDoesNotDisconnectWhenAreaFinishes(t *testing.T) {
+	for _, tc := range []struct {
+		reason string
+		quit   bool
+	}{
+		{"area cleared (42 blocks mined)", false},
+		{"area done as far as loaded: 3 cells were not loaded; walk closer and run .miner area start again", false},
+		{"area done: 2 blocks left that are unsafe or unreachable (next to lava/water, under gravel, or out of reach)", false},
+		{"stopped", false},
+		{"low health (4.0 <= 6)", true},
+		{"inventory full", true},
+	} {
+		w := minerSafetyWorld()
+		m := NewDiamondMiner()
+		m.quitOnStop.Value = true
+		ctx := &fakeCtx{}
+		m.state = minerStateMining
+		m.halt(ctx, w, tc.reason)
+		if m.state != minerStateHalted {
+			t.Fatalf("%q: state=%s, want halted", tc.reason, m.state)
+		}
+		if got := len(sentTo[*packet.Disconnect](ctx.toClient)) == 1; got != tc.quit {
+			t.Fatalf("%q: disconnected=%v, want %v", tc.reason, got, tc.quit)
+		}
+	}
+}

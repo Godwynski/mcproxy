@@ -37,6 +37,8 @@ const (
 	puppetCorrLimit   = 4    // distinct correction incidents inside the window before giving up
 	puppetKnockGrace  = 15   // ticks after knockback whose corrections don't count as failures
 	puppetSyncEpsilon = 0.02 // don't re-sync the client when it is already this close
+	puppetCamTurnDeg  = 15   // max camera turn per tick when camFollow is on (smooth, not a snap)
+	puppetCamEpsilon  = 1    // degrees: camera this close to the client's view needs no update
 )
 
 // puppetGroundAccel is Bedrock's ground acceleration: speed * 0.16277136 / friction³ (= speed on stone).
@@ -283,6 +285,11 @@ type puppet struct {
 	walked     float32 // total horizontal distance simulated
 	status     string
 	flags      protocol.InputFlags // input flags last sent to the server
+	// camFollow turns the user's camera toward where the puppet looks (the block being mined).
+	camFollow bool
+	camSet    bool
+	camYaw    float32
+	camPitch  float32
 }
 
 func newPuppet() *puppet { return &puppet{speed: puppetWalkSpeed, sync: "correct"} }
@@ -319,6 +326,7 @@ func (pp *puppet) engage(w *World, clientEye mgl32.Vec3, yaw float32) {
 	pp.failed = ""
 	pp.corrFence, pp.hasImpulse, pp.graceUntil = 0, false, 0
 	pp.yaw = yaw
+	pp.camSet = false
 	pp.flags = protocol.NewInputFlags(packet.InputFlagCount)
 	slog.Debug("puppet engage", "feet", pp.body.feet)
 }
@@ -434,8 +442,53 @@ func (pp *puppet) apply(ctx Ctx, w *World, p *packet.PlayerAuthInput, g puppetGo
 	w.Self.InputData = flags
 	w.Self.OnGround = pp.body.onGround
 	pp.lastErr = clientEye.Sub(out.Position).Len()
-	pp.syncClient(ctx, w, p.Tick, clientYaw, clientPitch)
+	turn := false
+	if pp.camFollow {
+		turn = pp.stepCamera(clientYaw, clientPitch, yaw, pitch)
+		clientYaw, clientPitch = pp.camYaw, pp.camPitch
+	} else {
+		pp.camSet = false
+	}
+	if turn {
+		pp.turnClient(ctx, w, p.Tick)
+	} else {
+		pp.syncClient(ctx, w, p.Tick, clientYaw, clientPitch)
+	}
 	return &out
+}
+
+// stepCamera moves the camera at most puppetCamTurnDeg toward (yaw, pitch), starting from the
+// client's view. It reports whether the client's camera needs turning.
+func (pp *puppet) stepCamera(clientYaw, clientPitch, yaw, pitch float32) bool {
+	if !pp.camSet {
+		pp.camYaw, pp.camPitch, pp.camSet = clientYaw, clientPitch, true
+	}
+	clamp := func(d float32) float32 { return max(-puppetCamTurnDeg, min(puppetCamTurnDeg, d)) }
+	pp.camYaw += clamp(signedYawDiff(yaw, pp.camYaw))
+	pp.camPitch += clamp(pitch - pp.camPitch)
+	return yawAngleDiff(pp.camYaw, clientYaw) > puppetCamEpsilon || math.Abs(float64(pp.camPitch-clientPitch)) > puppetCamEpsilon
+}
+
+// turnClient sets the client's position and camera to the puppet's (MovePlayer reset rotates the view).
+func (pp *puppet) turnClient(ctx Ctx, w *World, tick uint64) {
+	if ctx == nil {
+		return
+	}
+	_ = ctx.SendToClient(&packet.MovePlayer{
+		EntityRuntimeID: w.Self.RuntimeID, Position: pp.eye(), Pitch: pp.camPitch, Yaw: pp.camYaw, HeadYaw: pp.camYaw,
+		Mode: packet.MoveModeReset, OnGround: pp.body.onGround, Tick: tick,
+	})
+}
+
+// signedYawDiff returns a-b wrapped to [-180, 180].
+func signedYawDiff(a, b float32) float32 {
+	d := float32(math.Mod(float64(a-b), 360))
+	if d > 180 {
+		d -= 360
+	} else if d < -180 {
+		d += 360
+	}
+	return d
 }
 
 // syncClient pulls the client's view to the puppet without touching its camera.

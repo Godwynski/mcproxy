@@ -8,52 +8,84 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-// AirPlace turns a right-click into empty air while holding a block into a placement in the air
-// cell N blocks along your look direction. It rewrites the client's own ClickAir interaction into
-// a ClickBlock on that (replaceable) air cell, which the server fills in place.
+// AirPlace places the held block in the air cell N blocks along your look direction. Triggers:
+// "use" rewrites the client's ClickAir (right-click air) into a ClickBlock on that air cell;
+// "swing" turns a missed swing (punching/tapping air) while holding a block into one. The vanilla
+// client often sends nothing for right-clicking air with a block, so the swing trigger is the
+// reliable one. The server fills a clicked replaceable cell in place.
 type AirPlace struct {
 	*Base
 	distance *IntSetting
+	trigger  *EnumSetting
 }
 
 func init() { Register(func() Module { return NewAirPlace() }) }
 
 // NewAirPlace returns a disabled AirPlace.
 func NewAirPlace() *AirPlace {
-	b := NewBase("airplace", "AirPlace", CatWorld, "Right-click air with a block to place it in mid-air where you look.")
-	return &AirPlace{Base: b, distance: b.Int("distance", "Distance (blocks)", 3, 1, 5)}
+	b := NewBase("airplace", "AirPlace", CatWorld, "Hold a block and punch or right-click air to place it in mid-air where you look.")
+	return &AirPlace{Base: b,
+		distance: b.Int("distance", "Distance (blocks)", 3, 1, 5),
+		trigger:  b.Enum("trigger", "Trigger", "both", "both", "swing", "use"),
+	}
 }
 
+func (m *AirPlace) onUse() bool   { return m.trigger.Value != "swing" }
+func (m *AirPlace) onSwing() bool { return m.trigger.Value != "use" }
+
 func (m *AirPlace) OnClientPacket(_ Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
-	p, ok := pk.(*packet.PlayerAuthInput)
-	if !ok || w.Self.Dead {
+	if w.Self.Dead {
 		return pk, false
 	}
-	use, ok := p.ItemInteractionData.Value()
-	if !ok || use.ActionType != protocol.UseItemActionClickAir || use.HeldItem.Stack.BlockRuntimeID == 0 {
-		return pk, false
+	switch p := pk.(type) {
+	case *packet.PlayerAuthInput:
+		if use, ok := p.ItemInteractionData.Value(); ok {
+			if m.onUse() && use.ActionType == protocol.UseItemActionClickAir && use.HeldItem.Stack.BlockRuntimeID != 0 {
+				if m.rewrite(w, &use, p.Position, p.Pitch, p.Yaw) {
+					p.ItemInteractionData = protocol.Option(use)
+					return p, false
+				}
+			}
+			return pk, false
+		}
+		if !m.onSwing() || !p.InputData.Load(packet.InputFlagMissedSwing) {
+			return pk, false
+		}
+		held := w.HeldItem()
+		if held.Stack.BlockRuntimeID == 0 || held.Stack.Count == 0 {
+			return pk, false
+		}
+		use := protocol.UseItemTransactionData{HotBarSlot: int32(w.Self.HeldSlot), HeldItem: held}
+		if !m.rewrite(w, &use, p.Position, p.Pitch, p.Yaw) {
+			return pk, false
+		}
+		p.InputData.Set(packet.InputFlagPerformItemInteraction)
+		p.ItemInteractionData = protocol.Option(use)
+		return p, false
+	case *packet.InventoryTransaction:
+		use, ok := p.TransactionData.(*protocol.UseItemTransactionData)
+		if !ok || !m.onUse() || use.ActionType != protocol.UseItemActionClickAir || use.HeldItem.Stack.BlockRuntimeID == 0 {
+			return pk, false
+		}
+		m.rewrite(w, use, use.Position, w.Self.Pitch, w.Self.Yaw)
 	}
-	target := airPlaceTarget(p.Position, p.Pitch, p.Yaw, float64(m.distance.Value))
+	return pk, false
+}
+
+// rewrite turns use into a ClickBlock on the air cell ahead of eye. It reports false (use untouched)
+// when that cell is not loaded air or overlaps the player.
+func (m *AirPlace) rewrite(w *World, use *protocol.UseItemTransactionData, eye mgl32.Vec3, pitch, yaw float32) bool {
+	target := airPlaceTarget(eye, pitch, yaw, float64(m.distance.Value))
 	if name, loaded := w.Block(target[0], target[1], target[2]); !loaded || !isAirBlock(name) {
-		return pk, false
+		return false
 	}
-	feet := p.Position.Sub(mgl32.Vec3{0, EyeHeight, 0})
+	feet := eye.Sub(mgl32.Vec3{0, EyeHeight, 0})
 	fx, fy, fz := int32(math.Floor(float64(feet.X()))), int32(math.Floor(float64(feet.Y()))), int32(math.Floor(float64(feet.Z())))
 	if target[0] == fx && target[2] == fz && (target[1] == fy || target[1] == fy+1) {
-		return pk, false // would place inside the player
+		return false // would place inside the player
 	}
-	var rid uint32
-	if w.BlockIDAt != nil {
-		rid, _ = w.BlockIDAt(target[0], target[1], target[2])
-	}
-	use.ActionType = protocol.UseItemActionClickBlock
-	use.BlockPosition = target
-	use.BlockFace = 1
-	use.ClickedPosition = mgl32.Vec3{0.5, 0.5, 0.5}
-	use.BlockRuntimeID = rid
-	use.ClientPrediction = protocol.ClientPredictionSuccess
-	p.ItemInteractionData = protocol.Option(use)
-	return p, false
+	*use = clickBlockUse(w, target, 1, mgl32.Vec3{0.5, 0.5, 0.5}, int(use.HotBarSlot), use.HeldItem, eye)
+	return true
 }
 
 // airPlaceTarget returns the block cell dist blocks from eye along the Bedrock look direction.
