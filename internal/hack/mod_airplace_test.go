@@ -103,3 +103,88 @@ func TestAirPlaceTarget_Directions(t *testing.T) {
 		}
 	}
 }
+
+func swingInput(eye mgl32.Vec3, pitch, yaw float32) *packet.PlayerAuthInput {
+	p := authInput(eye, 1)
+	p.Pitch, p.Yaw = pitch, yaw
+	p.InputData.Set(packet.InputFlagMissedSwing)
+	return p
+}
+
+func holdBlock(w *World, rid int32, count uint16) {
+	w.Self.HeldSlot = 2
+	held := item(5, count)
+	held.Stack.BlockRuntimeID = rid
+	w.Inventory[2] = held
+}
+
+func TestAirPlace_SwingAtAirWithBlockPlacesIt(t *testing.T) {
+	w := torchTestWorld(map[protocol.BlockPos]string{{0, 65, 3}: "minecraft:air"})
+	holdBlock(w, 7, 10)
+	m := enabledAirPlace(t, w)
+	out, drop := m.OnClientPacket(&fakeCtx{}, w, swingInput(mgl32.Vec3{0.5, 64 + EyeHeight, 0.5}, 0, 0))
+	if drop {
+		t.Fatal("packet dropped")
+	}
+	p := out.(*packet.PlayerAuthInput)
+	use, ok := p.ItemInteractionData.Value()
+	if !ok || !p.InputData.Load(packet.InputFlagPerformItemInteraction) {
+		t.Fatalf("no item interaction attached: ok=%v flag=%v", ok, p.InputData.Load(packet.InputFlagPerformItemInteraction))
+	}
+	if use.ActionType != protocol.UseItemActionClickBlock || use.BlockPosition != (protocol.BlockPos{0, 65, 3}) ||
+		use.HotBarSlot != 2 || use.HeldItem.Stack.BlockRuntimeID != 7 || use.HeldItem.Stack.Count != 10 {
+		t.Fatalf("got %+v", use)
+	}
+}
+
+func TestAirPlace_SwingIgnoredWithoutBlockOrWhenTriggerIsUse(t *testing.T) {
+	eye := mgl32.Vec3{0.5, 64 + EyeHeight, 0.5}
+	for name, setup := range map[string]func(w *World, m *AirPlace){
+		"holding a non-block": func(w *World, m *AirPlace) { holdBlock(w, 0, 1) },
+		"empty stack":         func(w *World, m *AirPlace) { holdBlock(w, 7, 0) },
+		"trigger use only":    func(w *World, m *AirPlace) { holdBlock(w, 7, 5); _ = m.trigger.Set("use") },
+		"target is solid": func(w *World, m *AirPlace) {
+			holdBlock(w, 7, 5)
+			w.BlockAt = func(x, y, z int32) (string, bool) { return "minecraft:stone", true }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := torchTestWorld(map[protocol.BlockPos]string{{0, 65, 3}: "minecraft:air"})
+			m := enabledAirPlace(t, w)
+			setup(w, m)
+			out, _ := m.OnClientPacket(&fakeCtx{}, w, swingInput(eye, 0, 0))
+			p := out.(*packet.PlayerAuthInput)
+			if _, ok := p.ItemInteractionData.Value(); ok || p.InputData.Load(packet.InputFlagPerformItemInteraction) {
+				t.Fatal("placed when it should not")
+			}
+		})
+	}
+}
+
+func TestAirPlace_TriggerSwingOnlyLeavesClickAirAlone(t *testing.T) {
+	w := torchTestWorld(map[protocol.BlockPos]string{{0, 65, 3}: "minecraft:air"})
+	m := enabledAirPlace(t, w)
+	_ = m.trigger.Set("swing")
+	out, _ := m.OnClientPacket(&fakeCtx{}, w, airPlaceInput(mgl32.Vec3{0.5, 64 + EyeHeight, 0.5}, 0, 0, protocol.UseItemActionClickAir, 7))
+	if use, _ := out.(*packet.PlayerAuthInput).ItemInteractionData.Value(); use.ActionType != protocol.UseItemActionClickAir {
+		t.Fatalf("ClickAir rewritten with trigger=swing: %+v", use)
+	}
+}
+
+func TestAirPlace_RewritesInventoryTransactionClickAir(t *testing.T) {
+	w := torchTestWorld(map[protocol.BlockPos]string{{0, 65, 3}: "minecraft:air"})
+	w.Self.Pitch, w.Self.Yaw = 0, 0
+	m := enabledAirPlace(t, w)
+	held := item(5, 64)
+	held.Stack.BlockRuntimeID = 7
+	use := &protocol.UseItemTransactionData{ActionType: protocol.UseItemActionClickAir, HotBarSlot: 1, HeldItem: held,
+		Position: mgl32.Vec3{0.5, 64 + EyeHeight, 0.5}}
+	out, drop := m.OnClientPacket(&fakeCtx{}, w, &packet.InventoryTransaction{TransactionData: use})
+	if drop {
+		t.Fatal("dropped")
+	}
+	got := out.(*packet.InventoryTransaction).TransactionData.(*protocol.UseItemTransactionData)
+	if got.ActionType != protocol.UseItemActionClickBlock || got.BlockPosition != (protocol.BlockPos{0, 65, 3}) || got.HotBarSlot != 1 {
+		t.Fatalf("got %+v", got)
+	}
+}

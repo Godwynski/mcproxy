@@ -27,7 +27,14 @@ const (
 	storageespLODDist        float32 = 20
 	storageespBoxDist        float32 = 32
 	storageespScanMoveThresh float32 = 2.0
+	storageespMaxRange               = 320 // 20 chunks, covers high render distances
 )
+
+// storageespRescanDist is how far the player must move before a full re-scan.
+// Large ranges re-parse many sub-chunks, so they rescan less often (range/16).
+func storageespRescanDist(r float32) float32 {
+	return max(storageespScanMoveThresh, r/16)
+}
 
 type storageespKind uint8
 
@@ -110,7 +117,7 @@ func NewStorageESP() *StorageESP {
 	b := NewBase("storageesp", "StorageESP", CatRender, "Highlights chests, barrels, shulkers, ender chests, hoppers & furnaces with hollow 3D outlines.")
 	return &StorageESP{
 		Base:        b,
-		rangeS:      b.Float("range", "Range", 32, 8, 64, 4),
+		rangeS:      b.Float("range", "Range", 32, 8, storageespMaxRange, 4),
 		style:       b.Enum("style", "Outline Style", "3d", "3d", "cube", "frame", "box"),
 		chests:      b.Bool("chests", "Chests", true),
 		barrels:     b.Bool("barrels", "Barrels", true),
@@ -484,7 +491,7 @@ func (m *StorageESP) OnTick(ctx Ctx, w *World) error {
 			rev = w.ChunkRevision()
 		}
 		mask := m.kindMask()
-		needScan := !m.hasNearScan || !hasRev || rev != m.nearScanRev || m.nearScanDim != dim || m.nearScanR != maxR || m.nearScanMask != mask || eye.Sub(m.nearScanEye).Len() >= storageespScanMoveThresh
+		needScan := !m.hasNearScan || !hasRev || rev != m.nearScanRev || m.nearScanDim != dim || m.nearScanR != maxR || m.nearScanMask != mask || eye.Sub(m.nearScanEye).Len() >= storageespRescanDist(maxR)
 		if needScan {
 			hk := m.ensureHashKinds()
 			hits := w.ScanBlocksNear(dim, eye.X(), eye.Y(), eye.Z(), maxR, func(id uint32) bool {

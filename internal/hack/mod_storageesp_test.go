@@ -285,3 +285,56 @@ func TestStorageESPDoubleChestNeighborCullingAndLOD(t *testing.T) {
 			faces5, faces6, farFrames, farRotated)
 	}
 }
+
+func TestStorageESPLongRangeShowsFarChestAndThrottlesRescans(t *testing.T) {
+	w := testWorld()
+	w.Self.Pos = mgl32.Vec3{0, 64 + EyeHeight, 0}
+	chestID := xray.Hash("minecraft:chest", map[string]any{"minecraft:cardinal_direction": "north"})
+	var scans int
+	var gotRadius float32
+	w.ChunkRevision = func() uint64 { return 1 }
+	w.ScanBlocksNear = func(dim int32, px, py, pz, radius float32, match func(uint32) bool) []BlockHit {
+		scans++
+		gotRadius = radius
+		if match(chestID) {
+			return []BlockHit{{X: 300, Y: 64, Z: 0, ID: chestID}}
+		}
+		return nil
+	}
+
+	ctx := &fakeCtx{}
+	m := NewStorageESP()
+	if err := m.rangeS.Set("304"); err != nil || m.rangeS.Value != 304 {
+		t.Fatalf("range 304 (19 chunks) rejected: err=%v value=%v", err, m.rangeS.Value)
+	}
+	_ = m.rangeS.Set("1000")
+	if m.rangeS.Value > storageespMaxRange {
+		t.Fatalf("range not clamped to max: %v", m.rangeS.Value)
+	}
+	_ = m.rangeS.Set("304")
+	_ = m.OnEnable(ctx, w)
+	_ = m.OnTick(ctx, w)
+
+	if gotRadius != 304 {
+		t.Fatalf("scan radius = %v, want 304", gotRadius)
+	}
+	if len(storageespCollectShapes(t, ctx.toClient)) == 0 {
+		t.Fatal("chest 300 blocks away produced no shapes at range 304")
+	}
+
+	// Range 304 rescans every 19 blocks: a 5-block step reuses the scan, a 20-block step rescans.
+	step := func(dx float32) {
+		w.Self.Pos = w.Self.Pos.Add(mgl32.Vec3{dx, 0, 0})
+		for range storageespCadence {
+			_ = m.OnTick(ctx, w)
+		}
+	}
+	step(5)
+	if scans != 1 {
+		t.Fatalf("5-block move rescanned at range 304: scans=%d", scans)
+	}
+	step(15)
+	if scans != 2 {
+		t.Fatalf("20-block move did not rescan: scans=%d", scans)
+	}
+}
