@@ -34,7 +34,7 @@ Citations: `internal/proxy/access.go:16-60`, `internal/proxy/access.go:101-105`,
 
 ## If you change this
 
-- **Hits:** `internal/proxy/mods.go` (`.mods` form), `internal/launcher/server.go` (`listModules`), `internal/launcher/web/mods.js` & `play.js`, `internal/proxy/catalog_hacks_test.go`
+- **Hits:** `internal/proxy/mods.go` (`.mods` form), `internal/launcher/server.go` (`listModules`), `internal/launcher/web/mods.js` & `home.js`, `moduleKind`/`onCount` in `core.js` (world tools in category Render), `internal/proxy/catalog_hacks_test.go`
 - **Does not hit:** `internal/miner/`, `internal/mcstructure/`, `internal/worldmap/`
 
 ## Surfaces

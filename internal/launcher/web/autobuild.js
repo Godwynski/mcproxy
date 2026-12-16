@@ -1,5 +1,5 @@
 (() => {
-  const root = byId("view-autobuild");
+  const root = byId("job-build");
   const form = byId("build-settings");
   const library = byId("build-library");
   const canvas = byId("build-canvas");
@@ -139,9 +139,9 @@
     const buildExists = Boolean(b?.config?.structure_id);
     const act = buildActionStates({ state, connected, alive, hasLibrary: Boolean(library.value), buildExists, busy });
     // Nothing chosen yet: show only the structure picker; the rest appears once there is something to build.
-    byId("view-autobuild").dataset.empty = String(!library.value && !buildExists);
+    root.dataset.empty = String(!library.value && !buildExists);
     // Progress, counters and job controls only mean something once a job is configured.
-    byId("view-autobuild").dataset.job = String(buildExists);
+    root.dataset.job = String(buildExists);
     const status = byId("build-session");
     const sessionText = connected ? (b.has_walker ? "Player connected · MuMu movement available" : "Player connected") :
       "Join a world through the proxy to configure or run a job.";
@@ -168,7 +168,6 @@
     metrics(byId("build-metrics"), counts);
     const p = b?.player;
     metrics(byId("build-player"), [["Position", posLabel(p)], ["Health", outOf20(p?.health)], ["Hunger", outOf20(p?.hunger)]]);
-    listRows(byId("build-inventory"), (p?.items ?? []).map((item) => el("li", "", displayName(item.name) + " × " + item.count)), "No inventory available.");
     listRows(byId("build-events"), (b?.events ?? []).slice(-10).reverse().map((event) => el("li", "", event)), "Activity appears once a job is configured.");
 
     const unsupported = Object.entries(b?.total ? (b.unsupported || {}) : (preview?.unsupported || {}));
@@ -208,6 +207,9 @@
       button.disabled = act.nudge;
     }
     byId("build-apply").disabled = act.apply;
+    byId("build-apply").querySelector(".dirty-dot").hidden = !changed;
+    byId("build-orient").textContent = orientLabel(fields.rotation.value, fields.mirror.value);
+    renderSteps(b, state);
     // While building, only live options can change; locked fields would otherwise look applied when they are not.
     for (const [name, node] of Object.entries(fields)) node.disabled = settingLocked(name, activeBuild);
     byId("build-live-note").hidden = !activeBuild;
@@ -249,8 +251,6 @@
     byId("build-start-layer").disabled = !alive || !library.value || layer.value === "-1" || activeBuild || busy;
     byId("build-start-region").disabled = !alive || !library.value || !fields.region_enabled.checked || activeBuild || busy;
     byId("build-report").disabled = !buildExists;
-    byId("build-switch-mode").hidden = state !== "running";
-    byId("build-switch-mode").disabled = busy || fields.mode.value === b?.config?.mode;
     byId("build-gather-area").hidden = !["gather", "full"].includes(fields.material.value);
     byId("build-furnace-field").hidden = fields.material.value !== "full";
     byId("build-workbench-field").hidden = fields.material.value !== "full";
@@ -263,7 +263,7 @@
   }
 
   async function fetchView() {
-    if (polling || busy || !isViewVisible("autobuild")) return;
+    if (polling || busy || !window.isJobVisible?.("build")) return;
     polling = true;
     try {
       view = await request("/api/autobuild");
@@ -464,7 +464,6 @@
   });
   byId("build-start-layer").addEventListener("click", () => startScope({ layer: Number(layer.value) }));
   byId("build-start-region").addEventListener("click", () => startScope({}));
-  byId("build-switch-mode").addEventListener("click", () => perform(() => mutate("set_mode", { mode: fields.mode.value })));
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     perform(() => mutate("configure", { config: readConfig() }));
@@ -640,7 +639,35 @@
   });
 
   new ResizeObserver(scheduleDraw).observe(canvas);
-  window.addEventListener("launcher:view", (event) => { if (event.detail === "autobuild") { fetchView(); scheduleDraw(); } });
+  window.addEventListener("launcher:job", (event) => { if (event.detail === "build") { fetchView(); scheduleDraw(); } });
+
+  // Step strip: where you are in Structure → Place → Mode → Materials → Start.
+  function renderSteps(b, state) {
+    const structure = b?.config?.structure_id || library.value;
+    const placed = b?.config?.structure_id || coords.some((axis) => Number(fields["anchor_" + axis].value) !== 0);
+    const steps = buildSteps({ structure, placed, mode: fields.mode.value, ready: lastPlan?.ready || 0, total: lastPlan?.total || 0, state });
+    const nav = byId("build-steps");
+    const sig = JSON.stringify(steps);
+    if (nav.dataset.sig === sig) return;
+    nav.dataset.sig = sig;
+    nav.replaceChildren(...steps.map((s, i) => {
+      const a = el("button", "chip" + (s.done ? " on" : ""), (s.done ? "✓ " : i + 1 + " ") + s.label);
+      a.type = "button";
+      if (s.current) a.setAttribute("aria-current", "step");
+      a.addEventListener("click", () => byId(s.id)?.scrollIntoView({ block: "start", behavior: "smooth" }));
+      return a;
+    }));
+  }
+
+  // The Map's "Use as AutoBuild anchor".
+  window.setBuildAnchor = (x, y, z) => {
+    set("anchor_x", Math.floor(x)); set("anchor_y", Math.floor(y)); set("anchor_z", Math.floor(z));
+    changed = true;
+    renderStatus();
+    syncPreviewIfActive();
+    window.showJob?.("build");
+    toast("AutoBuild anchor set to " + [x, y, z].map(Math.floor).join(" ") + ". Apply or Show hologram to use it.");
+  };
   setInterval(fetchView, 1500);
   fetchView();
   renderStatus();

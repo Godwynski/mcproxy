@@ -55,7 +55,7 @@ test("Map buttons keep each world's settings and submit pasted waypoints through
     "wp-coord-values", "wp-coord-dimension", "wp-coord-error", "wp-coord-cancel",
     "chunkbase-form", "chunkbase-link", "chunkbase-error", "chunkbase-cancel",
     "end-cities", "end-cities-show", "end-cities-hide-done", "end-cities-status", "end-cities-list",
-    "end-city-selection", "end-city-coords", "end-city-waypoint", "end-city-done",
+    "end-city-selection", "end-city-coords", "end-city-waypoint", "end-city-go", "end-city-done",
   ].map((id) => [id, Object.assign(new EventTarget(), { hidden: true, focus() {} })]));
   elements.get("end-cities-show").checked = true;
   Object.assign(elements.get("end-cities-list"), { contains: () => false, replaceChildren() {} });

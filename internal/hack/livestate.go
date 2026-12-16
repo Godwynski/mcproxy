@@ -32,6 +32,9 @@ type LiveState struct {
 	Tunnel       string     `json:"tunnel,omitempty"`
 	Moving       string     `json:"moving,omitempty"`
 	Cut          string     `json:"cut,omitempty"`
+	// Jobs lists the running task ids (miner, area, place, tunnel, surface,
+	// build, move, macros, vein, chop; the proxy adds cut) for the UI's Running strip.
+	Jobs []string `json:"jobs,omitempty"`
 }
 
 // LiveState copies the player state under the manager lock.
@@ -83,5 +86,42 @@ func (m *Manager) liveStateLocked() LiveState {
 			s.Moving = pm.liveStatus()
 		}
 	}
+	s.Jobs = m.runningJobsLocked(s)
 	return s
+}
+
+// runningJobsLocked reports which long-running tasks are active right now.
+func (m *Manager) runningJobsLocked(s LiveState) []string {
+	var jobs []string
+	if dm, ok := m.byID["diamondminer"].(*DiamondMiner); ok && dm.Enabled() && dm.state != minerStateHalted {
+		jobs = append(jobs, "miner")
+	}
+	if s.AreaActive {
+		jobs = append(jobs, "area")
+	}
+	if s.PlacerActive {
+		jobs = append(jobs, "place")
+	}
+	if at, ok := m.byID["autotunnel"].(*AutoTunnel); ok && at.active() {
+		jobs = append(jobs, "tunnel")
+	}
+	if sf, ok := m.byID["surface"].(*Surface); ok && sf.Enabled() && sf.active {
+		jobs = append(jobs, "surface")
+	}
+	if b, ok := m.byID["autobuilder"].(*AutoBuilder); ok && b.job != nil && b.job.State == "running" {
+		jobs = append(jobs, "build")
+	}
+	if pm, ok := m.byID["packetmove"].(*PacketMove); ok && pm.busy() {
+		jobs = append(jobs, "move")
+	}
+	if mm, ok := m.byID["macro"].(*MacroMod); ok && mm.engine != nil && mm.engine.RunningCount() > 0 {
+		jobs = append(jobs, "macros")
+	}
+	if vm, ok := m.byID["veinminer"].(*VeinMiner); ok && vm.job != mineJobNone {
+		jobs = append(jobs, "vein")
+	}
+	if tc, ok := m.byID["treechop"].(*TreeChop); ok && tc.active {
+		jobs = append(jobs, "chop")
+	}
+	return jobs
 }

@@ -1,4 +1,4 @@
-function createEndCityLayer({ document, storage, load, redraw, focus, waypoint, reportError }) {
+function createEndCityLayer({ document, storage, load, redraw, focus, waypoint, go, reportError }) {
   const get = (id) => document.getElementById(id);
   const panel = get("end-cities");
   if (!panel) return null;
@@ -143,6 +143,9 @@ function createEndCityLayer({ document, storage, load, redraw, focus, waypoint, 
   hideDone.addEventListener("change", render);
   get("end-city-waypoint").addEventListener("click", () => {
     if (selected) waypoint(selected);
+  });
+  get("end-city-go")?.addEventListener("click", () => {
+    if (selected) go?.(selected);
   });
   doneButton.addEventListener("click", () => {
     if (!selected) return;

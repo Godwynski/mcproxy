@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import "./web/core.js";
 
-// Fake DOM just deep enough for play.js: elements keep their text, attributes and children.
+// Fake DOM just deep enough for home.js: elements keep their text, attributes and children.
 class Element extends EventTarget {
   dataset = {}; hidden = false; disabled = false; value = ""; textContent = ""; title = ""; className = "";
   attrs = {}; children = [];
@@ -15,7 +15,7 @@ class Element extends EventTarget {
   get firstElementChild() { return this.children[0]; }
 }
 
-test("Play says when a Realm list is empty, and quick chips report their real on/off state", async (t) => {
+test("Home says when a Realm list is empty, and quick chips report their real on/off state", async (t) => {
   const elements = new Map();
   const get = (id) => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); };
   let healthChanged, modulesChanged;
@@ -27,9 +27,10 @@ test("Play says when a Realm list is empty, and quick chips report their real on
     document: { querySelectorAll: () => [], activeElement: null, hidden: false, createTextNode: (s) => ({ textContent: s }) },
     onHealth: (fn) => { healthChanged = fn; },
     onModules: (fn) => { modulesChanged = fn; },
+    onLive() {}, onFeed() {}, onChat() {}, hacksCache: [],
     isViewVisible: () => true,
     showView() {}, setInterval() {}, toast() {}, runCommand() {},
-    store: { get: (k, d) => d },
+    store: { get: (k, d) => d, set() {} },
     request: async (url) => {
       if (url === "/api/realms") return realms;
       if (url === "/api/presets") return { details: [] };
@@ -41,7 +42,7 @@ test("Play says when a Realm list is empty, and quick chips report their real on
   for (const [k, v] of Object.entries(globals)) Object.defineProperty(globalThis, k, { configurable: true, value: v });
   t.after(() => { for (const k of Object.keys(globals)) { if (saved[k]) Object.defineProperty(globalThis, k, saved[k]); else delete globalThis[k]; } });
 
-  await import("./web/play.js");
+  await import("./web/home.js");
   const settle = () => new Promise(setImmediate);
   const idle = { bridge: { status: "healthy" }, upstream_state: "idle", active_sessions: 0, checks: [] };
   const realmText = () => get("realm-list").children.map((c) => c.textContent).join(" | ");
@@ -62,7 +63,10 @@ test("Play says when a Realm list is empty, and quick chips report their real on
   await settle(); await settle();
   assert.equal(realmText(), "Sign in again from the proxy terminal.", "a failed load shows its error, not an empty state");
 
-  // Presets: no saved presets hides the whole Preset group instead of printing "none saved".
+  // Presets: Modules broadcasts the one presets fetch; an empty list hides the whole Preset group.
+  globalThis.window.dispatchEvent(new CustomEvent("launcher:presets", { detail: [{ name: "pvp", on: [] }] }));
+  assert.equal(get("preset-group").hidden, false);
+  globalThis.window.dispatchEvent(new CustomEvent("launcher:presets", { detail: [] }));
   assert.equal(get("preset-group").hidden, true);
 
   modulesChanged({ items: [

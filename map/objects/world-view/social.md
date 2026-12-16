@@ -22,7 +22,7 @@ Disk I/O is kept completely off the packet path: `PlayerTracker` and `DailyLogge
 - `RingBuffer` & `DailyLogger` (`chatlog.go`): keeps recent chat in memory for the web UI and appends daily rotated log files with size caps.
 - `MuteStore` (`mute.go`): persists muted player names/XUIDs for client-side chat filtering.
 
-Citations: `internal/social/players.go:15-80`, `internal/social/chatlog.go:45`, `internal/social/chatlog.go:116-120`, `internal/social/mute.go:23`.
+Citations: `internal/social/players.go:15-80`, `internal/social/chatlog.go:45`, `internal/social/chatlog.go:123-127`, `internal/social/mute.go:23`.
 
 ## Connected to
 
@@ -33,7 +33,7 @@ Citations: `internal/social/players.go:15-80`, `internal/social/chatlog.go:45`, 
 
 ## If you change this
 
-- **Hits:** `internal/proxy/social.go`, `internal/launcher/social_api.go`, `internal/hack/mod_social.go`, `internal/hack/mod_chatlog.go`, `internal/launcher/web/more.js`
+- **Hits:** `internal/proxy/social.go`, `internal/launcher/social_api.go`, `internal/hack/mod_social.go`, `internal/hack/mod_chatlog.go`, `internal/launcher/web/system.js` (System → Chat) & `home.js` (Activity chat)
 - **Does not hit:** `internal/xray/`, `internal/miner/`, `internal/mcstructure/`
 
 ## Surfaces

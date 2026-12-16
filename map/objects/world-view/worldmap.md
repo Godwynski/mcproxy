@@ -33,7 +33,7 @@ Citations: `internal/worldmap/worldmap.go:25-61`, `internal/worldmap/worldmap.go
 
 ## If you change this
 
-- **Hits:** `internal/proxy/world_bridge.go`, `internal/launcher/world_api.go` (`/api/map.png`, `/api/map/meta`), `internal/launcher/web/map.js` & `play.js` (minimap)
+- **Hits:** `internal/proxy/world_bridge.go`, `internal/launcher/world_api.go` (`/api/map.png`, `/api/map/meta`), `internal/launcher/web/map.js` & `home.js` (minimap)
 - **Does not hit:** `internal/hack/`, `internal/miner/`, `internal/mcstructure/`
 
 ## Surfaces

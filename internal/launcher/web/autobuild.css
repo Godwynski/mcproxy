@@ -1,9 +1,9 @@
 /* AutoBuild workbench */
-#view-autobuild[data-empty="true"] :is(.build-side, .build-progress, .build-inspection) { display: none; }
-#view-autobuild[data-empty="true"] .build-workbench { grid-template-columns: minmax(0, 1fr); }
-#view-autobuild[data-empty="true"] .build-preview-tools { display: none; }
-#view-autobuild[data-empty="true"] .build-canvas-wrap { height: 160px; }
-#view-autobuild[data-job="false"] .build-job-only { display: none; }
+#job-build[data-empty="true"] :is(.build-side, .build-progress, .build-inspection) { display: none; }
+#job-build[data-empty="true"] .build-workbench { grid-template-columns: minmax(0, 1fr); }
+#job-build[data-empty="true"] .build-preview-tools { display: none; }
+#job-build[data-empty="true"] .build-canvas-wrap { height: 160px; }
+#job-build[data-job="false"] .build-job-only { display: none; }
 .build-emergency:disabled { display: none; } /* only there while something can be stopped */
 .build-view { max-width: 1360px; margin-inline: auto; gap: 14px; }
 .build-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }

@@ -101,7 +101,7 @@ func TestLauncherModuleSearchAndStatusDiagnostics(t *testing.T) {
 	rt := &fixtureRuntime{
 		sessions: 1,
 		modules: []proxy.ModuleInfo{
-			{ID: "xray", Name: "X-ray", Category: "Visibility", State: "On (Overworld)", Available: true, ProxyControlled: true, Command: ".xray"},
+			{ID: "xray", Name: "X-ray", Category: "Render", State: "On (Overworld)", Available: true, ProxyControlled: true, Command: ".xray"},
 			{ID: "addon_nofall", Name: "NoFall (Survival Add-on)", Category: "Realm Add-on", State: "Pack controlled", Available: false, ProxyControlled: false, Command: "/example:menu"},
 		},
 	}
@@ -255,11 +255,16 @@ func TestLauncherListsHacksWithSettingsAndCommandGuide(t *testing.T) {
 		t.Fatalf("killaura settings not exposed: %+v", ka.Settings)
 	}
 
-	// The page carries the command guide and the script that renders modules.
+	// The page carries every view's anchors; Help is generated from core.js COMMANDS by system.js.
 	page := get("/").Body.String()
-	for _, want := range []string{"Command guide", ".gui", ".xray outline", ".panic", ".wp add home", "World mods reference", `id="panel"`, `id="log-viewport"`, `id="current-play"`} {
+	for _, want := range []string{`id="help-commands"`, `id="panel"`, `id="log-viewport"`, `id="current-play"`, `id="job-strip"`, `id="running"`, `data-job="build"`} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("index page missing %q", want)
+		}
+	}
+	for path, want := range map[string]string{"/core.js": `cmd: ".panic"`, "/system.js": "helpSections(COMMANDS)"} {
+		if js := get(path); js.Code != http.StatusOK || !strings.Contains(js.Body.String(), want) {
+			t.Fatalf("%s missing %q (code %d)", path, want, js.Code)
 		}
 	}
 	if js := get("/ui.js"); js.Code != http.StatusOK || !strings.Contains(js.Body.String(), "data-copy") {
@@ -407,7 +412,7 @@ func TestLauncherDefaultsAndUTF8Charset(t *testing.T) {
 	}
 
 	// Text and JSON responses include charset=utf-8; binary PNG does not.
-	for _, path := range []string{"/", "/hacks", "/hacks/", "/control", "/control/", "/settings", "/settings/", "/map.html", "/map", "/social.html", "/social", "/macros.html", "/macros", "/mods", "/more", "/play", "/ui.js", "/mods.js", "/play.js", "/more.js", "/style.css", "/api/status"} {
+	for _, path := range []string{"/", "/hacks", "/hacks/", "/control", "/control/", "/settings", "/settings/", "/map.html", "/map", "/social.html", "/social", "/macros.html", "/macros", "/mods", "/more", "/play", "/ui.js", "/mods.js", "/home.js", "/jobs.js", "/system.js", "/style.css", "/api/status"} {
 		rec := get(path)
 		ct := strings.ToLower(rec.Header().Get("Content-Type"))
 		if rec.Code != http.StatusOK || !strings.Contains(ct, "charset=utf-8") {
@@ -429,7 +434,7 @@ func TestLauncherDefaultsAndUTF8Charset(t *testing.T) {
 	}
 
 	// All shell routes serve the single-page app shell and have no duplicate id attributes.
-	for _, route := range []string{"/", "/hacks", "/control", "/settings", "/map.html", "/social.html", "/macros.html", "/mods", "/more", "/play"} {
+	for _, route := range []string{"/", "/hacks", "/control", "/settings", "/map.html", "/social.html", "/macros.html", "/mods", "/more", "/play", "/home", "/modules", "/jobs", "/system"} {
 		rec := get(route)
 		body := rec.Body.String()
 		if rec.Code != http.StatusOK || !strings.Contains(body, `data-view="map"`) {

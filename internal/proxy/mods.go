@@ -678,38 +678,38 @@ func (s *session) moduleCatalog() []ModuleInfo {
 	}
 	items := []ModuleInfo{
 		{
-			ID: "xray", Name: "X-ray", Category: "Visibility",
+			ID: "xray", Name: "X-ray", Category: "Render",
 			Description: "Draws color-coded 3D wireframe outlines + through-wall vein labels around ores, chests, or any searched block. " + xray.MiningLimitationNote,
 			State:       onOffLabel(s.xray) + " (" + xrayLabel + ", " + xrayStyleLabel(s.currentXrayStyleLocked()) + ")",
 			Available:   xrayAvail, Reason: xrayReason, Favorite: fav("xray"), ProxyControlled: true, Command: ".xray",
 		},
 		{
-			ID: "daylight", Name: "Local Daylight", Category: "Visibility",
+			ID: "daylight", Name: "Local Daylight", Category: "Render",
 			Description: "Locks your client view to noon while preserving the Realm's real time.",
 			State:       onOffLabel(daylightOn), Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("daylight"), ProxyControlled: true, Command: ".daylight",
 		},
 		{
-			ID: "clear_weather", Name: "Clear Weather", Category: "Visibility",
+			ID: "clear_weather", Name: "Clear Weather", Category: "Render",
 			Description: "Hides rain and thunderstorms locally and restores upstream weather when off.",
 			State:       onOffLabel(weatherOn), Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("clear_weather"), ProxyControlled: true, Command: ".weather",
 		},
 		{
-			ID: "night_vision", Name: "Night Vision (Experimental)", Category: "Visibility",
+			ID: "night_vision", Name: "Night Vision (Experimental)", Category: "Render",
 			Description: "Reversible client-only Night Vision that coexists with genuine potion effects.",
 			State:       onOffLabel(nvOn), Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("night_vision"), ProxyControlled: true, Command: ".nightvision",
 		},
 		{
-			ID: "coordinates", Name: "Coordinates", Category: "Navigation & HUD",
+			ID: "coordinates", Name: "Coordinates", Category: "Render",
 			Description: "Client-side coordinate HUD toggle with Use world default restoration.",
 			State:       coordState, Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("coordinates"), ProxyControlled: true, Command: ".coords",
 		},
 		{
-			ID: "hud", Name: "Actionbar HUD", Category: "Navigation & HUD",
+			ID: "hud", Name: "Actionbar HUD", Category: "Render",
 			Description: "Shows XYZ, heading, dimension, speed, measured latency, and active waypoint guidance.",
 			State:       onOffLabel(s.hudEnabled), Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("hud"), ProxyControlled: true, Command: ".hud",
 		},
 		{
-			ID: "waypoints", Name: "Waypoints & Death Log", Category: "Navigation & HUD",
+			ID: "waypoints", Name: "Waypoints & Death Log", Category: "Render",
 			Description: "Per-world saved waypoints with bearing/distance and ephemeral last-death tracking.",
 			State: func() string {
 				if s.selectedWP != nil {

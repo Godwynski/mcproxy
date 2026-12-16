@@ -3,7 +3,7 @@ type: object
 cluster: surfaces
 universe: live
 status: verified
-verified_date: 2026-12-14
+verified_date: 2026-12-16
 entity: internal/launcher/server.go
 description: Local HTTP API and embedded vanilla-JS World Launcher SPA at 127.0.0.1:8787
 ---
@@ -14,17 +14,20 @@ The **World Launcher** (`internal/launcher`) is the loopback-only HTTP server an
 
 ## Why this shape
 
-`launcher` depends only on narrow Go interfaces (`realmDirectory`, `device`, `RuntimeProvider`, `hackController`, `liveProvider`, `autoBuildProvider`, `healthProvider`) rather than importing `proxy.Proxy` concrete internals, making every endpoint unit-testable with fakes. All frontend assets (`index.html`, `core.js`, `play.js`, `mods.js`, `map.js`, `more.js`, `autobuild.js`, `binds.js`, `connection-doctor.js`, `end-cities.js`) are compiled into `proxy.exe` via `embed.FS` with no build step, and tested with Node/Vitest `.mjs` tests.
+`launcher` depends only on narrow Go interfaces (`realmDirectory`, `device`, `RuntimeProvider`, `hackController`, `liveProvider`, `autoBuildProvider`, `healthProvider`) rather than importing `proxy.Proxy` concrete internals, making every endpoint unit-testable with fakes. All frontend assets (`index.html`, `core.js`, `ui.js`, `home.js`, `jobs.js`, `mods.js`, `map.js`, `system.js`, `autobuild.js`, `binds.js`, `connection-doctor.js`, `end-cities.js`) are compiled into `proxy.exe` via `embed.FS` with no build step, and tested with Node/Vitest `.mjs` tests.
 
 ## Shape
 
-- Split workspace: `ui.js` moves the `#view-*` sections into 1 to 3 panes. The layout rules (`normalizeLayout`, `placeView`, `openView`, `dragSizes`) live in `internal/launcher/web/core.js` and are tested in `ui_core_test.mjs`. Visibility is checked per view with `isViewVisible(name)`, not a single current tab. The layout is saved under localStorage `ui.layout`.
-- Shell routes: `/`, `/mods`, `/map`, `/more`, `/autobuild` (plus legacy aliases `/hacks`, `/control`, `/map.html`, `/social.html`, `/macros.html`, `/settings`).
+- Five views (plan: `docs/plans/2026-12-16-launcher-ux-overhaul.md`): **Home** (`home.js`: Join card or in-game state, Running strip, Quick row of pinned modules/jobs, Activity), **Modules** (`mods.js`: switches only; job-backed rows link to Jobs), **Jobs** (`jobs.js`: one panel per task incl. AutoBuild `#job-build` and Macros), **Map** (`map.js`), **System** (`system.js`: Chat, Keys, Logs, Settings, generated Help).
+- Split workspace: `ui.js` moves the `#view-*` sections into 1 to 3 panes. The layout rules (`normalizeLayout`, `placeView`, `openView`, `dragSizes`, `VIEW_ALIASES` migration of old names) live in `internal/launcher/web/core.js` and are tested in `ui_core_test.mjs`. Visibility is checked per view with `isViewVisible(name)`; a Jobs panel with `isJobVisible(id)`. The layout is saved under localStorage `ui.layout`.
+- `ui.js` owns the shared polls: `/api/health` (2 s; `running_jobs`, `feed_seq`, `chat_seq` drive the pill, badges and Running strip), `/api/modules` (2.5 s), `/api/live` (1 s, only while Home or Jobs is visible), and `/api/feed` / `/api/chat` fetched only when their counter moves (`onFeed`, `onChat`, `onLive`).
+- Shell routes: `/`, `/modules`, `/jobs`, `/map`, `/system` (plus legacy aliases `/play`, `/mods`, `/more`, `/autobuild`, `/hacks`, `/control`, `/map.html`, `/social.html`, `/macros.html`, `/settings`).
+- `/api/health` (`internal/launcher/health.go:27-52`) adds `running_jobs` (from `hack.LiveState.Jobs`, plus `cut` from the proxy), `feed_seq` and `chat_seq` (`activityProvider`).
 - Core APIs (`internal/launcher/server.go:203-229`): `/api/realms`, `/api/worlds`, `/api/status`, `/api/health`, `/api/modules`, `/api/logs`, `/api/realm/play`, `/api/world/play`, `/api/minecraft/open`, `/api/bridge/recover`, `/api/hack/toggle`, `/api/hack/set`, `/api/command`, `/api/feed`, `/api/live`, `/api/presets`, `/api/targets`, `/api/players`, `/api/chat*`, `/api/macros*`, `/api/binds`, `/api/shutdown`.
 - Sub-routers: `autobuild_api.go` (`/api/autobuild/*`), `world_api.go` (`/api/map*`, `/api/world/waypoints*`), `end_cities.go` (End City seed finder).
 - Strict JSON decoding (`decode` at `internal/launcher/server.go:612-620`): requires `application/json`, `DisallowUnknownFields()`, 1 KiB body cap on standard POSTs.
 
-Citations: `internal/launcher/server.go:29-72`, `internal/launcher/server.go:185-229`, `internal/launcher/server.go:612-620`, `internal/launcher/health.go:12-45`, `internal/launcher/autobuild_api.go:25-31`.
+Citations: `internal/launcher/server.go:29-72`, `internal/launcher/server.go:185-231`, `internal/launcher/server.go:612-620`, `internal/launcher/health.go:12-52`, `internal/launcher/autobuild_api.go:25-31`, `internal/hack/livestate.go:10-40`.
 
 ## Connected to
 
@@ -35,7 +38,7 @@ Citations: `internal/launcher/server.go:29-72`, `internal/launcher/server.go:185
 
 ## If you change this
 
-- **Hits:** `internal/launcher/*_test.go`, view pollers that call `isViewVisible` (`map.js`, `autobuild.js`, `more.js`, `play.js`), `internal/launcher/*_test.mjs` (UI tests), `README.md` (World Launcher tab table), `scripts/start.ps1` (polls `http://$Launcher/` for readiness)
+- **Hits:** `internal/launcher/*_test.go`, view pollers that call `isViewVisible` / `isJobVisible` (`map.js`, `autobuild.js`, `system.js`, `home.js`, `jobs.js`), `internal/launcher/*_test.mjs` (UI tests), `README.md` (World Launcher view table), `JOBS` in `core.js` (must match the `running_jobs` ids from `hack.Manager.runningJobsLocked`), `scripts/start.ps1` (polls `http://$Launcher/` for readiness)
 - **Does not hit:** `internal/xray/` or `internal/miner/` directly (UI sends dot-commands or calls `Proxy` bridges)
 
 ## Surfaces

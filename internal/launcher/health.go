@@ -40,6 +40,15 @@ type HealthResponse struct {
 	ReconnectLimit         int               `json:"reconnect_limit,omitempty"`
 	ReconnectWindowSeconds int64             `json:"reconnect_window_seconds,omitempty"`
 	Checks                 []ConnectionCheck `json:"checks"`
+	RunningJobs            []string          `json:"running_jobs"`
+	FeedSeq                uint64            `json:"feed_seq"`
+	ChatSeq                uint64            `json:"chat_seq"`
+}
+
+// activityProvider exposes the counters the UI uses for unread badges.
+type activityProvider interface {
+	FeedSeq() uint64
+	ChatSeq() uint64
 }
 
 func (h *handler) health(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +81,17 @@ func (h *handler) health(w http.ResponseWriter, r *http.Request) {
 			resp.ReconnectLimit = info.ReconnectLimit
 			resp.ReconnectWindowSeconds = info.ReconnectWindowSeconds
 		}
+		if lp, ok := h.runtime.(liveProvider); ok {
+			if st, err := lp.LiveState(); err == nil {
+				resp.RunningJobs = st.Jobs
+			}
+		}
+		if ap, ok := h.runtime.(activityProvider); ok {
+			resp.FeedSeq, resp.ChatSeq = ap.FeedSeq(), ap.ChatSeq()
+		}
+	}
+	if resp.RunningJobs == nil {
+		resp.RunningJobs = []string{}
 	}
 	resp.Bridge = h.bridgeHealth(r.Context())
 	if resp.Bridge.Status == "healthy" && resp.UpstreamState != "error" && resp.UpstreamState != "stopping" {

@@ -1,28 +1,29 @@
-// More: chat + players, logs, macros, full connection checks, settings, module reference.
-// Polls only while the More view is on screen.
+// System: Chat (with players), Keys, Logs, Settings and Help. One sub-tab at a time; only the
+// open sub-tab polls. The chat unread badge rides on /api/health (see ui.js).
+// Exposes: showSystemSection.
 (() => {
-  const active = () => isViewVisible("more") && !document.hidden;
+  const SECTIONS = ["sec-chat", "binds-section", "sec-logs", "sec-settings", "sec-help"];
+  let section = SECTIONS.includes(store.get("ui.systemSec")) ? store.get("ui.systemSec") : "sec-chat";
+  const visible = (id) => section === id && isViewVisible("system") && !document.hidden;
 
   // ---------- chat + players ----------
-  let chatSeq = 0;
   const chatLog = byId("chat-log");
   const clock = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); };
-  async function pollChat() {
-    try {
-      const data = await request("/api/chat?since=" + chatSeq);
-      if (typeof data.next === "number" && data.next > chatSeq) chatSeq = data.next;
-      const atBottom = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 30;
-      for (const e of data.entries || []) {
-        const li = el("li", e.muted ? "muted" : "");
-        li.append(el("span", "t", clock(e.time)));
-        if (e.sender) li.append(el("span", "who", (e.friend ? "★ " : "") + e.sender + ":"));
-        li.append(el("span", "", (e.muted ? "[muted] " : "") + (e.message || "")));
-        chatLog.append(li);
-      }
-      while (chatLog.children.length > 300) chatLog.firstElementChild.remove();
-      if (atBottom) chatLog.scrollTop = chatLog.scrollHeight;
-    } catch { /* retry next tick */ }
-  }
+  onChat((entries) => {
+    const atBottom = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 30;
+    for (const e of entries) {
+      const li = el("li", e.muted ? "muted" : "");
+      li.append(el("span", "t", clock(e.time)));
+      if (e.sender) li.append(el("span", "who", (e.friend ? "★ " : "") + e.sender + ":"));
+      li.append(el("span", "", (e.muted ? "[muted] " : "") + (e.message || "")));
+      chatLog.append(li);
+    }
+    while (chatLog.children.length > 300) chatLog.firstElementChild.remove();
+    if (atBottom) chatLog.scrollTop = chatLog.scrollHeight;
+    if (visible("sec-chat")) window.markChatRead?.();
+  });
+  const prevWanted = window.chatWanted;
+  window.chatWanted = () => visible("sec-chat") || prevWanted();
   async function socialCmd(line) {
     await runCommand(line);
     setTimeout(pollPlayers, 250);
@@ -120,7 +121,7 @@
     if (!message) return;
     const btn = byId("chat-send");
     btn.disabled = true;
-    try { await request("/api/chat/send", { message }); chatInput.value = ""; byId("chat-count").textContent = "0/256"; pollChat(); }
+    try { await request("/api/chat/send", { message }); chatInput.value = ""; byId("chat-count").textContent = "0/256"; window.pullChat?.(true); }
     catch (err) { toast(err.message, { error: true }); }
     finally { btn.disabled = chatInput.disabled; }
   });
@@ -155,99 +156,53 @@
     navigator.clipboard?.writeText(lastLines(logs, 200)).then(() => toast("Copied last 200 log lines"), () => toast("Copy failed", { error: true }));
   });
 
-  // ---------- macros ----------
-  const macroMsg = byId("macros-msg");
-  const editor = byId("macros-editor");
-  async function loadMacros(updateEditor) {
-    try {
-      const d = await request("/api/macros");
-      byId("macros-path").textContent = d.path || "";
-      const macros = d.macros || [];
-      byId("macro-list").replaceChildren(...(macros.length ? macros.map((m) => {
-        const li = el("li");
-        li.append(el("span", "name", m.name));
-        const parts = [m.trigger || "manual", `${m.steps} steps`];
-        if (m.running) parts.push("RUNNING");
-        if (m.last_error) parts.push("error: " + m.last_error);
-        li.append(el("span", "muted small" + (m.last_error ? " err" : ""), parts.join(" · ")));
-        const b = el("button", "btn sm" + (m.running ? " danger" : " primary"), m.running ? "Stop" : "Run");
-        b.type = "button";
-        b.addEventListener("click", () => macroAction(m.running ? "stop" : "run", m.name));
-        const end = el("span", "end"); end.append(b); li.append(end);
-        return li;
-      }) : [el("li", "muted", "No macros. Add some in macros.json below.")]));
-      if (updateEditor && document.activeElement !== editor) editor.value = d.raw || "";
-    } catch (e) { macroMsg.textContent = e.message; }
-  }
-  async function macroAction(action, name) {
-    try { await request("/api/macros", { action, name: name || "" }); macroMsg.textContent = ""; }
-    catch (e) { macroMsg.textContent = e.message; }
-    loadMacros(false);
-  }
-  byId("reload-btn").addEventListener("click", () => macroAction("reload"));
-  byId("stop-all-btn").addEventListener("click", () => macroAction("stop", ""));
-  byId("save-btn").addEventListener("click", async () => {
-    try {
-      const res = await fetch("/api/macros/file", { method: "PUT", headers: { "Content-Type": "application/json" }, body: editor.value });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(d.error || "Save failed.");
-      macroMsg.textContent = "Saved.";
-      loadMacros(true);
-    } catch (e) { macroMsg.textContent = e.message; }
-  });
-
-  // ---------- connection (full list lives here; Play shows failures only) ----------
-  onHealth((h) => {
-    if (!active()) return;
-    renderChecks(byId("conn-all"), h, false);
-    byId("conn-meta").textContent = connMeta(h) || (h ? h.bridge?.detail || "" : "Proxy offline.");
-    byId("more-repair").disabled = window.hasGameSession();
-  });
-  byId("more-repair").addEventListener("click", (e) => window.repairBridge(e.currentTarget));
-
   // ---------- settings ----------
   byId("reset-ui").addEventListener("click", () => {
     store.clear("ui.");
-    toast("Layout memory cleared (pins kept).");
+    toast("Layout memory cleared (pins kept). Reload to start fresh.");
   });
 
-  // ---------- module reference ----------
-  function renderReference(d) {
-    const list = byId("modules");
-    const items = (d.items || []).filter((m) => !m.hack_id);
-    list.replaceChildren(...items.map((m) => {
-      const li = el("li");
-      li.append(el("span", "name", m.name), el("span", "muted small", m.state || ""));
-      if (m.command) li.append(el("code", "cmd", m.command));
-      li.title = m.available ? m.description : (m.reason || m.description);
-      return li;
-    }));
+  // ---------- help: generated from COMMANDS so it never drifts ----------
+  function renderHelp() {
+    const box = byId("help-commands");
+    const dl = el("dl");
+    for (const sec of helpSections(COMMANDS)) {
+      const dd = el("dd");
+      sec.items.forEach((c, i) => {
+        if (i) dd.append(document.createTextNode(" · "));
+        const code = el("code", "cmd", c.cmd);
+        code.title = (c.args ? c.cmd + " " + c.args + " — " : "") + c.hint;
+        dd.append(code);
+      });
+      dl.append(el("dt", "", sec.title), dd);
+    }
+    box.replaceChildren(dl);
   }
-  onModules(renderReference);
+  renderHelp();
 
-  // ---------- polling ----------
-  function tick() {
-    if (!active()) return;
-    pollChat();
-    pollLogs();
+  // ---------- sub-tabs + polling ----------
+  const subLinks = [...document.querySelectorAll("#view-system .subnav a[data-sec]")];
+  function refresh() {
+    if (visible("sec-chat")) { window.pullChat?.(true); pollPlayers(); window.markChatRead?.(); }
+    if (visible("sec-logs")) pollLogs();
   }
+  function showSystemSection(id) {
+    section = SECTIONS.includes(id) ? id : "sec-chat";
+    for (const s of SECTIONS) { const n = byId(s); if (n) n.hidden = s !== section; }
+    for (const a of subLinks) { if (a.dataset.sec === section) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current"); }
+    store.set("ui.systemSec", section);
+    if (!isViewVisible("system")) showView("system");
+    refresh();
+  }
+  window.showSystemSection = showSystemSection;
+  for (const a of subLinks) a.addEventListener("click", (e) => { e.preventDefault(); showSystemSection(a.dataset.sec); });
   let slow = 0;
-  setInterval(() => { tick(); if (active() && ++slow % 5 === 0) { pollPlayers(); loadMacros(false); } }, 2000);
-  window.addEventListener("launcher:view", (e) => {
-    if (e.detail === "more") { tick(); pollPlayers(); loadMacros(true); renderChecks(byId("conn-all"), lastHealth, false); }
-  });
-  // One section at a time: the sub-nav works as tabs. Help also holds Settings.
-  const SECTIONS = ["sec-chat", "sec-logs", "binds-section", "sec-macros", "sec-conn", "sec-help", "sec-settings"];
-  const subLinks = [...document.querySelectorAll("#view-more .subnav a[data-sec]")];
-  function showMoreSection(id) {
-    const show = moreSectionsFor(subLinks.map((a) => a.dataset.sec.split(" ")), id);
-    const link = subLinks.find((a) => a.dataset.sec.split(" ")[0] === show[0]);
-    for (const s of SECTIONS) { const n = byId(s); if (n) n.hidden = !show.includes(s); }
-    for (const a of subLinks) { if (a === link) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current"); }
-    store.set("ui.moreSec", show[0]);
-  }
-  window.showMoreSection = showMoreSection;
-  for (const a of subLinks) a.addEventListener("click", (e) => { e.preventDefault(); showMoreSection(a.dataset.sec.split(" ")[0]); });
-  showMoreSection(store.get("ui.moreSec", "sec-chat"));
-  if (isViewVisible("more")) { tick(); pollPlayers(); loadMacros(true); }
+  setInterval(() => {
+    if (visible("sec-logs")) pollLogs();
+    if (visible("sec-chat") && ++slow % 5 === 0) pollPlayers();
+  }, 2000);
+  window.addEventListener("launcher:view", (e) => { if (e.detail === "system") refresh(); });
+  for (const s of SECTIONS) { const n = byId(s); if (n) n.hidden = s !== section; }
+  for (const a of subLinks) { if (a.dataset.sec === section) a.setAttribute("aria-current", "true"); }
+  refresh();
 })();

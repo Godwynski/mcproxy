@@ -131,7 +131,7 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 		{
 			ID:              "xray",
 			Name:            "X-ray",
-			Category:        "Visibility",
+			Category:        "Render",
 			Description:     "Draws color-coded 3D wireframe outlines around ores, chests, or any searched block. " + xray.MiningLimitationNote,
 			State:           "Off (Preset: " + presetLabel(preset) + ")",
 			Available:       hasTarget,
@@ -143,7 +143,7 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 		{
 			ID:              "daylight",
 			Name:            "Local Daylight",
-			Category:        "Visibility",
+			Category:        "Render",
 			Description:     "Locks your client view to noon while preserving the Realm's real time.",
 			State:           onOff(profile.Daylight),
 			Available:       hasTarget,
@@ -155,7 +155,7 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 		{
 			ID:              "clear_weather",
 			Name:            "Clear Weather",
-			Category:        "Visibility",
+			Category:        "Render",
 			Description:     "Hides rain and thunderstorms locally and restores upstream weather when off.",
 			State:           onOff(profile.ClearWeather),
 			Available:       hasTarget,
@@ -167,7 +167,7 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 		{
 			ID:              "night_vision",
 			Name:            "Night Vision (Experimental)",
-			Category:        "Visibility",
+			Category:        "Render",
 			Description:     "Reversible client-only Night Vision that coexists with genuine potion effects.",
 			State:           onOff(profile.NightVision),
 			Available:       hasTarget,
@@ -179,7 +179,7 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 		{
 			ID:              "coordinates",
 			Name:            "Coordinates",
-			Category:        "Navigation & HUD",
+			Category:        "Render",
 			Description:     "Client-side coordinate HUD toggle with Use world default restoration.",
 			State:           coordState,
 			Available:       hasTarget,
@@ -191,7 +191,7 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 		{
 			ID:              "hud",
 			Name:            "Actionbar HUD",
-			Category:        "Navigation & HUD",
+			Category:        "Render",
 			Description:     "Shows XYZ, heading, dimension, speed, measured latency, and active waypoint guidance.",
 			State:           onOff(profile.HUD),
 			Available:       hasTarget,
@@ -203,7 +203,7 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 		{
 			ID:              "waypoints",
 			Name:            "Waypoints & Death Log",
-			Category:        "Navigation & HUD",
+			Category:        "Render",
 			Description:     "Per-world saved waypoints with bearing/distance and ephemeral last-death tracking.",
 			State:           "Ready",
 			Available:       hasTarget,
@@ -211,18 +211,6 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 			Favorite:        fav("waypoints"),
 			ProxyControlled: true,
 			Command:         ".wp",
-		},
-		{
-			ID:              "hostile_radar",
-			Name:            "Nearby Hostiles",
-			Category:        "Navigation & HUD",
-			Description:     "Bounded local entity index reporting nearby hostile mobs and dropped items.",
-			State:           "Passive",
-			Available:       hasTarget,
-			Reason:          targetReason,
-			Favorite:        fav("hostile_radar"),
-			ProxyControlled: true,
-			Command:         ".mods",
 		},
 		{
 			ID:              "addon_nofall",

@@ -35,7 +35,7 @@ Citations: `internal/miner/planner.go:5-78`, `internal/miner/grid.go:6`, `intern
 
 ## If you change this
 
-- **Hits:** `internal/miner/*_test.go`, `internal/miner/sim/` (strategy benchmark), `cmd/minerbench/main.go`, `internal/hack/mod_diamondminer*_test.go`, `internal/hack/livestate.go` (miner status in `/api/live`), `internal/launcher/web/play.js` (Miner quick row)
+- **Hits:** `internal/miner/*_test.go`, `internal/miner/sim/` (strategy benchmark), `cmd/minerbench/main.go`, `internal/hack/mod_diamondminer*_test.go`, `internal/hack/livestate.go` (miner status in `/api/live`), `internal/launcher/web/jobs.js` (Jobs → Diamond Miner / Area Mine panels)
 - **Does not hit:** `internal/mcstructure/`, `internal/worldmap/`, `internal/proxy/target.go`
 
 ## Surfaces

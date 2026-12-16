@@ -125,3 +125,38 @@ func TestNoRealmsLauncherServesControlsForServerTargets(t *testing.T) {
 		t.Fatalf("List = %v, %v; want empty", l, err)
 	}
 }
+
+type activityRuntime struct {
+	liveRuntime
+	feedSeq, chatSeq uint64
+}
+
+func (a *activityRuntime) FeedSeq() uint64 { return a.feedSeq }
+func (a *activityRuntime) ChatSeq() uint64 { return a.chatSeq }
+
+func TestHealthReportsRunningJobsAndUnreadCounters(t *testing.T) {
+	rt := &activityRuntime{liveRuntime: liveRuntime{fixtureRuntime: fixtureRuntime{sessions: 1},
+		state: hack.LiveState{Jobs: []string{"miner", "cut"}}}, feedSeq: 7, chatSeq: 42}
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got HealthResponse
+	if code := getJSON(t, h, "/api/health", &got); code != http.StatusOK {
+		t.Fatalf("code %d", code)
+	}
+	if len(got.RunningJobs) != 2 || got.RunningJobs[0] != "miner" || got.RunningJobs[1] != "cut" || got.FeedSeq != 7 || got.ChatSeq != 42 {
+		t.Fatalf("health = jobs %v feed %d chat %d", got.RunningJobs, got.FeedSeq, got.ChatSeq)
+	}
+
+	rt.offline = true
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8787/api/health", nil))
+	var raw map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if jobs, ok := raw["running_jobs"].([]any); !ok || len(jobs) != 0 {
+		t.Fatalf("offline running_jobs = %#v, want []", raw["running_jobs"])
+	}
+}

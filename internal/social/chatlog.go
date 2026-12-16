@@ -88,6 +88,13 @@ func (r *RingBuffer) Since(since uint64) ([]ChatEntry, uint64) {
 	return out, latest
 }
 
+// Latest returns the newest assigned sequence number (0 when empty).
+func (r *RingBuffer) Latest() uint64 {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.nextSeq - 1
+}
+
 // Len returns the number of entries currently stored.
 func (r *RingBuffer) Len() int {
 	r.mu.RLock()

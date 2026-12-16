@@ -4,6 +4,11 @@ Agreed between Claude (Opus 5.5) and Gemini 4 Neon after two review rounds
 (brief: `ui-ia-overhaul-2026-12-16.md`, round 2: `ui-ia-overhaul-round2.md`).
 User decisions: Chat stays under System (not top-level); module categories change in Go, not just the UI.
 
+**Status: implemented 2026-12-16** (Phases 0–7). Files: `internal/launcher/web/{home,jobs,system}.js` replace
+`play.js`/`more.js`; `/api/health` carries `running_jobs`, `feed_seq`, `chat_seq`. Deviations: the Region min/max
+fields of AutoBuild got no "Here" button because they are structure-local, not world coordinates; Packet Cut and
+Move render as Home control pads instead of chips.
+
 ## Navigation (5 views, any view in any of 1–3 panes; Alt+1–5)
 Top bar: logo · connection pill + popover (the only diagnostics home, only Repair button besides Join's primary) ·
 Quick Play · "N on · M running" pill (stays visible <900px as "4·1") · .command · panes · Panic.

@@ -234,3 +234,16 @@ func TestDamagedMuteAndSeenFilesAreNeverReplaced(t *testing.T) {
 		}
 	}
 }
+
+func TestRingBufferLatestTracksNewestSeqAfterEviction(t *testing.T) {
+	rb := NewRingBuffer(2)
+	if rb.Latest() != 0 {
+		t.Fatalf("empty latest = %d", rb.Latest())
+	}
+	for i := 0; i < 5; i++ {
+		rb.Add(ChatEntry{Message: "m"})
+	}
+	if rb.Latest() != 5 || rb.Len() != 2 {
+		t.Fatalf("latest = %d len = %d, want 5 and 2", rb.Latest(), rb.Len())
+	}
+}

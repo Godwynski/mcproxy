@@ -50,3 +50,21 @@ func TestDefaultCatalogIncludesEveryHack(t *testing.T) {
 		t.Fatal("built-in modules must still be listed")
 	}
 }
+
+func TestWorldToolsShareTheRenderCategory(t *testing.T) {
+	cat := DefaultModuleCatalog(Target{ID: "realm:1", IsRealm: true, RealmID: 1}, config.DefaultProfile())
+	render := map[string]bool{}
+	for _, m := range cat {
+		if m.ID == "hostile_radar" {
+			t.Fatalf("the .mods menu row must not be a module: %+v", m)
+		}
+		if m.Category == "Render" {
+			render[m.ID] = true
+		}
+	}
+	for _, id := range []string{"xray", "daylight", "clear_weather", "night_vision", "coordinates", "hud", "waypoints"} {
+		if !render[id] {
+			t.Errorf("%s is not in Render", id)
+		}
+	}
+}
