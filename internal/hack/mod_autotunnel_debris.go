@@ -58,7 +58,7 @@ type tunnelDebrisPickup struct {
 }
 
 // tunnelJunk is what fills the inventory while tunneling in the Nether and may be thrown away.
-var tunnelJunk = setOf("netherrack", "blackstone", "basalt", "smooth_basalt", "soul_soil", "soul_sand", "gravel")
+var tunnelJunk = setOf("netherrack", "blackstone", "basalt", "smooth_basalt", "soul_soil", "soul_sand", "gravel", "quartz") // quartz: Mending XP is the point, not the item
 
 // tunnelBlock reads the world, except that lava approved for plugging reads as a wall that is never
 // dug: it is filled before the block next to it is broken (see plugNextTo).
@@ -154,6 +154,17 @@ func (m *AutoTunnel) lavaAround(w *World, p miner.Pos, r, dyMin, dyMax int32) in
 	return n
 }
 
+func isQuartzOre(w *World, p miner.Pos) bool {
+	name, ok := w.Block(p.X, p.Y, p.Z)
+	return ok && strings.TrimPrefix(name, "minecraft:") == "quartz_ore"
+}
+
+// pickWantsXP reports a held damaged Mending tool, which quartz ore XP repairs.
+func pickWantsXP(w *World) bool {
+	held := w.HeldItem()
+	return itemEnchants(held)[enchantMending] > 0 && itemDamage(held) > 0
+}
+
 func isAncientDebris(w *World, p miner.Pos) bool {
 	name, ok := w.Block(p.X, p.Y, p.Z)
 	return ok && strings.TrimPrefix(name, "minecraft:") == "ancient_debris"
@@ -236,9 +247,14 @@ func (m *AutoTunnel) tryDigShellDebris(ctx Ctx, w *World, p *packet.PlayerAuthIn
 			candidates = append(candidates, tunnelAbove(side, 1), side)
 		}
 	}
+	// Mending pickaxe: quartz ore around the body is free durability (2-5 XP = 4-10 points, costs <= 1).
+	xp := pickWantsXP(w)
+	if xp {
+		candidates = append(candidates, tunnelAbove(feet, 2))
+	}
 	dig, found := miner.Pos{}, false
 	for _, pos := range candidates {
-		if pos != nextFeet && pos != nextHead && isAncientDebris(w, pos) && m.shellDigSafe(w, feet, back, pos) {
+		if pos != nextFeet && pos != nextHead && (isAncientDebris(w, pos) || xp && isQuartzOre(w, pos)) && m.shellDigSafe(w, feet, back, pos) {
 			dig, found = pos, true
 			break
 		}
@@ -462,6 +478,17 @@ func (m *AutoTunnel) stepDebrisPickup(ctx Ctx, w *World) bool {
 // debrisPlugs decides whether the debris block g may be mined. A little still lava right beside it is
 // plugged with a block first; anything more, lava over or under it, or lava higher up skips the debris.
 func debrisPlugs(w *World, g miner.Pos) (plugs []miner.Pos, why string) {
+	plugs, why = lavaPlugsAround(w, g)
+	if len(plugs) > 0 && tunnelAnyBridgeSlot(w) < 0 {
+		return nil, "no block in inventory to block its lava"
+	}
+	return plugs, why
+}
+
+// lavaPlugsAround decides whether the block g (a valuable ore) may be mined despite lava nearby. It
+// returns the still lava right beside g (level with it or one up) that must be plugged first, or why
+// g must be skipped: lava over or under it, flowing lava beside it, or more than debrisPlugMaxLava.
+func lavaPlugsAround(w *World, g miner.Pos) (plugs []miner.Pos, why string) {
 	count := 0
 	for x := g.X - debrisPlugRadius; x <= g.X+debrisPlugRadius; x++ {
 		for z := g.Z - debrisPlugRadius; z <= g.Z+debrisPlugRadius; z++ {
@@ -487,9 +514,6 @@ func debrisPlugs(w *World, g miner.Pos) (plugs []miner.Pos, why string) {
 				}
 			}
 		}
-	}
-	if len(plugs) > 0 && tunnelAnyBridgeSlot(w) < 0 {
-		return nil, "no block in inventory to block its lava"
 	}
 	return plugs, ""
 }

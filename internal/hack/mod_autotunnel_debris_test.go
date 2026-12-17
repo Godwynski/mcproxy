@@ -645,3 +645,38 @@ func TestAutoTunnelDebrisWornPickaxeWalksHome(t *testing.T) {
 		t.Fatalf("worn pickaxe: broken=%v end=%v disconnected=%v said=%v", broken, selfFeetPos(w), sentDisconnect(ctx), said)
 	}
 }
+
+func TestAutoTunnelDebrisMinesQuartzForMendingXP(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		pick     protocol.ItemInstance
+		wantMine bool
+	}{
+		{"damaged mending pick", enchantedItem(2, 300, [2]int16{enchantMending, 1}), true},
+		{"full mending pick", enchantedItem(2, 0, [2]int16{enchantMending, 1}), false},
+		{"no mending", enchantedItem(2, 300), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, blocks := netherTunnelWorld(-5, 8, 60, 71, -5, 5)
+			w.Inventory[0] = tc.pick
+			wall, ceil := protocol.BlockPos{0, 64, 1}, protocol.BlockPos{0, 66, 0}
+			blocks[wall] = "minecraft:quartz_ore"
+			blocks[ceil] = "minecraft:quartz_ore"
+			blocks[protocol.BlockPos{3, 64, 0}] = "minecraft:ancient_debris" // something to mine toward
+
+			ctx, at := &fakeCtx{}, NewAutoTunnel()
+			m := NewManager(ctx, w, "", []Module{at})
+			defer m.Stop()
+			_, _ = m.Command(".autotunnel start debris 4")
+			if !at.Enabled() {
+				t.Fatalf("failed to start: %q", ctx.said)
+			}
+			broken, _, _ := driveTunnel(m, w, blocks, 1, 400)
+			for _, q := range []protocol.BlockPos{wall, ceil} {
+				if got := slices.Contains(broken, q); got != tc.wantMine {
+					t.Fatalf("quartz %v mined=%v, want %v; broken=%v", q, got, tc.wantMine, broken)
+				}
+			}
+		})
+	}
+}

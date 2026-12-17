@@ -16,10 +16,10 @@
   "verified_date": "2026-12-14"
  },
  "objects/modules/diamond-miner.md": {
-  "card": "5cb135e6254ec51a",
+  "card": "7213789df516eba9",
   "cites": {
-   "internal/hack/mod_diamondminer.go:152": "b2f792fdbf0487f9",
-   "internal/hack/mod_diamondminer.go:20-75": "4f87114cf5335622",
+   "internal/hack/mod_diamondminer.go:153": "b2f792fdbf0487f9",
+   "internal/hack/mod_diamondminer.go:21-76": "4f87114cf5335622",
    "internal/miner/grid.go:105": "bd46f279acbed96f",
    "internal/miner/grid.go:6": "f494dd386fa5a7f7",
    "internal/miner/planner.go:5-78": "f248960004fbc3b1",
