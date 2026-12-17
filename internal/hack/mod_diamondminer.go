@@ -3,6 +3,7 @@ package hack
 import (
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"runtime"
 	"strings"
@@ -195,6 +196,11 @@ type DiamondMiner struct {
 	retreatCells int
 	seal         minerSeal
 
+	// Lava plugging (mod_diamondminer_lava.go).
+	plug   minerPlug
+	plugOK map[miner.Pos]miner.Pos // approved lava -> the ore it guards
+	noPlug map[miner.Pos]bool      // ores whose lava could not be plugged
+
 	targetY         *IntSetting
 	maxOreDist      *IntSetting
 	minHealth       *IntSetting
@@ -214,6 +220,7 @@ type DiamondMiner struct {
 	dropMobJunk     *BoolSetting
 	ignoreFullInv   *BoolSetting
 	unsafeMode      *BoolSetting
+	plugLava        *BoolSetting
 	areaUnsafe      *BoolSetting
 	autoYield       *BoolSetting
 	autoResume      *BoolSetting
@@ -308,15 +315,18 @@ func NewDiamondMiner() *DiamondMiner {
 		dropMobJunk:     b.Bool("dropMobJunk", "Drop Mob/Plant Junk", false),
 		ignoreFullInv:   b.Bool("ignoreFullInv", "Ignore Full Inventory", false),
 		unsafeMode:      b.Bool("unsafe", "Unsafe Mode (Ignore Hazards)", false),
+		plugLava:        b.Bool("plugLava", "Plug Lava Near Diamonds", true),
 		areaUnsafe:      b.Bool("areaUnsafe", "Area Unsafe Mode", false),
 		autoYield:       b.Bool("autoYield", "Yield On Manual Move", false),
 		autoResume:      b.Bool("autoResume", "Auto Resume After Idle", false),
-		lookAtMining:    b.Bool("lookAtMining", "Look At Mining (Camera)", true),
+		lookAtMining:    b.Bool("lookAtMining", "Look At Mining (Camera)", false),
 		moveMode:        b.Enum("move", "Movement", "packet", "packet", "keys", "touch"),
 		areaMode:        b.Enum("areaMode", "Area Method", "top", "top", "side", "nearest", "bottom", "perimeter"),
 		pauseNearPlayer: b.Int("pauseNearPlayer", "Pause Near Player (0=off)", 0, 0, 64),
 		skipCells:       make(map[miner.Pos]uint64),
 		targetFails:     make(map[miner.Pos]minerTargetFailure),
+		plugOK:          make(map[miner.Pos]miner.Pos),
+		noPlug:          make(map[miner.Pos]bool),
 	}
 }
 
@@ -395,6 +405,9 @@ func (m *DiamondMiner) resetRun(w *World) {
 	m.lastProgressTick = m.tickCount
 	clear(m.skipCells)
 	clear(m.targetFails)
+	m.plug = minerPlug{}
+	clear(m.plugOK)
+	clear(m.noPlug)
 	m.consecutiveFailures = 0
 	m.ores = miner.OreIndex{}
 	m.breadcrumbs = miner.Breadcrumbs{}
@@ -457,6 +470,7 @@ func (m *DiamondMiner) OnDisable(ctx Ctx, w *World) error {
 	m.releasePuppet(ctx, w)
 	m.sup.reset(w)
 	m.seal = minerSeal{}
+	m.plug = minerPlug{}
 	m.state = minerStateHalted
 	m.syncWorldState(w)
 	return nil
@@ -485,6 +499,7 @@ func (m *DiamondMiner) halt(ctx Ctx, w *World, reason string) {
 	m.releasePuppet(ctx, w)
 	m.sup.reset(w)
 	m.seal = minerSeal{}
+	m.plug = minerPlug{}
 	m.state = minerStateHalted
 	m.syncWorldState(w)
 	if !wasHalted && reason != "" && ctx != nil {
@@ -1035,6 +1050,9 @@ func (m *DiamondMiner) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (pack
 	if look, ok := m.sealLook(); ok {
 		g.look = protocol.Option(look)
 	}
+	if look, ok := m.plugLook(); ok {
+		g.look = protocol.Option(look)
+	}
 	m.avoidEndermanGaze(w, &g)
 	m.pup.camFollow = m.lookAtMining.Value
 	qp.Position = p.Position // client eye, for the sync distance
@@ -1341,6 +1359,14 @@ func (m *DiamondMiner) onClientInput(ctx Ctx, w *World, pk packet.Packet) (packe
 		}
 	}
 
+	// Fill approved lava before breaking the block next to it.
+	if m.plug.active {
+		m.setForward(ctx, w, false)
+		m.plugInput(ctx, w, p)
+		m.syncWorldState(w)
+		return p, false
+	}
+
 	// Something fell or was placed into our head cell: dig it out before it suffocates us.
 	if m.tryClearHead(ctx, w, p, feet) {
 		m.syncWorldState(w)
@@ -1370,7 +1396,14 @@ func (m *DiamondMiner) onClientInput(ctx Ctx, w *World, pk packet.Packet) (packe
 			if cls == miner.Air || cls == miner.Passable {
 				continue
 			}
-			if (digPos == minerFloor(feet) && !m.mayDigOwnFloor(feet, digPos)) || !m.safeToDig(w, digPos) {
+			ownFloor := digPos == minerFloor(feet) && !m.mayDigOwnFloor(feet, digPos)
+			if lava, ok := m.plugNextTo(w, digPos); ok && !ownFloor && m.plugEnabled() &&
+				blockCenterDist(p.Position, protocol.BlockPos{digPos.X, digPos.Y, digPos.Z}) <= maxBlockReach {
+				m.beginPlug(ctx, w, digPos, lava)
+				m.syncWorldState(w)
+				return p, false
+			}
+			if ownFloor || !m.safeToDig(w, digPos) {
 				m.stopPlan(ctx, w)
 				m.syncWorldState(w)
 				return p, false
@@ -2029,6 +2062,11 @@ func (m *DiamondMiner) buildPlanRequest(w *World, kind minerPlanKind, start mine
 		fortPick = w.Inventory[fortSlot]
 	}
 
+	blockAt := minerBlockLookup(w)
+	if m.plugEnabled() && len(m.plugOK) > 0 {
+		blockAt = plugOverlay(maps.Clone(m.plugOK), blockAt) // the plan runs off-thread
+	}
+
 	recent := m.breadcrumbs.ReversePath()
 	if len(recent) > 64 {
 		recent = recent[:64]
@@ -2045,7 +2083,7 @@ func (m *DiamondMiner) buildPlanRequest(w *World, kind minerPlanKind, start mine
 		maxOreDist:   maxOreDist,
 		recentVisits: recent,
 		opts:         opts,
-		blockAt:      minerBlockLookup(w),
+		blockAt:      blockAt,
 		skip:         skipSnap,
 		snapWorld:    snapshotWorldForTiming(w, effPick, fortPick),
 		effPick:      effPick,
@@ -2086,6 +2124,7 @@ func minerBlockLookup(w *World) func(x, y, z int32) (string, bool) {
 }
 
 func (m *DiamondMiner) requestOrePlan(ctx Ctx, w *World, feet miner.Pos, ores []miner.Pos) {
+	m.approvePlugs(w, ores)
 	req := m.buildPlanRequest(w, minerPlanOre, feet, ores, miner.Pos{})
 	m.dispatchPlan(ctx, w, req)
 }

@@ -204,9 +204,10 @@ func TestPacketMinerLookAtMiningTurnsCameraTowardBlocks(t *testing.T) {
 	env := newPacketMinerEnv(t)
 	ore := miner.Pos{X: 0, Y: -58, Z: 6}
 	env.setBlock(ore, "minecraft:deepslate_diamond_ore")
-	if !env.mod.lookAtMining.Value {
-		t.Fatal("Look At Mining should default on")
+	if env.mod.lookAtMining.Value {
+		t.Fatal("Look At Mining should default off (free look while mining)")
 	}
+	env.mod.lookAtMining.Value = true
 	runPacketMiner(t, env, ore, 600, nil)
 
 	turns := sentTo[*packet.MovePlayer](env.ctx.toClient)

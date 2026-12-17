@@ -19,6 +19,7 @@ const (
 	enchantSilkTouch    int16 = 16
 	enchantUnbreaking   int16 = 17
 	enchantFortune      int16 = 18
+	enchantMending      int16 = 26
 )
 
 // itemEnchants extracts the Bedrock NBT "ench" list from it as map[enchantID]level.

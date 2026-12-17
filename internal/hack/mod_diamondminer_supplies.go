@@ -190,6 +190,35 @@ func minerLowArmour(w *World, minLeft int) (string, int, bool) {
 	return "", 0, false
 }
 
+// minerStoneBlocks are the plain stone-type blocks tunnelling fills the inventory with.
+var minerStoneBlocks = setOf("cobbled_deepslate", "deepslate", "cobblestone", "stone", "tuff", "gravel",
+	"granite", "diorite", "andesite", "dirt", "calcite", "smooth_basalt", "basalt", "blackstone", "netherrack",
+	"dripstone_block", "clay")
+
+// minerFullStoneSlot returns a full stack of stone-type blocks to throw away: never the held slot, a
+// customised stack, or the last stack of filler blocks (kept for plugging lava and sealing).
+func minerFullStoneSlot(w *World) (int, bool) {
+	fillers := 0
+	for i := 0; i < min(36, len(w.Inventory)); i++ {
+		if minerFiller[strings.TrimPrefix(w.ItemName(w.Inventory[i]), "minecraft:")] {
+			fillers++
+		}
+	}
+	best := -1
+	for i := 0; i < min(36, len(w.Inventory)); i++ {
+		it := w.Inventory[i]
+		name := strings.TrimPrefix(w.ItemName(it), "minecraft:")
+		if it.Stack.Count < 64 || !minerStoneBlocks[name] || i == w.Self.HeldSlot || len(it.Stack.NBTData) > 0 ||
+			(minerFiller[name] && fillers <= 1) {
+			continue
+		}
+		if best < 0 || (best < 9 && i >= 9) { // main inventory before the hotbar
+			best = i
+		}
+	}
+	return best, best >= 0
+}
+
 // minerJunkSlotWith picks the junk stack to drop: the biggest, main inventory before hotbar, never the held
 // slot and never the last stack of filler blocks. allowMobPlant adds the opt-in mob/plant drops.
 func minerJunkSlotWith(w *World, allowMobPlant bool) (int, bool) {
@@ -463,6 +492,16 @@ func (m *DiamondMiner) supplies(ctx Ctx, w *World) bool {
 			m.sv.recoveryReason = "drop-junk"
 			m.sv.dropVerifyPending = true
 			m.sv.dropFreeBefore = w.FreeSlots()
+			m.pauseFor(ctx, w, "sorting inventory")
+			return true
+		}
+	}
+
+	// Stone-type blocks are thrown as soon as a stack fills up, so the inventory never fills with them.
+	if !m.ignoringInventory() && !threatened && canMove && s.cooldown == 0 && s.dropWait == 0 {
+		if slot, ok := minerFullStoneSlot(w); ok {
+			s.dropping, s.dropSlot, s.dropPhase = true, slot, 0
+			m.sv.recoveryReason = "drop-junk"
 			m.pauseFor(ctx, w, "sorting inventory")
 			return true
 		}
