@@ -29,23 +29,81 @@ function riskBadges(hackId) {
   return badges;
 }
 
-const CATEGORY_ICONS = {
-  combat: "/img/combat.png",
-  movement: "/img/movement.png",
-  player: "/img/player.png",
-  render: "/img/render.png",
-  world: "/img/world.png",
-  other: "/img/other.png",
-  visibility: "/img/visibility.png",
-};
-
 function categoryOf(mod) {
   return String((mod && mod.category) || "").replace(/^Hacks · /, "") || "Other";
 }
 
-function categoryIcon(cat) {
-  const key = String(cat || "").trim().toLowerCase();
-  return CATEGORY_ICONS[key] || "/img/other.png";
+// What a module tile shows at a glance: [icon in icons.css, a few words, shorter name if needed].
+// The server's full description is in the tile's details.
+const MODULE_LOOK = {
+  xray: ["ore", "Ores through walls"],
+  daylight: ["sun", "Always noon"],
+  clear_weather: ["cloud", "No rain or storms"],
+  night_vision: ["moon", "Sharper in the dark", "Night Vision"],
+  coordinates: ["axes", "Position on screen"],
+  hud: ["hud", "Speed and ping"],
+  waypoints: ["flag", "Opens the map", "Waypoints"],
+  autopotion: ["potion", "Heals at low health"],
+  autoshield: ["shield", "Blocks attacks"],
+  autototem: ["totem", "Totem in off hand"],
+  autoweapon: ["swords", "Picks your weapon"],
+  dragonaura: ["dragon", "Hits the dragon"],
+  projectileguard: ["fireball", "Swats fireballs"],
+  killaura: ["sword", "Hits what is near"],
+  triggerbot: ["crosshair", "Hits your target"],
+  velocity: ["push", "Less knockback"],
+  autosprint: ["sprint", "Sprints for you"],
+  autowalk: ["steps", "Walks hands-free"],
+  fly: ["wings", "Fly in survival"],
+  packetmove: ["move", "Walks to a position"],
+  safewalk: ["boot", "Sneaks at edges"],
+  voidrescue: ["rocket", "Escapes the void"],
+  antiblind: ["eye", "No blindness"],
+  blockesp: ["cube", "Outlines blocks"],
+  breadcrumbs: ["trail", "Shows your trail"],
+  esp: ["creeper", "Boxes around mobs"],
+  freecam: ["camera", "Camera only"],
+  fullbright: ["lamp", "Light everywhere"],
+  itemesp: ["sack", "Dropped items"],
+  lavaguard: ["bucket", "Warns of hidden lava"],
+  nametags: ["tag", "Names through walls"],
+  storageesp: ["chest", "Chests through walls"],
+  tracers: ["tracer", "Lines to mobs"],
+  antiafk: ["clock", "Avoids idle kicks"],
+  autoarmor: ["armor", "Wears best armor"],
+  autoeat: ["food", "Eats when hungry"],
+  autofish: ["fish", "Reels in and recasts"],
+  autoleave: ["door", "Leaves at low health"],
+  replenish: ["stack", "Refills the hotbar"],
+  autorespawn: ["bed", "Respawns right away"],
+  cheststealer: ["loot", "Empties open chests"],
+  durability: ["anvil", "Warns of worn gear"],
+  nofall: ["feather", "No fall damage"],
+  vitalshud: ["heart", "Warns at low health"],
+  airplace: ["float", "Places blocks in air"],
+  autobuilder: ["house", "Builds a structure"],
+  autofarm: ["wheat", "Harvests, replants"],
+  autoplacer: ["wall", "Fills walls, floors"],
+  autotool: ["shovel", "Best tool to dig"],
+  autotorch: ["torch", "Torches as you walk"],
+  autotunnel: ["tunnel", "Digs Nether tunnels"],
+  diamondminer: ["gem", "Finds diamonds"],
+  fastmine: ["bolt", "Breaks blocks faster"],
+  surface: ["up", "Digs up to the sky"],
+  treechop: ["axe", "Chops whole trees"],
+  veinminer: ["pickaxe", "Mines the whole vein"],
+  chatlog: ["chat", "Saves chat each day"],
+  chestindex: ["search", "Remembers chests"],
+  dangeralert: ["bell", "Warns of creepers"],
+  friends: ["star", "Never attacked"],
+  macro: ["script", "Runs saved steps"],
+  radar: ["radar", "Lists who is near"],
+  social: ["people", "Joins and leaves"],
+};
+const CATEGORY_ICONS = { Combat: "sword", Movement: "steps", Render: "eye", Player: "heart" };
+function moduleLook(mod) {
+  const [icon, hint, name] = MODULE_LOOK[mod?.hack_id || mod?.id] || [];
+  return { icon: icon || CATEGORY_ICONS[categoryOf(mod)] || "cube", hint: hint || mod?.description || "", name: name || mod?.name || "" };
 }
 
 function moduleMatches(mod, query) {
@@ -57,6 +115,7 @@ function moduleMatches(mod, query) {
     mod.id,
     categoryOf(mod),
     mod.description,
+    moduleLook(mod).hint,
     mod.command,
   ];
   if (Array.isArray(mod.controls)) {
@@ -194,7 +253,8 @@ const SUBCOMMANDS = {
   ],
   ".wp": [
     { sub: "add", hint: "Save a waypoint at current position" },
-    { sub: "list", hint: "List saved waypoints" },
+    { sub: "list", hint: "List waypoints in this dimension" },
+    { sub: "list all", hint: "List waypoints in every dimension" },
     { sub: "del", hint: "Delete a waypoint" },
     { sub: "select", hint: "Point HUD at waypoint" },
     { sub: "near", hint: "List nearby waypoints" },
@@ -394,7 +454,7 @@ function numericSetting(control, raw) {
   if (control.type === "int" && !Number.isInteger(value)) return { error: "Enter a whole number." };
   const { min, max } = control;
   if (typeof min === "number" && max > min && (value < min || value > max)) {
-    return { error: `Range ${min}–${max}` };
+    return { error: `Use ${min} to ${max}.` };
   }
   return { value: String(value) };
 }
@@ -511,6 +571,17 @@ function sampleBreadcrumbs(trail, meta, limit = 300) {
   return trail;
 }
 
+// Connection checks as rows: all of them, or only the ones that need attention.
+function checkRows(health, faultsOnly) {
+  if (!health) return [];
+  const checks = Array.isArray(health.checks) && health.checks.length ? health.checks : fallbackChecksFromStatus(health);
+  const looks = { ready: ["ok", "check", ""], problem: ["err", "warn", "problem"], checking: ["warn", "clock", "checking"], disabled: ["off", "minus", "off"] };
+  return checks.filter((c) => !faultsOnly || c.state === "problem" || c.state === "checking").map((c) => {
+    const [state, icon, note] = looks[c.state] || ["off", "minus", "not checked yet"];
+    return { label: c.label, detail: c.detail || "", state, icon, note };
+  });
+}
+
 function worstPipelineState(states) {
   if (states.includes("err")) return "err";
   if (states.includes("warn")) return "warn";
@@ -589,7 +660,7 @@ function playButtonState({ health, realm, busy, action } = {}) {
   }
   if (busy && action === "repair") {
     return {
-      label: bridgeStatus === "offline" ? "Starting MuMu…" : "Repairing bridge…",
+      label: bridgeStatus === "offline" ? "Starting MuMu…" : "Reconnecting MuMu…",
       action: "none",
       disabled: true,
       pulse: true,
@@ -614,7 +685,7 @@ function playButtonState({ health, realm, busy, action } = {}) {
     return { label: "Joining…", action: "none", disabled: true, pulse: true };
   }
   if (bridgeStatus === "degraded" || bridgeStatus === "offline") {
-    return { label: "Fix bridge first", action: "repair", disabled: sessions > 0, pulse: false };
+    return { label: bridgeStatus === "offline" ? "Start MuMu" : "Reconnect MuMu", action: "repair", disabled: sessions > 0, pulse: false };
   }
   if (!realm) {
     return { label: "Choose a Realm", action: "none", disabled: true, pulse: false };
@@ -645,12 +716,6 @@ function toNether(x, z) {
 
 function toOverworld(x, z) {
   return { x: Math.floor(x * 8), z: Math.floor(z * 8) };
-}
-
-function displayCoords(x, z, nativeDim, frame) {
-  if (frame === "nether" && nativeDim === 0) return toNether(x, z);
-  if (frame === "overworld" && nativeDim === 1) return toOverworld(x, z);
-  return { x: Math.floor(x), z: Math.floor(z) };
 }
 
 function facingVector(yaw) {
@@ -746,6 +811,57 @@ function dimensionBadge(dim) {
   return { id: "overworld", label: "Overworld", tone: "ok", color: "#3ddc5c" };
 }
 
+// ---------- places on the map ----------
+// The waypoints and last death of one dimension in the order to show them: what the HUD points at,
+// then nearest first, or by name when you are somewhere else and nothing here has a distance.
+function placesIn(meta, dim) {
+  const player = meta?.player;
+  const from = player?.has_position && (player.dimension ?? 0) === dim ? player : null;
+  const places = (meta?.waypoints || []).filter((wp) => (wp.dimension ?? 0) === dim).map((wp) => ({ ...wp, kind: "wp", key: wp.id || wp.name }));
+  const death = meta?.last_death;
+  if (death && (death.dimension ?? 0) === dim) places.push({ ...death, kind: "death", key: "death", name: "Last death" });
+  for (const p of places) {
+    p.tracked = Boolean(meta.tracking) && meta.tracking === p.key;
+    p.distance = from ? Math.hypot(p.x - from.x, p.z - from.z) : null;
+  }
+  return places.sort((a, b) => b.tracked - a.tracked || (from ? a.distance - b.distance : a.name.localeCompare(b.name)));
+}
+
+// How many waypoints each dimension holds: [Overworld, Nether, End].
+function waypointCounts(meta) {
+  return [0, 1, 2].map((dim) => (meta?.waypoints || []).filter((wp) => (wp.dimension ?? 0) === dim).length);
+}
+
+// "40m SW": how far and which way, as the map shows it (north is up).
+function bearingTo(from, x, z) {
+  const dx = x - from.x, dz = z - from.z;
+  const far = formatMapDistance(x, z, from.x, from.z);
+  return Math.hypot(dx, dz) < 1 ? far : far + " " + compass(Math.atan2(-dx, dz) * (180 / Math.PI));
+}
+
+// Where a portal at this spot comes out, or null in the End.
+function portalSide(x, z, dim) {
+  if (dim === 0) return { ...toNether(x, z), dimension: 1 };
+  if (dim === 1) return { ...toOverworld(x, z), dimension: 0 };
+  return null;
+}
+
+// Where to look first in a dimension you are not in: the other end of a portal at your feet, else its first place.
+function peekCenter(meta, dim) {
+  const p = meta?.player;
+  const portal = p?.has_position ? portalSide(p.x, p.z, p.dimension ?? 0) : null;
+  if (portal?.dimension === dim) return { x: portal.x, z: portal.z };
+  const first = placesIn(meta, dim)[0];
+  return first ? { x: first.x, z: first.z } : { x: 0, z: 0 };
+}
+
+// Keeps a box only when it covers none of the boxes kept before it, so labels never print over each other.
+function claimBox(taken, box) {
+  if (taken.some((t) => box.x < t.x + t.w && t.x < box.x + box.w && box.y < t.y + t.h && t.y < box.y + box.h)) return false;
+  taken.push(box);
+  return true;
+}
+
 const CHUNKBASE_SEED_MAP = "https://www.chunkbase.com/apps/seed-map";
 
 function parseChunkbaseLink(value) {
@@ -820,21 +936,27 @@ function connSummary(health, opts = {}) {
     const parts = [r.player];
     if (r.ping !== "—") parts.push(r.ping);
     if (r.uptime !== "—") parts.push(r.uptime);
-    return { state: failing.length ? "warn" : "ok", text: parts.join(" · ") };
+    return { state: failing.length ? "warn" : "ok", text: parts.join(", ") };
   }
   if (failing.length) {
     const worst = failing.find((c) => c.state === "problem") || failing[0];
     return { state: worst.state === "problem" ? "err" : "warn", text: worst.label + ": " + (worst.state === "problem" ? "problem" : "checking") };
   }
-  return { state: "ok", text: "Ready · not in game" };
+  return { state: "ok", text: "Ready, not in game" };
 }
+
+const RISK_NOTES = {
+  experimental: "Experimental: it may misbehave.",
+  "unit-tested": "Not proven in a live game yet.",
+  "rubber-band": "The server may pull you back.",
+};
 
 // One compact risk marker per module instead of a pile of badges.
 function riskLevel(hackId) {
   const badges = riskBadges(hackId);
   if (!badges.length) return null;
   const ids = badges.map((b) => b.id);
-  const title = badges.map((b) => b.label).join(" · ");
+  const title = badges.map((b) => RISK_NOTES[b.id]).join(" ");
   if (ids.includes("experimental") || ids.includes("rubber-band")) {
     return { level: "risk", label: ids.includes("experimental") ? "Experimental" : "Rubber-band", title };
   }
@@ -866,12 +988,36 @@ function feedLevel(text) {
   return "";
 }
 
+// A Realm chat entry as a feed line.
+function chatLine(e) {
+  return { who: e.sender ? e.sender + (e.friend ? " (friend)" : "") : "", text: (e.muted ? "[muted] " : "") + (e.message || ""), time: e.time };
+}
+
+// "AutoTotem: totem in off hand" -> who says it and what, so the feed can be scanned by source.
+function feedParts(text) {
+  const m = /^([A-Z][\w/ ]{1,28}): (.+)$/s.exec(String(text || ""));
+  return m ? { source: m[1], text: m[2] } : { source: "", text: String(text || "") };
+}
+
 function vitalLevel(value) {
   const v = Number(value);
   if (!Number.isFinite(v)) return "";
   if (v <= 6) return "low";
   if (v <= 12) return "mid";
   return "";
+}
+
+// Map canvases draw one canvas pixel per screen pixel, so labels keep their size in a narrow pane.
+// 0 means "not laid out yet, leave it alone".
+function canvasPixels(width) {
+  const w = Math.round(Number(width) || 0);
+  return w < 1 ? 0 : Math.max(160, Math.min(640, w));
+}
+
+// Hearts and food as the game draws them: ten pips, each worth two points.
+function pips(value) {
+  const v = Math.max(0, Math.min(20, Math.ceil(Number(value) || 0)));
+  return Array.from({ length: 10 }, (_, i) => (v >= i * 2 + 2 ? "full" : v === i * 2 + 1 ? "half" : "empty"));
 }
 
 // Enter in the Mods search toggles the module only when exactly one toggleable module matches.
@@ -881,18 +1027,22 @@ function singleMatch(mods, query) {
   return hits.length === 1 ? hits[0] : null;
 }
 
-// Quick strip = modules that are on, then pinned ones that are off; stable order, no duplicates.
+// Quick switches = pinned modules in pin order, then anything else that is on. Toggling a pinned
+// switch never moves it, so the next click lands where the last one did.
 function quickChips(hacks, pinIds) {
   const list = Array.isArray(hacks) ? hacks : [];
-  const seen = new Set();
-  const out = [];
+  const out = pinnedModules(list, pinIds);
+  const seen = new Set(out.map((m) => m.hack_id));
   for (const m of list) {
     if (m && m.hack_id && m.state === "On" && !seen.has(m.hack_id)) { seen.add(m.hack_id); out.push(m); }
   }
-  for (const m of pinnedModules(list, pinIds)) {
-    if (!seen.has(m.hack_id)) { seen.add(m.hack_id); out.push(m); }
-  }
   return out;
+}
+
+// What a running job says it is doing right now, from /api/live; "" when it does not report.
+const JOB_LIVE_FIELD = { miner: "miner", area: "area", place: "placer", tunnel: "tunnel", move: "moving", cut: "cut" };
+function jobStatus(id, live) {
+  return String(live?.[JOB_LIVE_FIELD[id]] || "").trim();
 }
 
 function itemLabel(name) {
@@ -901,19 +1051,19 @@ function itemLabel(name) {
 
 // ---------- jobs ----------
 // Every long-running task. `panel` jobs own a panel in the Jobs view; the others only appear in
-// the Running strip (they are plain module toggles). Ids match /api/health running_jobs.
+// Home while they run (they are plain module toggles). Ids match /api/health running_jobs.
 const JOBS = [
-  { id: "miner", label: "Diamond Miner", stop: ".miner stop", module: "diamondminer", panel: true },
-  { id: "area", label: "Area Mine", stop: ".miner area stop", panel: true },
-  { id: "place", label: "Auto Place", stop: ".place stop", module: "autoplacer", panel: true },
-  { id: "tunnel", label: "Ancient Debris / Tunnel", stop: ".autotunnel stop", module: "autotunnel", panel: true },
-  { id: "surface", label: "Surface", stop: ".surface stop", module: "surface", panel: true },
-  { id: "build", label: "AutoBuild", stop: ".build stop", module: "autobuilder", panel: true },
-  { id: "move", label: "Move", stop: ".goto stop", panel: true },
-  { id: "macros", label: "Macros", stop: ".macro stop", panel: true },
-  { id: "cut", label: "Packet Cut", stop: ".cut off", panel: true },
-  { id: "vein", label: "VeinMiner", stop: ".vein stop" },
-  { id: "chop", label: "TreeChop", stop: ".chop stop" },
+  { id: "miner", icon: "gem", label: "Diamond Miner", stop: ".miner stop", module: "diamondminer", panel: true },
+  { id: "area", icon: "area", label: "Area Mine", stop: ".miner area stop", panel: true },
+  { id: "place", icon: "wall", label: "Auto Place", stop: ".place stop", module: "autoplacer", panel: true },
+  { id: "tunnel", icon: "tunnel", label: "Ancient Debris / Tunnel", stop: ".autotunnel stop", module: "autotunnel", panel: true },
+  { id: "surface", icon: "up", label: "Surface", stop: ".surface stop", module: "surface", panel: true },
+  { id: "build", icon: "house", label: "AutoBuild", stop: ".build stop", module: "autobuilder", panel: true },
+  { id: "move", icon: "move", label: "Move", stop: ".goto stop", panel: true },
+  { id: "macros", icon: "script", label: "Macros", stop: ".macro stop", panel: true },
+  { id: "cut", icon: "cut", label: "Packet Cut", stop: ".cut off", panel: true },
+  { id: "vein", icon: "pickaxe", label: "VeinMiner", stop: ".vein stop" },
+  { id: "chop", icon: "axe", label: "TreeChop", stop: ".chop stop" },
 ];
 const JOB_PANELS = JOBS.filter((j) => j.panel).map((j) => j.id);
 const DEFAULT_JOB_PINS = ["miner", "tunnel", "move"];
@@ -926,27 +1076,30 @@ function jobForModule(hackId) {
   return j ? j.id : null;
 }
 
-// Running strip entries: known jobs in JOBS order, then unknown ids so nothing running is hidden.
+// What is running: known jobs in JOBS order, then unknown ids so nothing running is hidden.
 function runningJobs(health) {
   const ids = Array.isArray(health?.running_jobs) ? health.running_jobs.map(String) : [];
   const out = JOBS.filter((j) => ids.includes(j.id));
-  for (const id of ids) if (!jobById(id) && !out.some((j) => j.id === id)) out.push({ id, label: id, stop: "" });
+  for (const id of ids) if (!jobById(id) && !out.some((j) => j.id === id)) out.push({ id, icon: "script", label: id, stop: "" });
   return out;
 }
 
-// Pinned job chips for Home: valid panel jobs only, pins order, no duplicates. Packet Cut shows
-// only when pinned (it is unpinned by default); the Running strip covers it while armed.
-function jobChips(pins, runningIds) {
-  const running = new Set(Array.isArray(runningIds) ? runningIds : []);
-  const seen = new Set();
+// Why an area job cannot start yet, or "" when it can. `live` is the player state, null until known.
+function areaBlocker(id, live, mode) {
+  if (!live || (id === "place" && mode === "brush")) return "";
+  return /^Selected /.test(jobStatus(id, live)) ? "" : "Choose an area first.";
+}
+
+// The Jobs list on Home: pinned jobs first, always in pin order, then anything else that is
+// running. Starting or stopping a pinned job never moves a row.
+function homeJobs(pins, health) {
+  const running = runningJobs(health);
   const out = [];
   for (const raw of Array.isArray(pins) ? pins : DEFAULT_JOB_PINS) {
     const j = jobById(String(raw));
-    if (!j || !j.panel || seen.has(j.id)) continue;
-    seen.add(j.id);
-    out.push({ ...j, running: running.has(j.id) });
+    if (j?.panel && !out.some((x) => x.id === j.id)) out.push({ ...j, running: running.some((r) => r.id === j.id) });
   }
-  return out;
+  return [...out, ...running.filter((r) => !out.some((x) => x.id === r.id)).map((r) => ({ ...r, running: true }))];
 }
 
 // "Start with last settings" for a pinned job chip; "" when the job has no one-click start.
@@ -990,6 +1143,12 @@ function worldToggle(m) {
   return { command: WORLD_TOGGLES[m.id], on: /^on\b/i.test(String(m.state || "")) || /\(on\)/i.test(String(m.state || "")) };
 }
 
+// What a world tool's state says beyond on/off, which the tile already shows: "On (Preset: Nether)"
+// -> "Preset: Nether". An off or merely ready tool has nothing to add.
+function worldStateNote(state) {
+  return String(state || "").replace(/^((saved: )?off\b.*|ready)$/i, "").replace(/^(saved: )?on\b\s*/i, "").replace(/^\((.*)\)$/, "$1");
+}
+
 // How a module row behaves: "job" (status + Stop + Open in Jobs), "switch", "addon" (info line),
 // or "info" (no switch; e.g. waypoints).
 function moduleKind(m) {
@@ -1007,12 +1166,6 @@ function onCount(items) {
     if (m.hack_id ? m.state === "On" : worldToggle(m).on) n++;
   }
   return n;
-}
-
-// Top-bar pill text: "3 on · 1 running", compact "3·1" for narrow screens.
-function statusPill(on, running) {
-  const full = running ? `${on} on · ${running} running` : `${on} on`;
-  return { full, compact: running ? `${on}·${running}` : String(on) };
 }
 
 // Unread count since the last seen sequence number; never negative.
@@ -1173,14 +1326,14 @@ if (typeof globalThis !== "undefined") {
     jobById,
     jobForModule,
     runningJobs,
-    jobChips,
+    homeJobs,
     jobStartCommand,
     jobLogMatch,
     WORLD_TOGGLES,
     worldToggle,
+    worldStateNote,
     moduleKind,
     onCount,
-    statusPill,
     unreadCount,
     gotoCommand,
     CORNER_TARGETS,
@@ -1199,20 +1352,28 @@ if (typeof globalThis !== "undefined") {
     setPaneCount,
     dragSizes,
     failingChecks,
+    checkRows,
     inGameFromHealth,
     connSummary,
     riskLevel,
     xrayMode,
     compass,
     feedLevel,
+    feedParts,
+    chatLine,
     vitalLevel,
+    pips,
+    canvasPixels,
     singleMatch,
     quickChips,
+    jobStatus,
+    areaBlocker,
     itemLabel,
     RISK,
     riskBadges,
     categoryOf,
-    categoryIcon,
+    moduleLook,
+    MODULE_LOOK,
     moduleMatches,
     categoryCounts,
     presetDiff,
@@ -1240,7 +1401,12 @@ if (typeof globalThis !== "undefined") {
     screenToWorld,
     toNether,
     toOverworld,
-    displayCoords,
+    placesIn,
+    waypointCounts,
+    bearingTo,
+    portalSide,
+    peekCenter,
+    claimBox,
     facingVector,
     hitTest,
     clampMarkerToEdge,

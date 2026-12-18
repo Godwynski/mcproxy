@@ -1,38 +1,32 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import "./web/core.js";
-import "./web/end-cities.js";
+import { createContext, runInContext } from "node:vm";
+import { makeDom } from "./testdata/fake-dom.mjs";
+
+const scripts = await Promise.all(["core.js", "parts.js", "end-cities.js"].map((name) => readFile(new URL("./web/" + name, import.meta.url), "utf8")));
 
 const link = "https://www.chunkbase.com/apps/seed-map#seed=6396214517958105095&platform=bedrock_26_0";
 const city = { x: 88, y: 60, z: -1512 };
 const other = { x: 680, y: 65, z: -1744 };
 const player = { has_position: true, dimension: 2, x: -112, z: -1264 };
 
-class Element extends EventTarget {
-  textContent = "";
-  children = [];
-  dataset = {};
-  append(...items) { this.children.push(...items); }
-  replaceChildren(...items) { this.children = items; }
-  click() { this.dispatchEvent(new Event("click")); }
-  setAttribute() {}
-  contains() { return false; }
-  focus() {}
-}
-
 function fixture(values = new Map([["chunkbase-link:realm:7", link], ["chunkbase-link:realm:8", link]])) {
-  const elements = new Map(["end-cities", "end-cities-show", "end-cities-hide-done", "end-cities-status",
-    "end-cities-list", "end-city-selection", "end-city-coords", "end-city-waypoint", "end-city-go", "end-city-done"]
-    .map((id) => [id, new Element()]));
-  const get = (id) => elements.get(id);
+  const { document, get } = makeDom();
+  document.body.append(get("end-cities-list"), get("end-city-selection"));
+  const ctx = createContext({ document, Event, URL, URLSearchParams });
+  for (const code of scripts) runInContext(code, ctx);
   get("end-cities-show").checked = true;
   const requests = [];
   const waypoints = [];
   const walks = [];
   const focused = [];
   let load = async () => ({ cities: [other, city] });
-  const create = () => globalThis.createEndCityLayer({
-    document: { getElementById: get, createElement: () => new Element() },
+  const trays = []; // what the map was told about the tray
+  const create = () => ctx.createEndCityLayer({
+    document,
+    opened: () => trays.push("opened"),
+    closed: () => trays.push("closed"),
     storage: () => ({
       getItem: (key) => values.get(key),
       setItem: (key, value) => values.set(key, value),
@@ -45,7 +39,7 @@ function fixture(values = new Map([["chunkbase-link:realm:7", link], ["chunkbase
     go: (p) => walks.push(p),
     reportError: () => {},
   });
-  return { create, get, values, requests, waypoints, walks, focused, setLoad: (next) => { load = next; } };
+  return { create, get, document, trays, values, requests, waypoints, walks, focused, setLoad: (next) => { load = next; } };
 }
 
 test("End Cities requests use the full world seed, follow the viewport, and show distance-sorted pins", async () => {
@@ -56,13 +50,29 @@ test("End Cities requests use the full world seed, follow the viewport, and show
   const url = new URL(f.requests[0], "http://localhost");
   assert.equal(url.pathname, "/api/map/end-cities");
   assert.equal(url.searchParams.get("seed"), "6396214517958105095");
-  assert.match(f.get("end-cities-list").children[0].children[0].textContent, /88, -1512/);
-  f.get("end-cities-list").children[0].children[0].click();
+  const rows = () => f.get("end-cities-list").children;
+  assert.deepEqual(rows().map((li) => li.querySelector(".mod-name").textContent), ["88, -1512", "680, -1744"]);
+  assert.equal(rows()[0].querySelector(".far").textContent, "319m NE");
+  rows()[0].querySelector(".mod-main").click();
   assert.deepEqual(f.focused, [city]);
+  assert.equal(f.get("end-city-selection").hidden, false);
+  assert.equal(f.get("end-city-coords").textContent, "88, 60, -1512");
+  assert.equal(f.get("end-city-far").textContent, "319m NE");
+  assert.ok(rows()[0].classList.contains("open") && !rows()[1].classList.contains("open"));
   f.get("end-city-waypoint").click();
   assert.deepEqual(f.waypoints, [city]);
   f.get("end-city-go").click();
   assert.deepEqual(f.walks, [city], "Go walks to the selected city");
+  assert.equal(layer.isOpen(), true);
+  f.get("end-city-close").click();
+  assert.equal(f.get("end-city-selection").hidden, true);
+  rows()[1].querySelector(".mod-main").click();
+  rows()[1].querySelector(".mod-main").click(); // the same row again closes it
+  assert.equal(layer.isOpen(), false);
+  assert.deepEqual(f.trays, ["opened", "closed", "opened", "closed"]);
+  layer.select(city);
+  layer.close({ quiet: true });
+  assert.equal(f.trays.at(-1), "opened", "a quiet close leaves the map where it is");
 
   await layer.update({ target_id: "realm:7", player }, { x: -101, z: -1260 });
   assert.equal(f.requests.length, 1);

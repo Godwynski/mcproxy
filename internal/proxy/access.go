@@ -180,7 +180,7 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 			ID:              "coordinates",
 			Name:            "Coordinates",
 			Category:        "Render",
-			Description:     "Client-side coordinate HUD toggle with Use world default restoration.",
+			Description:     "Shows your coordinates on screen. World default goes back to the setting of the world.",
 			State:           coordState,
 			Available:       hasTarget,
 			Reason:          targetReason,

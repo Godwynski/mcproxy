@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 
 const coreSrc = await readFile(new URL("./web/core.js", import.meta.url), "utf8");
+const partsSrc = await readFile(new URL("./web/parts.js", import.meta.url), "utf8");
 const jobsSrc = await readFile(new URL("./web/jobs.js", import.meta.url), "utf8");
 
 // Fake DOM just deep enough for jobs.js: elements keep values, classes, attributes and children.
@@ -18,6 +19,7 @@ class Element extends EventTarget {
   append(...nodes) { this.children.push(...nodes); }
   replaceChildren(...nodes) { this.children = nodes; }
   closest() { return null; }
+  querySelector(sel) { return sel.startsWith(".job-head") ? (this.head ??= new Element()) : null; }
 }
 
 function loadJobs({ visible = "jobs" } = {}) {
@@ -31,9 +33,8 @@ function loadJobs({ visible = "jobs" } = {}) {
   const stored = {};
   const globals = {
     byId: get,
-    el: (tag, cls, text) => { const n = new Element(); n.className = cls || ""; if (text != null) n.textContent = text; return n; },
     window: Object.assign(new EventTarget(), { goTo: (...a) => walks.push(a), liveState: () => ({ x: 10.7, y: 64.2, z: -3.5 }) }),
-    document: { querySelectorAll: (sel) => (sel.includes(".job-go") ? startButtons : []), querySelector: () => null, activeElement: null, hidden: false, createTextNode: (s) => ({ textContent: s }) },
+    document: { createElement: () => new Element(), querySelectorAll: (sel) => (sel.includes(".job-go") ? startButtons : []), querySelector: () => null, activeElement: null, hidden: false, createTextNode: (s) => ({ textContent: s }) },
     onHealth: (fn) => listeners.health.push(fn),
     onModules: (fn) => listeners.modules.push(fn),
     onLive: (fn) => listeners.live.push(fn),
@@ -47,6 +48,7 @@ function loadJobs({ visible = "jobs" } = {}) {
   };
   const ctx = createContext({ ...globals, EventTarget, Event, CustomEvent });
   runInContext(coreSrc, ctx);
+  runInContext(partsSrc, ctx);
   runInContext(jobsSrc, ctx);
   return { ctx, get, commands, walks, views, startButtons, listeners, stored, click: (id) => get(id).dispatchEvent(new Event("click")) };
 }
@@ -91,6 +93,10 @@ test("running jobs mark their panel and Start buttons explain why they are disab
   assert.ok(j.get("job-tunnel").classes.has("running"));
   assert.ok(!j.get("job-miner").classes.has("running"));
   assert.equal(j.get("surface-line").textContent, "Digging up");
+  const tabs = j.get("job-strip").children;
+  assert.deepEqual(tabs.filter((b) => b.className.includes(" on")).map((b) => b.children[1].textContent), ["Ancient Debris / Tunnel", "Surface"]);
+  assert.equal(tabs[0].children[0].children[0].className, "ic ic-gem", "each job tab carries its icon");
+  assert.equal(tabs[0].getAttribute("aria-pressed"), "true");
   assert.equal(j.get("jobs-note").hidden, true);
 });
 
@@ -117,4 +123,44 @@ test("job logs only receive the messages that belong to them", () => {
   for (const fn of j.listeners.feed) fn([{ text: "AutoTunnel: stopped (lava ahead)", time: "2026-12-16T00:00:00Z" }, { text: "Packet cut armed", time: "2026-12-16T00:00:01Z" }]);
   assert.deepEqual(Object.keys(logs).sort(), ["cut", "tunnel"]);
   assert.equal(logs.tunnel.children.length, 1);
+});
+
+test("the pin in a job's header puts it on Home, takes it off again, and says which it is", () => {
+  const j = loadJobs();
+  const pin = j.get("job-area").head.children[0];
+  let told = 0;
+  j.ctx.window.addEventListener("launcher:jobpins", () => told++);
+  assert.equal(pin.getAttribute("aria-pressed"), "false");
+  pin.dispatchEvent(new Event("click"));
+  assert.ok(j.stored["launcher.jobPins"].includes("area"));
+  assert.equal(pin.getAttribute("aria-pressed"), "true");
+  assert.equal(pin.textContent, "Pinned to Home");
+  pin.dispatchEvent(new Event("click"));
+  assert.ok(!j.stored["launcher.jobPins"].includes("area"));
+  assert.equal(pin.textContent, "Pin to Home");
+  assert.equal(told, 2, "Home hears about every change");
+});
+
+test("area jobs cannot start until an area is chosen, except the floor brush", () => {
+  const j = loadJobs();
+  j.listeners.health[0]({ active_sessions: 1, upstream_state: "connected", running_jobs: [] });
+  const say = (state) => j.listeners.live[0]({ in_game: true, state });
+  const area = j.get("area-start");
+  const place = j.get("place-start");
+  j.get("place-mode").value = "bottom";
+  say({});
+  assert.equal(area.disabled, true);
+  assert.equal(area.title, "Choose an area first.");
+  assert.equal(place.disabled, true);
+  assert.match(j.get("area-line").textContent, /No area selected/);
+  say({ area: "Tap corner 1 in game…" });
+  assert.equal(area.disabled, true, "half a selection is not an area");
+});
+
+test("areaBlocker allows a selected area, the brush, and an unknown state", () => {
+  const { ctx } = loadJobs();
+  assert.equal(ctx.areaBlocker("area", { area: "Selected 16×1×16 (0 64 0 → 15 64 15)" }), "");
+  assert.equal(ctx.areaBlocker("place", {}, "brush"), "");
+  assert.equal(ctx.areaBlocker("place", {}, "bottom"), "Choose an area first.");
+  assert.equal(ctx.areaBlocker("area", null), "", "before the first live update nothing is blocked");
 });

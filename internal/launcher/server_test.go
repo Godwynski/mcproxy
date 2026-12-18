@@ -82,7 +82,7 @@ func (f *fixtureRuntime) ActiveModuleCatalog() []proxy.ModuleInfo {
 func TestLauncherShowsRealmsAndLocalWorlds(t *testing.T) {
 	h, _ := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, nil, nil, nil)
 	for _, tt := range []struct{ path, want string }{
-		{"/", `class="wordmark">mcproxy<`},
+		{"/", `<title>mcproxy</title>`},
 		{"/api/realms", `"active_id":1`},
 		{"/api/worlds", "My local save"},
 		{"/api/status", `"menu_command":".mods"`},
@@ -282,21 +282,24 @@ func TestLauncherListsHacksWithSettingsAndCommandGuide(t *testing.T) {
 	if !seen["/binds.js"] || !strings.Contains(page, `id="binds-section"`) || !strings.Contains(page, `id="bind-sneak"`) {
 		t.Fatalf("keybinds UI missing from index page (scripts %v)", seen)
 	}
-	if font := get("/fonts/pixelify.woff2"); font.Code != http.StatusOK || !strings.HasPrefix(font.Body.String(), "wOF2") {
-		t.Fatalf("pixel font not served: %d", font.Code)
-	}
-	if css := get("/style.css"); css.Code != http.StatusOK || !strings.Contains(css.Body.String(), "/fonts/pixelify.woff2") {
-		t.Fatalf("style.css does not load the bundled font: %d", css.Code)
+	css := get("/style.css")
+	for _, path := range []string{"/fonts/handjet.woff2", "/fonts/atkinson-next.woff2"} {
+		if font := get(path); font.Code != http.StatusOK || !strings.HasPrefix(font.Body.String(), "wOF2") {
+			t.Fatalf("%s not served: %d", path, font.Code)
+		}
+		if css.Code != http.StatusOK || !strings.Contains(css.Body.String(), path) {
+			t.Fatalf("style.css does not load %s: %d", path, css.Code)
+		}
 	}
 
-	// The favicon and the top-bar mark are the same served SVG logo.
+	// The favicon and the rail mark are the same served SVG logo.
 	if !strings.Contains(page, `<link rel="icon" type="image/svg+xml" href="/img/logo.svg">`) || !strings.Contains(page, `class="logo" src="/img/logo.svg"`) {
-		t.Fatal("index page does not use /img/logo.svg for both the favicon and the top-bar logo")
+		t.Fatal("index page does not use /img/logo.svg for both the favicon and the rail logo")
 	}
 
 	// Every image the served page or stylesheet references must be served as a real image.
 	refs := map[string]bool{}
-	for _, page := range []string{"/", "/style.css"} {
+	for _, page := range []string{"/", "/style.css", "/icons.css", "/views.css"} {
 		for _, m := range regexp.MustCompile(`/img/[a-z0-9-]+\.(?:png|webp|svg)`).FindAllString(get(page).Body.String(), -1) {
 			refs[m] = true
 		}
@@ -429,8 +432,8 @@ func TestLauncherDefaultsAndUTF8Charset(t *testing.T) {
 			t.Fatalf("%s /map.html returned %d with %d bytes", method, w.Code, w.Body.Len())
 		}
 	}
-	if img := get("/img/combat.png"); img.Code != http.StatusOK || img.Header().Get("Content-Type") != "image/png" {
-		t.Fatalf("GET /img/combat.png Content-Type = %q, want image/png", img.Header().Get("Content-Type"))
+	if font := get("/fonts/handjet.woff2"); font.Code != http.StatusOK || !strings.Contains(font.Header().Get("Content-Type"), "woff2") {
+		t.Fatalf("GET /fonts/handjet.woff2 Content-Type = %q, want a woff2 font type", font.Header().Get("Content-Type"))
 	}
 
 	// All shell routes serve the single-page app shell and have no duplicate id attributes.

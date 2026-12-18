@@ -190,3 +190,38 @@ func TestReadJSON(t *testing.T) {
 		t.Fatalf("unmovable damaged file = (%v, %v), want parse error", ok, err)
 	}
 }
+
+// Another process holding the file for a moment must not lose the save.
+func TestWriteFileAtomicSurvivesBriefLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	held, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := time.AfterFunc(30*time.Millisecond, func() { _ = held.Close() })
+	defer release.Stop()
+	if err := WriteFileAtomic(path, []byte("new"), 0o600); err != nil {
+		t.Fatalf("save lost while the file was briefly open: %v", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "new" {
+		t.Fatalf("content = %q, want new", got)
+	}
+}
+
+func TestWriteFileAtomicReportsPermanentFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	if err := os.MkdirAll(filepath.Join(path, "child"), 0o700); err != nil { // a folder can never be replaced by a file
+		t.Fatal(err)
+	}
+	if err := WriteFileAtomic(path, []byte("x"), 0o600); err == nil {
+		t.Fatal("writing over a folder reported success")
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Fatalf("temp file left behind: %v", entries)
+	}
+}

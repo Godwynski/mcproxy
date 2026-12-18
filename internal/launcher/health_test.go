@@ -1,11 +1,13 @@
 package launcher
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"mcproxy/internal/proxy"
 )
@@ -266,5 +268,58 @@ func TestConnectionDoctorSaysWhatBlocksBridgeChecksWhenDeviceIsOffline(t *testin
 		if (c.ID == "tcp" || c.ID == "udp") && c.Detail == "Checked once the MuMu device responds." {
 			t.Errorf("%s keeps the offline wording on a healthy bridge", c.ID)
 		}
+	}
+}
+
+// slowDevice answers a health check only when told to, like MuMu's ADB while the emulator is off.
+type slowDevice struct {
+	fixtureDevice
+	answer chan BridgeHealth
+}
+
+func (d *slowDevice) Health(ctx context.Context, _ int) BridgeHealth {
+	select {
+	case got := <-d.answer:
+		return got
+	case <-ctx.Done():
+		return BridgeHealth{Status: "unknown", Detail: "did not finish"}
+	}
+}
+
+func TestHealthAnswersQuicklyWhileTheDeviceCheckIsSlow(t *testing.T) {
+	dev := &slowDevice{answer: make(chan BridgeHealth, 1)}
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, dev, &fixtureRuntime{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func() HealthResponse {
+		t.Helper()
+		start := time.Now()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8787/api/health", nil))
+		if took := time.Since(start); took > 2*time.Second {
+			t.Fatalf("health took %s", took)
+		}
+		var got HealthResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	first := get()
+	if first.Bridge.Status != "checking" || first.Checks[1].ID != "adb" || first.Checks[1].State != "checking" {
+		t.Fatalf("before any check finished: bridge %q, adb check %+v", first.Bridge.Status, first.Checks[1])
+	}
+	dev.answer <- BridgeHealth{Status: "offline", Detail: "closed"}
+	if got := get(); got.Bridge.Status != "offline" {
+		t.Fatalf("finished check not used: %+v", got.Bridge)
+	}
+	if got := get(); got.Bridge.Status != "offline" {
+		t.Fatalf("slow recheck dropped the last result: %+v", got.Bridge)
+	}
+	dev.answer <- BridgeHealth{Status: "healthy", ADBConnected: true, TCPReverse: true, UDPRelay: true}
+	if got := get(); got.Bridge.Status != "healthy" || got.Status != "ok" {
+		t.Fatalf("recovery not reported: %+v", got)
 	}
 }

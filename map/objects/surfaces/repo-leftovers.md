@@ -24,11 +24,11 @@ Separating `leftover` and `ghost` trees onto one card stops cold agents from mis
   - `cmd/elytrabench/main.go`: joins the local BDS headless, gives itself an elytra and measures whether server-authoritative movement accepts positions beyond its own glide simulation. Result 2026-12-06: it does not. Offsets are corrected and never add real distance, so a rocket-free elytra "fly" cannot work by packets. `-mode rescue` (`cmd/elytrabench/rescue.go`) replays `hack.VoidRescue`'s real inputs instead: result 2026-12-16 on BDS 1.26.71, glide + 6 rockets at pitch -80 climbed ~+180 blocks in 6 s; a deploy input sent while already gliding ends the glide.
   - `cmd/placebench/main.go`: joins the local BDS headless and measures which survival block placements the server accepts (reach, mid-air cells, supports behind walls, away-facing faces, aim, several per tick, while gliding), checking each cell with `/testforblock` via `scripts/bds_console.py`.
 - **Local BDS test harness (`leftover`):** `bds/`, `bds-dl/`, `config.bds.json`, `scripts/bds_console.py`, `scripts/bdscmd.sh`, `scripts/minertest-*.sh`, `scripts/keytest.sh`, `scripts/packettest.sh` — used for local Bedrock Dedicated Server integration runs and `internal/proxy/autobuild*_bds_test.go`.
-- **Companion Bedrock addon (`leftover`):** `addons/example-survival/` — optional Realm behavior pack (`/example:menu`, `/example:reset` referenced in `internal/launcher/server.go:347-348`).
+- **Companion Bedrock addon (`leftover`):** `addons/example-survival/` — optional Realm behavior pack (`/example:menu`, `/example:reset` referenced in `internal/launcher/server.go:349-350`).
 - **Historical docs (`ghost` / `leftover`):** `docs/archive/plan-2026-11.md`, `docs/rd/*`, `docs/archive/hack-tasks/*`, `docs/plans/*` — past design briefs and task specs; superseded by live Go/JS code.
 - **Root build/log clutter (`leftover`):** `proxy-*.exe`, `*.exe~`, `xray.test.exe`, `probe.exe`, `realms.exe`, `live.log`, `proxy-*.log`, `world-launcher.log`, `.backup/`, `graphify-out/`.
 
-Citations: `cmd/realms/main.go:1-33`, `cmd/minerbench/main.go:1-10`, `cmd/elytrabench/main.go:1-10`, `cmd/placebench/main.go:1-8`, `internal/launcher/server.go:347-348`.
+Citations: `cmd/realms/main.go:1-33`, `cmd/minerbench/main.go:1-10`, `cmd/elytrabench/main.go:1-10`, `cmd/placebench/main.go:1-8`, `internal/launcher/server.go:349-350`.
 
 ## Connected to
 

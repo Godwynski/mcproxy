@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"math"
 	"mcproxy/internal/keybind"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -978,15 +979,28 @@ func (s *session) handleWaypointCommandLocked(args []string) error {
 		return s.say(fmt.Sprintf("Saved waypoint %q at %d, %d, %d (%s).",
 			wp.Name, int(math.Floor(float64(wp.X))), int(math.Floor(float64(wp.Y))), int(math.Floor(float64(wp.Z))), nav.DimensionTag(wp.Dimension)))
 	case "list":
-		wps := s.waypoints.List(s.target.ID)
-		if len(wps) == 0 {
+		all := len(args) > 1 && strings.EqualFold(args[1], "all")
+		wps, elsewhere := s.waypointsHereLocked()
+		if len(wps)+len(elsewhere) == 0 {
 			return s.say("No waypoints saved for this world.")
+		}
+		rest := ""
+		if all {
+			wps = append(wps, elsewhere...)
+		} else if len(elsewhere) > 0 {
+			rest = fmt.Sprintf("%d in other dimensions: .wp list all", len(elsewhere))
+		}
+		if len(wps) == 0 {
+			return s.say("No waypoints in this dimension. " + rest)
+		}
+		if rest != "" {
+			rest = " §7(" + rest + ")"
 		}
 		parts := make([]string, 0, len(wps))
 		for _, wp := range wps {
 			parts = append(parts, fmt.Sprintf("%s (%d,%d,%d %s)", wp.Name, int(math.Floor(float64(wp.X))), int(math.Floor(float64(wp.Y))), int(math.Floor(float64(wp.Z))), nav.DimensionTag(wp.Dimension)))
 		}
-		return s.say("Waypoints: " + strings.Join(parts, "; "))
+		return s.say("Waypoints: " + strings.Join(parts, "; ") + rest)
 	case "del", "rm", "remove":
 		if len(args) < 2 {
 			return s.say("Usage: .wp del <name>")
@@ -1030,6 +1044,26 @@ func (s *session) handleWaypointCommandLocked(args []string) error {
 	default:
 		return s.say("Usage: .wp add <name> | .wp list | .wp del <name> | .wp select <name|off> | .wp beacons [on|off]")
 	}
+}
+
+// waypointsHereLocked splits the saved waypoints into the player's dimension, nearest first, and
+// the rest. Until the position is known every waypoint counts as here.
+func (s *session) waypointsHereLocked() (here, elsewhere []nav.Waypoint) {
+	wps := s.waypoints.List(s.target.ID)
+	if s.nav == nil || !s.nav.Snapshot().HasPosition {
+		return wps, nil
+	}
+	snap := s.nav.Snapshot()
+	for _, wp := range wps {
+		if wp.Dimension == snap.Dimension {
+			here = append(here, wp)
+		} else {
+			elsewhere = append(elsewhere, wp)
+		}
+	}
+	dist := func(wp nav.Waypoint) float64 { return math.Hypot(float64(wp.X-snap.X), float64(wp.Z-snap.Z)) }
+	sort.SliceStable(here, func(i, j int) bool { return dist(here[i]) < dist(here[j]) })
+	return here, elsewhere
 }
 
 func (s *session) handleWaypointBeaconsLocked(args []string) error {

@@ -88,7 +88,7 @@
       replaceBtn.focus();
       return;
     }
-    if (await send({ action: target.action, key: combo }, `${combo} → ${target.label}`)) close();
+    if (await send({ action: target.action, key: combo }, `${combo} now runs ${target.label}`)) close();
   }
 
   function captureKey(action, returnFocus, name) {
@@ -107,7 +107,7 @@
 
   replaceBtn.addEventListener("click", async () => {
     if (!target?.pendingCombo) return;
-    if (await send({ action: target.action, key: target.pendingCombo }, `${target.pendingCombo} → ${target.label}`)) close();
+    if (await send({ action: target.action, key: target.pendingCombo }, `${target.pendingCombo} now runs ${target.label}`)) close();
   });
   byId("bind-overlay-clear").addEventListener("click", async () => {
     if (!target) return;
@@ -122,17 +122,19 @@
     if (!state.supported) {
       list.replaceChildren(el("div", "muted", "Keybinds are not supported by this proxy build."));
     } else if (!groups.length) {
-      list.replaceChildren(el("div", "muted", "No keys bound. Use ⚙ → Set key on a module, or bind a command below."));
+      list.replaceChildren(el("div", "muted", "No keys bound. Open a module's settings and choose Set key, or bind a command below."));
     } else {
       list.replaceChildren(...groups.map((g) => {
         const row = el("div");
-        row.append(el("span", "name", g.label || g.action));
-        if (g.label && g.label !== g.action) row.append(el("code", "muted small", g.action));
+        const isCommand = String(g.action).startsWith(".");
+        const name = el("span", "name", g.label || g.action);
+        name.title = g.action;
+        row.append(el("i", "ic ic-" + (isCommand ? "script" : moduleLook({ hack_id: g.action }).icon)), name);
         const end = el("span", "end");
         for (const k of g.keys) {
           const chip = el("span", "chip");
           chip.append(document.createTextNode(k));
-          const x = el("button", "ib", "×");
+          const x = el("button", "ib ic-x");
           x.type = "button";
           x.setAttribute("aria-label", "Unbind " + k);
           x.addEventListener("click", () => send({ unbind: k }, "Unbound " + k));
@@ -155,7 +157,7 @@
     }
   }
 
-  byId("bind-sneak").addEventListener("change", (e) => send({ sneak: e.target.value }, e.target.value ? "Double-tap sneak → " + label(e.target.value) : "Double-tap sneak off"));
+  byId("bind-sneak").addEventListener("change", (e) => send({ sneak: e.target.value }, e.target.value ? "Double-tap sneak now runs " + label(e.target.value) : "Double-tap sneak off"));
   byId("bind-cmd-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const action = byId("bind-cmd-action").value.trim();

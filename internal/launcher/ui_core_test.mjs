@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdir } from "node:fs/promises";
 import { test } from "node:test";
 import "./web/core.js";
 
@@ -66,9 +67,6 @@ test("category helpers, search matching, and category counts", () => {
   ];
 
   assert.equal(core.categoryOf(hacks[0]), "Combat");
-  assert.equal(core.categoryIcon("Combat"), "/img/combat.png");
-  assert.equal(core.categoryIcon("Render"), "/img/render.png");
-  assert.equal(core.categoryIcon("UnknownCat"), "/img/other.png");
 
   assert.equal(core.moduleMatches(hacks[0], "range"), true);
   assert.equal(core.moduleMatches(hacks[1], "range"), false);
@@ -194,8 +192,8 @@ test("pipelineSteps and playButtonState transitions", () => {
 
   const realm = { id: 1, name: "Example", state: "OPEN", expired: false };
   assert.equal(core.playButtonState({ health: null, realm }).label, "Proxy offline");
-  assert.equal(core.playButtonState({ health: degradedHealth, realm }).label, "Fix bridge first");
-  assert.equal(core.playButtonState({ health: degradedHealth, realm, busy: true, action: "repair" }).label, "Repairing bridge…");
+  assert.equal(core.playButtonState({ health: degradedHealth, realm }).label, "Reconnect MuMu");
+  assert.equal(core.playButtonState({ health: degradedHealth, realm, busy: true, action: "repair" }).label, "Reconnecting MuMu…");
 
   const healthyIdle = {
     active_sessions: 0,
@@ -221,8 +219,6 @@ test("map math: screen/world conversions, nether/overworld, facingVector, and hi
 
   assert.deepEqual(norm(core.toNether(80, -16)), { x: 10, z: -2 });
   assert.deepEqual(norm(core.toOverworld(10, -2)), { x: 80, z: -16 });
-  assert.deepEqual(norm(core.displayCoords(80, -16, 0, "nether")), { x: 10, z: -2 });
-  assert.deepEqual(norm(core.displayCoords(10, -2, 1, "overworld")), { x: 80, z: -16 });
 
   const south = core.facingVector(0);
   assert.ok(Math.abs(south.dx) < 1e-6 && Math.abs(south.dz - 1) < 1e-6);
@@ -257,7 +253,7 @@ test("numeric settings reject blank, fractional integers, and out-of-range input
   assert.deepEqual(core.numericSetting(bounds, "6"), { value: "6" });
   assert.deepEqual(core.numericSetting(bounds, ""), { error: "Enter a number." });
   assert.deepEqual(core.numericSetting(bounds, "1.5"), { error: "Enter a whole number." });
-  assert.deepEqual(core.numericSetting(bounds, "7"), { error: "Range 1–6" });
+  assert.deepEqual(core.numericSetting(bounds, "7"), { error: "Use 1 to 6." });
 });
 
 test("setting writes are serialized and failed saves leave the last accepted value", async () => {
@@ -396,7 +392,7 @@ test("connSummary stays quiet when healthy and names the failing step otherwise"
     active_sessions: 1, upstream_state: "connected", player: "Steve", ping_ms: 12, session_seconds: 75,
     checks: [{ id: "adb", label: "MuMu device", state: "ready" }, { id: "udp", label: "UDP gameplay", state: "ready" }],
   };
-  assert.deepEqual(norm(core.connSummary(healthy)), { state: "ok", text: "Steve · 12 ms · 1:15" });
+  assert.deepEqual(norm(core.connSummary(healthy)), { state: "ok", text: "Steve, 12 ms, 1:15" });
   assert.deepEqual(norm(core.connSummary(null)), { state: "err", text: "Proxy offline" });
   assert.equal(core.connSummary(healthy, { stale: true }).state, "err");
   const broken = { active_sessions: 0, upstream_state: "idle", checks: [
@@ -408,7 +404,7 @@ test("connSummary stays quiet when healthy and names the failing step otherwise"
     { id: "adb", label: "MuMu device", state: "ready" },
     { id: "signin", label: "Microsoft sign-in", state: "unknown" },
   ] };
-  assert.deepEqual(norm(core.connSummary(idle)), { state: "ok", text: "Ready · not in game" });
+  assert.deepEqual(norm(core.connSummary(idle)), { state: "ok", text: "Ready, not in game" });
   assert.equal(core.connSummary({ upstream_state: "reconnecting", checks: [] }).text, "Reconnecting…");
 });
 
@@ -423,7 +419,7 @@ test("failingChecks ignores ready and disabled checks", () => {
 test("riskLevel collapses badges into one marker", () => {
   assert.equal(core.riskLevel("fly").level, "risk");
   assert.equal(core.riskLevel("fly").label, "Experimental");
-  assert.match(core.riskLevel("fly").title, /Unit-tested only/);
+  assert.equal(core.riskLevel("fly").title, "Experimental: it may misbehave. Not proven in a live game yet. The server may pull you back.");
   assert.equal(core.riskLevel("safewalk").label, "Rubber-band");
   assert.equal(core.riskLevel("killaura").level, "untested");
   assert.equal(core.riskLevel("esp"), null);
@@ -470,13 +466,25 @@ test("singleMatch only returns a module when exactly one toggleable module match
   assert.equal(core.singleMatch(mods, ""), null);
 });
 
-test("quickChips lists on modules first, then pinned off ones, without duplicates", () => {
+test("quickChips keeps pinned switches in place, then lists anything else that is on", () => {
   const hacks = [
     { hack_id: "esp", state: "On" }, { hack_id: "fly", state: "Off" }, { hack_id: "killaura", state: "On" }, { hack_id: "tracers", state: "Off" },
   ];
-  assert.deepEqual(core.quickChips(hacks, ["killaura", "tracers", "nope"]).map((m) => m.hack_id), ["esp", "killaura", "tracers"]);
+  assert.deepEqual(core.quickChips(hacks, ["tracers", "killaura", "nope"]).map((m) => m.hack_id), ["tracers", "killaura", "esp"]);
+  const flipped = hacks.map((m) => ({ ...m, state: m.state === "On" ? "Off" : "On" }));
+  assert.deepEqual(core.quickChips(flipped, ["tracers", "killaura"]).slice(0, 2).map((m) => m.hack_id), ["tracers", "killaura"], "toggling must not move a pinned switch");
   assert.deepEqual(core.quickChips([], ["x"]), []);
   assert.deepEqual(core.quickChips(hacks, null).map((m) => m.hack_id), ["esp", "killaura"]);
+});
+
+test("jobStatus reads each job's live line and stays empty when there is none", () => {
+  const live = { miner: "Mining 3 of 14 ", placer: "Row 2", moving: "to 10 64 5", jobs: ["miner"] };
+  assert.equal(core.jobStatus("miner", live), "Mining 3 of 14");
+  assert.equal(core.jobStatus("place", live), "Row 2");
+  assert.equal(core.jobStatus("move", live), "to 10 64 5");
+  assert.equal(core.jobStatus("tunnel", live), "");
+  assert.equal(core.jobStatus("vein", live), "");
+  assert.equal(core.jobStatus("miner", null), "");
 });
 
 test("normalizeLayout repairs saved layouts and keeps three distinct views", () => {
@@ -538,12 +546,66 @@ test("runningJobs keeps JOBS order and never hides an unknown running id", () =>
   for (const j of core.JOBS) assert.match(j.stop, /^\.[a-z]+ /, j.id + " has a stop command");
 });
 
-test("jobChips follow pins, drop non-panel and unknown jobs, and flag running ones", () => {
-  const chips = core.jobChips(["tunnel", "vein", "nope", "tunnel", "cut"], ["cut"]);
-  assert.deepEqual(chips.map((c) => [c.id, c.running]), [["tunnel", false], ["cut", true]]);
-  assert.deepEqual(core.jobChips(null, []).map((c) => c.id), core.DEFAULT_JOB_PINS);
+test("homeJobs lists pins in a fixed order, then whatever else is running, each job once", () => {
+  const list = (pins, ids) => norm(core.homeJobs(pins, { running_jobs: ids }).map((j) => [j.id, j.running]));
+  assert.deepEqual(list(["tunnel", "vein", "nope", "tunnel", "cut"], ["cut"]), [["tunnel", false], ["cut", true]]);
+  assert.deepEqual(list(["tunnel", "miner"], ["vein", "miner"]), [["tunnel", false], ["miner", true], ["vein", true]], "starting a pinned job does not move it");
+  assert.deepEqual(list([], ["miner"]), [["miner", true]], "a running job shows even when nothing is pinned");
+  assert.deepEqual(list([], ["newjob"]), [["newjob", true]], "a job this page does not know is not hidden");
+  assert.deepEqual(list([], []), []);
+  assert.deepEqual(norm(core.homeJobs(null, null).map((j) => j.id)), norm(core.DEFAULT_JOB_PINS));
   assert.ok(!core.DEFAULT_JOB_PINS.includes("cut"), "Packet Cut is unpinned by default");
-  assert.deepEqual(core.jobChips([], ["miner"]), []);
+  assert.ok(core.homeJobs(["miner"], { running_jobs: ["newjob"] }).every((j) => j.icon && j.label));
+});
+
+test("checkRows shows every check, or only the ones that need attention", () => {
+  const health = { checks: [
+    { label: "Windows proxy", state: "ready", detail: "Listening." },
+    { label: "MuMu device", state: "problem", detail: "MuMu is closed." },
+    { label: "TCP signaling", state: "checking" },
+    { label: "Realm connection", state: "unknown", detail: "Join the Realm." },
+    { label: "UDP gameplay", state: "disabled", detail: "No device." },
+  ] };
+  assert.deepEqual(norm(core.checkRows(health).map((c) => [c.state, c.note])),
+    [["ok", ""], ["err", "problem"], ["warn", "checking"], ["off", "not checked yet"], ["off", "off"]]);
+  const faults = core.checkRows(health, true);
+  assert.deepEqual(norm(faults.map((c) => c.label)), ["MuMu device", "TCP signaling"], "a check nobody could run yet is not a fault");
+  assert.equal(faults[0].detail, "MuMu is closed.");
+  assert.equal(faults[1].detail, "");
+  assert.deepEqual(norm(core.checkRows(null, true)), []);
+  assert.deepEqual(norm(core.checkRows({ bridge: { status: "offline" } }, true).map((c) => c.label)), ["MuMu device"], "older proxies without checks still name the fault");
+});
+
+test("every module tile has an icon and something short to say", () => {
+  const { icon, hint, name } = core.moduleLook({ hack_id: "killaura", name: "KillAura", description: "Automatically attacks nearby living entities." });
+  assert.deepEqual([icon, hint, name], ["sword", "Hits what is near", "KillAura"]);
+  assert.equal(core.moduleLook({ id: "night_vision", name: "Night Vision (Experimental)" }).name, "Night Vision");
+  const fresh = core.moduleLook({ hack_id: "brandnew", name: "BrandNew", category: "Hacks · Combat", description: "Does a thing." });
+  assert.deepEqual(norm(fresh), { icon: "sword", hint: "Does a thing.", name: "BrandNew" }, "a module added later falls back to its category and description");
+  assert.deepEqual(norm(core.moduleLook(undefined)), { icon: "cube", hint: "", name: "" });
+  for (const [id, [, words]] of Object.entries(core.MODULE_LOOK)) assert.ok(words.length <= 20, `${id}: "${words}" does not fit a narrow tile`);
+  assert.ok(core.moduleMatches({ hack_id: "killaura", name: "KillAura", category: "Hacks · Combat" }, "what is near"), "search finds the words shown on the tile");
+});
+
+test("every icon the UI names exists as a file", async () => {
+  const files = new Set((await readdir(new URL("./web/img/", import.meta.url))).filter((f) => f.startsWith("ic-")).map((f) => f.slice(3, -4)));
+  const used = [...Object.values(core.MODULE_LOOK).map((l) => l[0]), ...core.JOBS.map((j) => j.icon), core.moduleLook({ category: "Render" }).icon, core.moduleLook({ category: "Player" }).icon, core.moduleLook({ category: "Movement" }).icon,
+    ...core.checkRows({ checks: ["ready", "problem", "checking", "disabled", "unknown"].map((state) => ({ state })) }).map((c) => c.icon)];
+  assert.deepEqual(used.filter((i) => !files.has(i)), []);
+});
+
+test("feedParts splits off who is speaking, and leaves other lines whole", () => {
+  assert.deepEqual(norm(core.feedParts("Diamond Miner: plugged lava at 1 2 3")), { source: "Diamond Miner", text: "plugged lava at 1 2 3" });
+  assert.deepEqual(norm(core.feedParts("Packet cut armed")), { source: "", text: "Packet cut armed" });
+  assert.deepEqual(norm(core.feedParts("> .wp add home: base")), { source: "", text: "> .wp add home: base" });
+  assert.deepEqual(norm(core.feedParts("saved to file: x")), { source: "", text: "saved to file: x" }, "only a name at the start counts");
+  assert.deepEqual(norm(core.feedParts(undefined)), { source: "", text: "" });
+});
+
+test("chatLine names friends and marks muted players", () => {
+  assert.deepEqual(norm(core.chatLine({ sender: "Ann", friend: true, message: "hi", time: "t" })), { who: "Ann (friend)", text: "hi", time: "t" });
+  assert.deepEqual(norm(core.chatLine({ sender: "Bob", muted: true, message: "x" })), { who: "Bob", text: "[muted] x" });
+  assert.deepEqual(norm(core.chatLine({ message: "Ann joined" })), { who: "", text: "Ann joined" });
 });
 
 test("moduleKind separates job rows, switches, add-ons and info rows", () => {
@@ -571,8 +633,6 @@ test("onCount counts hack modules and world toggles that are on, nothing else", 
   ];
   assert.equal(core.onCount(items), 3);
   assert.equal(core.onCount(null), 0);
-  assert.deepEqual(core.statusPill(3, 1), { full: "3 on · 1 running", compact: "3·1" });
-  assert.deepEqual(core.statusPill(0, 0), { full: "0 on", compact: "0" });
 });
 
 test("unreadCount, gotoCommand and cornerCommand", () => {
@@ -666,4 +726,32 @@ test("jobLogMatch routes proxy messages to the right job log", () => {
   assert.ok(!core.jobLogMatch("cut", "TreeChop: cutting oak"), "word boundary: 'cutting' is not packet cut");
   assert.ok(!core.jobLogMatch("build", "anything"), "AutoBuild keeps its own activity list");
   assert.ok(!core.jobLogMatch("nope", "x"));
+});
+
+test("pips draws health the way the game does: ten pips, halves rounded up, clamped", () => {
+  const count = (v) => { const p = core.pips(v); return [p.length, p.filter((x) => x === "full").length, p.filter((x) => x === "half").length]; };
+  assert.deepEqual(norm(count(20)), [10, 10, 0]);
+  assert.deepEqual(norm(count(17)), [10, 8, 1]);
+  assert.deepEqual(norm(count(0.4)), [10, 0, 1], "barely alive still shows half a heart");
+  assert.deepEqual(norm(count(0)), [10, 0, 0]);
+  for (const [bad, full] of [[40, 10], [-5, 0], [undefined, 0], ["x", 0]]) assert.equal(count(bad)[1], full, String(bad));
+});
+
+test("worldStateNote keeps only what the tile does not already say", () => {
+  assert.equal(core.worldStateNote("On"), "");
+  assert.equal(core.worldStateNote("Saved: Off"), "");
+  assert.equal(core.worldStateNote("On (Preset: Nether)"), "Preset: Nether");
+  assert.equal(core.worldStateNote("Off (Preset: All ores)"), "", "a preset says nothing while the tool is off");
+  assert.equal(core.worldStateNote("Ready"), "");
+  assert.equal(core.worldStateNote("World default"), "World default");
+  assert.equal(core.worldStateNote("Only ores"), "Only ores", "a word starting with On is not a state");
+  assert.equal(core.worldStateNote(undefined), "");
+});
+
+test("canvasPixels follows the pane, within limits, and ignores a hidden canvas", () => {
+  assert.equal(core.canvasPixels(331.6), 332);
+  assert.equal(core.canvasPixels(40), 160);
+  assert.equal(core.canvasPixels(5000), 640);
+  assert.equal(core.canvasPixels(0), 0);
+  assert.equal(core.canvasPixels(undefined), 0);
 });

@@ -3,13 +3,6 @@
 // isViewVisible, hacksCache, onHealth, onModules, onLive, onFeed, onChat, goTo, pickOnMap.
 
 const byId = (id) => document.getElementById(id);
-function el(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined && text !== null) node.textContent = text;
-  return node;
-}
-
 async function request(path, payload) {
   const response = await fetch(path, payload === undefined ? { cache: "no-store" } : {
     method: "POST",
@@ -49,7 +42,7 @@ function toast(message, opts = {}) {
     b.addEventListener("click", () => { t.remove(); opts.action.run(); });
     t.append(b);
   }
-  const x = el("button", "ib", "×");
+  const x = el("button", "ib ic-x");
   x.type = "button";
   x.setAttribute("aria-label", "Dismiss");
   x.addEventListener("click", () => t.remove());
@@ -95,6 +88,7 @@ const paneEls = [...document.querySelectorAll(".pane[data-slot]")];
 const dividerEls = [...document.querySelectorAll(".divider[data-after]")];
 let layout = normalizeLayout(store.get("ui.layout"));
 let shownViews = [];
+const viewScroll = new Map();
 
 function focusedView() { return layout.views[layout.focus]; }
 function currentView() { return focusedView(); }
@@ -106,6 +100,8 @@ function isViewVisible(name) {
 function renderLayout() {
   const slots = visibleSlots(layout, window.innerWidth);
   const before = new Set(shownViews);
+  // Panes share one scroll box between views, so remember where each view was.
+  for (const pane of paneEls) { const body = pane.querySelector(".pane-body"); if (body.firstElementChild) viewScroll.set(body.firstElementChild, body.scrollTop); }
   shownViews = slots.map((i) => layout.views[i]);
   paneEls.forEach((pane, i) => {
     const on = slots.includes(i);
@@ -114,8 +110,10 @@ function renderLayout() {
     pane.style.flexGrow = String(layout.sizes[i]);
     const node = viewNodes[layout.views[i]];
     const body = pane.querySelector(".pane-body");
-    if (on && node && node.parentElement !== body) body.replaceChildren(node);
+    const moved = Boolean(on && node && node.parentElement !== body);
+    if (moved) body.replaceChildren(node);
     if (node) node.hidden = !on;
+    if (moved) body.scrollTop = layout.views[i] === "home" ? 0 : viewScroll.get(node) || 0;
     for (const a of pane.querySelectorAll(".pane-nav a[data-view]")) {
       const v = a.dataset.view;
       if (v === layout.views[i]) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current");
@@ -209,18 +207,18 @@ let resizeTimer = 0;
 window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderLayout, 100); });
 window.addEventListener("popstate", () => showView(LEGACY[location.pathname] || "home", { push: false }));
 
-// ---------- top bar: connection ----------
+// ---------- bottom bar: connection ----------
 const connBtn = byId("conn");
 const connText = byId("conn-text");
 const stale = byId("stale");
 
-function renderChecks(list, health, onlyFailing) {
-  if (!list) return;
-  const checks = Array.isArray(health?.checks) && health.checks.length ? health.checks : (health ? fallbackChecksFromStatus(health) : []);
-  list.replaceChildren(...checks.filter((c) => !onlyFailing || (c.state !== "ready" && c.state !== "disabled")).map((c) => {
-    const row = el("div", "s-" + mapCheckState(c.state).replace("off", "unknown"));
-    const label = c.state === "ready" ? "✓ " : c.state === "problem" ? "✗ " : "… ";
-    row.append(el("dt", "", label + c.label), el("dd", "", c.detail || ""));
+function renderChecks(list, health, faultsOnly) {
+  list.replaceChildren(...checkRows(health, faultsOnly).map((c) => {
+    const row = el("div", "check s-" + c.state);
+    const name = el("dt", "");
+    name.append(el("i", "ic sm ic-" + c.icon), document.createTextNode(c.label));
+    if (c.note) name.append(el("span", "sr-only", " (" + c.note + ")"));
+    row.append(name, el("dd", "", c.detail));
     return row;
   }));
 }
@@ -230,10 +228,10 @@ function connMeta(health) {
   const parts = [];
   const rc = reconnectSummary(health);
   if (rc) parts.push(rc);
-  if (health.last_error) parts.push("Last error: " + health.last_error);
+  if (health.last_error) parts.push("Last error: " + health.last_error.replace(/\.$/, ""));
   const at = health.bridge?.checked_at;
-  if (at && !Number.isNaN(new Date(at).getTime())) parts.push("Bridge checked " + new Date(at).toLocaleTimeString());
-  return parts.join(" · ");
+  if (at && !Number.isNaN(new Date(at).getTime())) parts.push("MuMu checked at " + new Date(at).toLocaleTimeString());
+  return parts.length ? parts.join(". ") + "." : "";
 }
 
 function renderConn() {
@@ -241,7 +239,7 @@ function renderConn() {
   const s = connSummary(lastHealth, { stale: isStale || (!lastHealth && healthFails > 0) });
   connBtn.dataset.state = s.state;
   connText.textContent = s.text;
-  connBtn.title = "Connection details" + (lastHealth ? " · " + (lastHealth.bridge?.detail || "") : "");
+  connBtn.title = "Connection details" + (lastHealth?.bridge?.detail ? ". " + lastHealth.bridge.detail : "");
   stale.hidden = !(isStale || (!lastHealth && healthFails > 0));
   byId("panic").disabled = !lastHealth || isStale;
   const pop = byId("conn-pop");
@@ -275,12 +273,12 @@ byId("pop-close").addEventListener("click", () => { byId("conn-pop").hidden = tr
 byId("stale-retry").addEventListener("click", pollHealth);
 
 async function repairBridge(button) {
-  if (window.hasGameSession()) { toast("Leave the game before repairing the bridge.", { error: true }); return; }
+  if (window.hasGameSession()) { toast("Leave the game before reconnecting MuMu.", { error: true }); return; }
   if (button) { button.disabled = true; button.classList.add("is-busy"); }
-  toast("Repairing MuMu bridge…");
+  toast("Reconnecting MuMu…");
   try {
     const r = await request("/api/bridge/recover", {});
-    toast(r.message || "Bridge repaired.");
+    toast(r.message || "MuMu is connected.");
   } catch (e) {
     toast(e.message, { error: true });
   } finally {
@@ -301,30 +299,14 @@ async function pollModules(force = false) {
 }
 window.refreshModules = () => pollModules(true);
 
-// ---------- status pill + nav badges ("3 on · 1 running", Jobs dot, unread chat) ----------
+// ---------- nav badges: modules on, jobs running, unread chat ----------
 function setBadge(selector, n) {
   for (const b of document.querySelectorAll(selector)) b.textContent = n ? String(n) : "";
 }
-function renderPill() {
-  const on = onCount(modulesCache?.items);
-  const running = runningJobs(lastHealth).length;
-  const pill = statusPill(on, running);
-  const node = byId("on-count");
-  node.querySelector(".full").textContent = pill.full;
-  node.querySelector(".compact").textContent = pill.compact;
-  node.title = pill.full + " · click to show what is on";
-  node.classList.toggle("has-on", on > 0 || running > 0);
-  setBadge('.pane-nav a[data-view="modules"] .n', on);
-  setBadge(".jobs-n", running);
-}
-onModules(renderPill);
-onHealth(renderPill);
-byId("on-count").addEventListener("click", () => {
-  if (runningJobs(lastHealth).length && !onCount(modulesCache?.items)) showView("home");
-  else window.showModsFilter?.("on");
-});
+onModules((d) => setBadge('.pane-nav a[data-view="modules"] .n', onCount(d.items)));
+onHealth((h) => setBadge(".jobs-n", runningJobs(h).length));
 
-// Chat unread: the badge rides on /api/health chat_seq; reading chat (System → Chat, or Home's
+// Chat unread: the badge rides on /api/health chat_seq; reading chat (System, Chat, or Home's
 // Activity with Chat on) marks it read.
 let chatRead = null;
 function markChatRead() {
@@ -377,10 +359,10 @@ async function pullChat(force = false) {
 window.pullChat = pullChat;
 onHealth(() => { pullFeed(); pullChat(); });
 
-// Live player state: polled once a second while a view that shows it (Home, Jobs) is on screen.
+// Live player state: polled once a second in game; the depth rail shows it in every view.
 let lastLive = null;
 async function pollLive() {
-  if (document.hidden || !inGameFromHealth(lastHealth) || !(isViewVisible("home") || isViewVisible("jobs"))) return;
+  if (document.hidden || !inGameFromHealth(lastHealth)) return;
   try {
     const d = await request("/api/live");
     if (d && d.in_game && d.state) lastLive = d.state;
@@ -402,7 +384,7 @@ window.goTo = goTo;
 function pickOnMap(target) {
   store.set("ui.cornerTarget", target);
   showView("map");
-  toast(target === "go" ? "Click the map, then choose Go here." : "Click the map, then choose Use.");
+  toast(target === "go" ? "Click the map, then choose Walk here." : "Click the map, then choose Set.");
   window.dispatchEvent(new CustomEvent("launcher:pick", { detail: target }));
 }
 window.pickOnMap = pickOnMap;
@@ -445,7 +427,7 @@ window.runProxyCommand = runCommand;
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button[data-cmd]");
   if (b && !b.disabled) { runCommand(b.dataset.cmd); return; }
-  const c = e.target.closest("code.cmd");
+  const c = e.target.closest(".cmd-ref");
   if (c) { const input = byId("cmd-input"); input.value = c.textContent.trim(); input.focus(); return; }
   const copy = e.target.closest("[data-copy]");
   if (copy) {
@@ -475,6 +457,8 @@ function renderSuggest() {
   cmdInput.setAttribute("aria-expanded", "true");
 }
 cmdInput.addEventListener("input", () => { suggIdx = -1; renderSuggest(); });
+// The suggestions and the connection details open in the same corner: only one at a time.
+cmdInput.addEventListener("focus", () => { byId("conn-pop").hidden = true; });
 cmdInput.addEventListener("blur", () => setTimeout(closeSuggest, 120));
 cmdInput.addEventListener("keydown", (e) => {
   if (!cmdSuggest.hidden && sugg.length) {
@@ -529,32 +513,33 @@ const palInput = byId("palette-input");
 const palList = byId("palette-list");
 let palItems = [];
 let palIdx = 0;
+const VIEW_ICONS = { home: "house", modules: "cube", jobs: "pickaxe", map: "flag", system: "hud" };
 function paletteSource() {
   const items = [];
-  for (const v of VIEWS) items.push({ kind: "view", label: v[0].toUpperCase() + v.slice(1), run: () => showView(v) });
-  for (const id of JOB_PANELS) items.push({ kind: "job", label: jobById(id).label, keywords: "job task " + id, run: () => window.showJob?.(id) });
+  for (const v of VIEWS) items.push({ kind: "view", icon: VIEW_ICONS[v], label: v[0].toUpperCase() + v.slice(1), run: () => showView(v) });
+  for (const id of JOB_PANELS) items.push({ kind: "job", icon: jobById(id).icon, label: jobById(id).label, keywords: "job task " + id, run: () => window.showJob?.(id) });
   for (const m of hacksCache) {
     items.push({
-      kind: m.state === "On" ? "on" : "module", label: m.name, keywords: m.hack_id + " " + (m.description || ""),
+      kind: "module", icon: moduleLook(m).icon, on: m.state === "On", label: m.name, keywords: m.hack_id + " " + (m.description || ""),
       hint: m.state === "On" ? "Enter: turn off" : "Enter: turn on",
       run: () => window.toggleModule?.(m.hack_id, m.state !== "On"),
     });
   }
-  for (const line of [...cmdHistory].reverse().slice(0, 8)) items.push({ kind: "recent", label: line, run: () => runCommand(line) });
-  for (const c of COMMANDS) items.push({ kind: "command", label: c.cmd + (c.args ? " " + c.args : ""), hint: c.hint, run: () => { cmdInput.value = c.cmd + (c.args ? " " : ""); cmdInput.focus(); } });
+  for (const line of [...cmdHistory].reverse().slice(0, 8)) items.push({ kind: "recent command", icon: "clock", label: line, run: () => runCommand(line) });
+  for (const c of COMMANDS) items.push({ kind: "command", icon: "script", label: c.cmd + (c.args ? " " + c.args : ""), hint: c.hint, run: () => { cmdInput.value = c.cmd + (c.args ? " " : ""); cmdInput.focus(); } });
   return items;
 }
 function renderPalette() {
   const q = palInput.value;
   const direct = paletteCommand(q);
   palItems = paletteMatches(q, paletteSource(), 30);
-  if (direct) palItems.unshift({ kind: "run", label: direct, hint: "Enter: run", run: () => runCommand(direct) });
+  if (direct) palItems.unshift({ kind: "command", icon: "script", label: direct, hint: "Enter: run", run: () => runCommand(direct) });
   if (palIdx >= palItems.length) palIdx = 0;
   palList.replaceChildren(...palItems.map((it, i) => {
-    const li = el("li");
+    const li = el("li", it.on ? "on" : "");
     li.setAttribute("role", "option");
     li.setAttribute("aria-selected", String(i === palIdx));
-    li.append(el("span", "p-kind", it.kind), el("span", "", it.label), el("span", "p-hint", it.hint || ""));
+    li.append(iconWell(it.icon), el("span", "sr-only", it.kind), el("span", "p-label", it.label), el("span", "p-hint", it.hint || ""));
     li.addEventListener("click", () => { closePalette(); it.run(); });
     return li;
   }));

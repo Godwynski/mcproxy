@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"mcproxy/internal/config"
@@ -180,6 +181,7 @@ type handler struct {
 	onShutdown   func()
 	shutdownOnce sync.Once
 	launch       sync.Mutex
+	lastBridge   atomic.Pointer[BridgeHealth] // last finished device check, see bridgeHealthSoon
 }
 
 func New(addr string, gamePort int, directory realmDirectory, device device, runtime RuntimeProvider, logs *LogBuffer, onShutdown func()) (http.Handler, error) {

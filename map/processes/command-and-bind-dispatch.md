@@ -22,14 +22,14 @@ Funneling all four input surfaces through `Proxy.RunCommand` / `Proxy.RunBind` -
 ## Steps
 
 1. Entry triggers:
-   - In-game chat `Text` packet starting with `.` in `session.clientToServer` -> `session.command` (`internal/proxy/session.go:396`).
-   - Web UI `POST /api/command` (`internal/launcher/server.go:119-134`, `internal/launcher/server.go:215`) or `-control` server (`cmd/proxy/control.go`) -> `Proxy.RunCommand` (`internal/proxy/relay.go:409`).
+   - In-game chat `Text` packet starting with `.` in `session.clientToServer` -> `session.command` (`internal/proxy/session.go:397`).
+   - Web UI `POST /api/command` (`internal/launcher/server.go:120-135`, `internal/launcher/server.go:217`) or `-control` server (`cmd/proxy/control.go`) -> `Proxy.RunCommand` (`internal/proxy/relay.go:409`).
    - Windows hotkey (`cmd/proxy/main.go:195-202`) -> `Proxy.RunBind` (`internal/proxy/keybinds.go:108`).
    - Double-tap-sneak in `PlayerAuthInput` -> `session.observeSneakGesture` (`internal/proxy/keybinds.go:127`).
 2. Expand `config.json` `aliases` once via `s.expandAlias` (no recursive alias loops).
 3. If `s.hacks != nil`, try `s.hacks.Command(line)` first (`.t`, `.set`, `.preset`, `.hacks`, `.panic`, and module `Commander` commands like `.miner`) (`internal/hack/manager.go:530-601`).
-4. Otherwise dispatch built-in session commands (`.xray`, `.hud`, `.daylight`, `.weather`, `.nightvision`, `.coords`, `.profile`, `.pos`, `.ping`, `.xstats`, `.death`, `.wp`, `.cut` incl. `.cut idle`, `.dropcut`, `.help`) (`internal/proxy/session.go:422-495`).
-5. Append output lines to `Proxy.feed` and write local `packet.Text` to the client (`internal/proxy/session.go:105-111`).
+4. Otherwise dispatch built-in session commands (`.xray`, `.hud`, `.daylight`, `.weather`, `.nightvision`, `.coords`, `.profile`, `.pos`, `.ping`, `.xstats`, `.death`, `.wp`, `.cut` incl. `.cut idle`, `.dropcut`, `.help`) (`internal/proxy/session.go:423-496`).
+5. Append output lines to `Proxy.feed` and write local `packet.Text` to the client (`internal/proxy/session.go:106-112`).
 
 ## If you change this
 
