@@ -217,8 +217,8 @@ test("unsupportedNote explains the importer's skip counts in plain words", () =>
   assert.equal(unsupportedNote("block entity data", 1), "1 block has extra data (chest contents, sign text, colors) that won't be copied");
   assert.equal(unsupportedNote("entities", 1), "1 entity (mobs, item frames, armor stands) won't be placed");
   assert.equal(unsupportedNote("entities", 3), "3 entities (mobs, item frames, armor stands) won't be placed");
-  assert.equal(unsupportedNote("minecraft:end_portal", 2, (n) => n.replace("minecraft:", "")), "end_portal × 2 · AutoBuild can't place this block");
-  assert.equal(unsupportedNote("minecraft:barrier", "x"), "minecraft:barrier × 0 · AutoBuild can't place this block");
+  assert.equal(unsupportedNote("minecraft:end_portal", 2, (n) => n.replace("minecraft:", "")), "end_portal × 2: AutoBuild can't place this block");
+  assert.equal(unsupportedNote("minecraft:barrier", "x"), "minecraft:barrier × 0: AutoBuild can't place this block");
 });
 
 test("during a build only live options stay editable; everything is editable otherwise", () => {

@@ -50,6 +50,11 @@ type beaconReporter interface {
 	WorldBeaconsEnabled() bool
 }
 
+// trackingReporter names what the in-game HUD points at: a waypoint ID, "death", or "".
+type trackingReporter interface {
+	WorldTracking() string
+}
+
 func (h *handler) registerWorldRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/waypoints", h.listWaypoints)
 	mux.HandleFunc("POST /api/waypoints", h.mutateWaypoints)
@@ -320,17 +325,23 @@ func (h *handler) serveMapMeta(w http.ResponseWriter, r *http.Request) {
 	if br, ok := p.(beaconReporter); ok {
 		beacons = br.WorldBeaconsEnabled()
 	}
+	tracking := ""
+	if tr, ok := p.(trackingReporter); ok {
+		tracking = tr.WorldTracking()
+	}
 	writeJSON(w, http.StatusOK, struct {
 		TargetID  string         `json:"target_id"`
 		Player    MapPlayerMeta  `json:"player"`
 		LastDeath *MapDeathMeta  `json:"last_death,omitempty"`
 		Waypoints []nav.Waypoint `json:"waypoints"`
 		Beacons   bool           `json:"beacons"`
+		Tracking  string         `json:"tracking"`
 	}{
 		TargetID:  targetID,
 		Player:    player,
 		LastDeath: lastDeath,
 		Waypoints: wps,
 		Beacons:   beacons,
+		Tracking:  tracking,
 	})
 }

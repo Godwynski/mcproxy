@@ -195,7 +195,7 @@
     const n = Number(count) || 0;
     if (name === "entities") return n + (n === 1 ? " entity" : " entities") + " (mobs, item frames, armor stands) won't be placed";
     if (name === "block entity data") return n + (n === 1 ? " block has" : " blocks have") + " extra data (chest contents, sign text, colors) that won't be copied";
-    return displayName(name) + " × " + n + " · AutoBuild can't place this block";
+    return displayName(name) + " × " + n + ": AutoBuild can't place this block";
   }
 
   // AutoBuild step strip: Structure → Place → Mode → Materials → Start. `current` is the first
@@ -214,7 +214,7 @@
 
   function orientLabel(rotation, mirror) {
     const m = String(mirror || "none");
-    return `Rotation ${Number(rotation) || 0}° · mirror ${m === "none" ? "off" : m.toUpperCase()}`;
+    return `Rotation ${Number(rotation) || 0}°, mirror ${m === "none" ? "off" : m.toUpperCase()}`;
   }
 
   Object.assign(globalThis, { buildSteps, orientLabel, liveOptions, settingLocked, unsupportedNote, outOf20,buildConfig, buildProjection, fitProjection, buildActionPayload, nudgeAnchor, stepRotation, nextMirror, placeAheadOfPlayer, buildActionStates, stackLabel, materialPlan });

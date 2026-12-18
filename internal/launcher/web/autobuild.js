@@ -91,7 +91,7 @@
     lastPlan = plan;
     const hideReady = byId("build-hide-ready").checked;
     byId("build-gather-summary").textContent = plan.total ? plan.ready + " / " + plan.total + " ready" +
-      (plan.slots ? " · " + plan.slots + " stacks to get (≈" + plan.shulkers + " shulker" + (plan.shulkers === 1 ? "" : "s") + ")" : " · all gathered") : "";
+      (plan.slots ? ", " + plan.slots + " stacks to get (about " + plan.shulkers + " shulker" + (plan.shulkers === 1 ? "" : "s") + ")" : ", all gathered") : "";
     byId("build-copy-list").disabled = !plan.total;
     byId("build-clear-gathered").disabled = !gathered.length;
     const qty = (n, size) => {
@@ -143,7 +143,7 @@
     // Progress, counters and job controls only mean something once a job is configured.
     root.dataset.job = String(buildExists);
     const status = byId("build-session");
-    const sessionText = connected ? (b.has_walker ? "Player connected · MuMu movement available" : "Player connected") :
+    const sessionText = connected ? (b.has_walker ? "Player connected, MuMu can walk for you" : "Player connected") :
       "Join a world through the proxy to configure or run a job.";
     if (status.textContent !== sessionText) status.textContent = sessionText;
     status.title = view?.reason || "";
@@ -151,7 +151,7 @@
     phase.textContent = state === "running" && b?.config.mode === "manual" ? "Guiding" : states[state] || "AutoBuild";
     phase.dataset.state = state === "running" || state === "complete" ? "ok" : state === "emergency" ? "bad" : "unknown";
     byId("build-activity").textContent = b?.activity || (changed ? "Start build or Show hologram sends these settings to the game." : "Set the anchor, pick a mode, then Start build.");
-    byId("build-progress-label").textContent = "Verified blocks · " + (b?.done ?? 0) + " / " + (b?.total ?? 0);
+    byId("build-progress-label").textContent = "Verified blocks: " + (b?.done ?? 0) + " of " + (b?.total ?? 0);
     const meter = byId("build-progress-meter");
     meter.max = Math.max(1, b?.total || 0);
     meter.value = b?.done || 0;
@@ -174,8 +174,8 @@
     const issues = unsupported.map(([name, n]) => el("li", "build-missing", unsupportedNote(name, n, displayName)));
     for (const issue of (b?.issues || [])) {
       const row = el("li", "build-issue");
-      const text = el("span", "", posLabel(issue.pos) + " · " + displayName(issue.block));
-      text.append(el("small", "muted", issue.kind + (issue.found ? " · found " + displayName(issue.found) : "")));
+      const text = el("span", "", posLabel(issue.pos) + " " + displayName(issue.block));
+      text.append(el("small", "muted", issue.kind + (issue.found ? ", found " + displayName(issue.found) : "")));
       row.append(text);
       if (buildExists && issue.kind !== "unloaded") {
         const skip = el("button", "btn sm", "Skip");
@@ -232,9 +232,9 @@
     if (layerReadout) {
       if (pinnedLayer !== null && pinnedLayer !== undefined) {
         const wy = (b?.origin?.y ?? Number(fields.anchor_y?.value || 0)) + pinnedLayer;
-        layerReadout.textContent = "Layer " + pinnedLayer + " (Y:" + wy + ")";
+        layerReadout.textContent = "Layer " + pinnedLayer + " (Y " + wy + ")";
       } else {
-        layerReadout.textContent = "Auto (all)";
+        layerReadout.textContent = "All layers";
       }
     }
     const canLayer = connected && buildExists && height > 0 && !busy;
@@ -337,8 +337,8 @@
     if (Number(selected) >= height) selected = "-1";
     layer.value = selected;
     layer.disabled = !height;
-    const sampled = preview && preview.count > preview.cells.length ? " · " + preview.cells.length.toLocaleString() + " shown" : "";
-    byId("build-dimensions").textContent = preview ? preview.size.join(" × ") + " blocks · " + preview.entry.blocks.toLocaleString() + " imported" + sampled : "";
+    const sampled = preview && preview.count > preview.cells.length ? ", " + preview.cells.length.toLocaleString() + " shown" : "";
+    byId("build-dimensions").textContent = preview ? preview.size.join(" × ") + " blocks, " + preview.entry.blocks.toLocaleString() + " imported" + sampled : "";
     scheduleDraw();
     renderStatus();
   }
@@ -391,7 +391,7 @@
         const match = !filteringSpecific || face.item === activeFilter || face.name === activeFilter;
         ctx.globalAlpha = match ? 1 : 0.14;
         ctx.fillStyle = paints.get(key);
-        ctx.strokeStyle = match && filteringSpecific ? "rgba(63, 94, 61, 0.95)" : "rgba(9, 24, 27, 0.42)";
+        ctx.strokeStyle = match && filteringSpecific ? "rgba(33, 73, 166, 0.95)" : "rgba(9, 24, 27, 0.42)";
         ctx.beginPath();
         face.points.forEach(([x, y], i) => ctx[i === 0 ? "moveTo" : "lineTo"](ox + x * scale, oy + y * scale));
         ctx.closePath();
@@ -651,8 +651,9 @@
     if (nav.dataset.sig === sig) return;
     nav.dataset.sig = sig;
     nav.replaceChildren(...steps.map((s, i) => {
-      const a = el("button", "chip" + (s.done ? " on" : ""), (s.done ? "✓ " : i + 1 + " ") + s.label);
+      const a = el("button", "step" + (s.done ? " done" : ""), i + 1 + ". " + s.label);
       a.type = "button";
+      a.title = s.done ? "Done" : "To do";
       if (s.current) a.setAttribute("aria-current", "step");
       a.addEventListener("click", () => byId(s.id)?.scrollIntoView({ block: "start", behavior: "smooth" }));
       return a;

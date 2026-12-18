@@ -62,6 +62,41 @@ func (p *Proxy) WorldBeaconsEnabled() bool {
 	return s.beaconsEnabled
 }
 
+// trackedDeath is the WorldTracking value for the last death, which has no waypoint ID.
+const trackedDeath = "death"
+
+// WorldTracking reports what the HUD points at: a waypoint ID, "death", or "" for nothing.
+func (p *Proxy) WorldTracking() string {
+	s := p.activeSession()
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.selectedWP == nil:
+		return ""
+	case s.selectedWP.ID == "":
+		return trackedDeath
+	}
+	return s.selectedWP.ID
+}
+
+// waypointsChanged redraws the in-game labels after the launcher edited targetID's waypoints, so
+// they don't wait for the player to move. update may adjust the tracked waypoint first.
+func (p *Proxy) waypointsChanged(targetID string, update func(*session)) {
+	s := p.activeSession()
+	if s == nil || s.target.ID != targetID {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if update != nil {
+		update(s)
+	}
+	_ = s.syncBeaconsLocked() // the edit is saved; a failed redraw is retried on the next move
+}
+
 // WorldWaypoints returns all saved waypoints for the active target.
 func (p *Proxy) WorldWaypoints() ([]nav.Waypoint, error) {
 	p.mu.RLock()
@@ -101,7 +136,11 @@ func (p *Proxy) WorldAddWaypoint(name string, x, y, z *float32, dim *int32) (nav
 			wdim = *dim
 		}
 	}
-	return store.Add(targetID, name, wx, wy, wz, wdim)
+	wp, err := store.Add(targetID, name, wx, wy, wz, wdim)
+	if err == nil {
+		p.waypointsChanged(targetID, nil)
+	}
+	return wp, err
 }
 
 // WorldRemoveWaypoint removes a waypoint by ID or name from the active target.
@@ -113,7 +152,16 @@ func (p *Proxy) WorldRemoveWaypoint(idOrName string) (bool, error) {
 	if store == nil || targetID == "" {
 		return false, errors.New("waypoint store unavailable")
 	}
-	return store.Remove(targetID, idOrName)
+	wp, _ := store.Find(targetID, idOrName)
+	removed, err := store.Remove(targetID, idOrName)
+	if err == nil && removed {
+		p.waypointsChanged(targetID, func(s *session) {
+			if s.selectedWP != nil && s.selectedWP.ID == wp.ID {
+				s.selectedWP = nil // the HUD must not keep pointing at a deleted place
+			}
+		})
+	}
+	return removed, err
 }
 
 // WorldRenameWaypoint updates the saved label for the world shown in the launcher.
@@ -131,13 +179,11 @@ func (p *Proxy) WorldRenameWaypoint(targetID, id, name string) (nav.Waypoint, er
 	if err != nil {
 		return nav.Waypoint{}, err
 	}
-	if s := p.activeSession(); s != nil && s.target.ID == targetID {
-		s.mu.Lock()
+	p.waypointsChanged(targetID, func(s *session) {
 		if s.selectedWP != nil && s.selectedWP.ID == wp.ID {
 			s.selectedWP = &wp
 		}
-		s.mu.Unlock()
-	}
+	})
 	return wp, nil
 }
 

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { runInThisContext } from "node:vm";
 import "./web/core.js";
+
+runInThisContext(await readFile(new URL("./web/parts.js", import.meta.url), "utf8")); // el, iconWell, addLine
 
 // Fake DOM just deep enough for home.js: elements keep their text, attributes and children.
 class Element extends EventTarget {
@@ -11,25 +15,36 @@ class Element extends EventTarget {
   getAttribute(k) { return this.attrs[k] ?? null; }
   append(...nodes) { this.children.push(...nodes); }
   replaceChildren(...nodes) { this.children = nodes; }
-  querySelector() { return new Element(); }
+  contains(n) { return n === this || this.children.some((c) => c === n || c.contains?.(n)); }
+  // ".class" and [data-key="x"], anywhere below; other lookups get a throwaway element.
+  querySelector(sel) {
+    const hit = sel.startsWith(".") ? (n) => n.className?.split(" ").includes(sel.slice(1)) : sel.startsWith("[data-key") ? (n) => n.dataset?.key === sel.slice(11, -2) : null;
+    if (!hit) return new Element();
+    for (const c of this.children) { if (hit(c)) return c; const deep = c.children?.length ? c.querySelector(sel) : null; if (deep) return deep; }
+    return null;
+  }
+  focus() { document.activeElement = this; }
   get firstElementChild() { return this.children[0]; }
 }
 
 test("Home says when a Realm list is empty, and quick chips report their real on/off state", async (t) => {
   const elements = new Map();
   const get = (id) => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); };
-  let healthChanged, modulesChanged;
+  let healthChanged, modulesChanged, liveChanged, feedChanged;
+  const commands = [];
+  let live = null; // ui.js keeps the last live state
   let realms = new Promise(() => {}); // first load never answers: still loading
   const globals = {
     byId: get,
-    el: (tag, cls, text) => { const n = new Element(); n.className = cls || ""; if (text != null) n.textContent = text; return n; },
-    window: Object.assign(new EventTarget(), { repairBridge() {}, toggleModule() {}, bindKeyFor: () => "" }),
-    document: { querySelectorAll: () => [], activeElement: null, hidden: false, createTextNode: (s) => ({ textContent: s }) },
+    window: Object.assign(new EventTarget(), { repairBridge() {}, toggleModule() {}, bindKeyFor: () => "", liveState: () => live }),
+    CSS: { escape: (s) => s },
+    document: { createElement: () => new Element(), querySelectorAll: () => [], activeElement: null, hidden: false, createTextNode: (s) => ({ textContent: s }) },
     onHealth: (fn) => { healthChanged = fn; },
     onModules: (fn) => { modulesChanged = fn; },
-    onLive() {}, onFeed() {}, onChat() {}, hacksCache: [],
+    onLive: (fn) => { liveChanged = fn; }, onFeed: (fn) => { feedChanged = fn; }, onChat() {}, hacksCache: [],
     isViewVisible: () => true,
-    showView() {}, setInterval() {}, toast() {}, runCommand() {},
+    renderChecks: (box, health, faultsOnly) => box.replaceChildren(...checkRows(health, faultsOnly)),
+    showView() {}, setInterval() {}, toast() {}, runCommand: (line) => commands.push(line),
     store: { get: (k, d) => d, set() {} },
     request: async (url) => {
       if (url === "/api/realms") return realms;
@@ -47,9 +62,19 @@ test("Home says when a Realm list is empty, and quick chips report their real on
   const idle = { bridge: { status: "healthy" }, upstream_state: "idle", active_sessions: 0, checks: [] };
   const realmText = () => get("realm-list").children.map((c) => c.textContent).join(" | ");
 
+  assert.equal(get("home-wait").hidden, false, "Home says it is checking until the first health answer");
   healthChanged(idle);
+  assert.equal(get("home-wait").hidden, true);
   await settle();
   assert.equal(realmText(), "Loading Realms…", "before /api/realms answers the list says it is loading");
+
+  // The Join card names only what is wrong; a healthy proxy shows nothing but the Play button.
+  const faults = () => get("join-faults").children.map((c) => c.label);
+  assert.deepEqual(faults(), []);
+  healthChanged({ ...idle, checks: [{ label: "Windows proxy", state: "ready" }, { label: "MuMu device", state: "problem" }, { label: "Realm connection", state: "unknown" }] });
+  assert.deepEqual(faults(), ["MuMu device"]);
+  healthChanged(idle);
+  assert.deepEqual(faults(), []);
 
   realms = Promise.resolve({ items: [], active_id: 0 });
   healthChanged({ ...idle, active_sessions: 1, upstream_state: "connected" });
@@ -73,8 +98,86 @@ test("Home says when a Realm list is empty, and quick chips report their real on
     { id: "fullbright", hack_id: "fullbright", name: "Fullbright", state: "On" },
     { id: "autoeat", hack_id: "autoeat", name: "AutoEat", state: "Off" },
   ] });
-  const chips = get("quick-chips").children.filter((c) => c.attrs);
-  const pressed = Object.fromEntries(chips.map((c) => [c.children[0].textContent, c.getAttribute("aria-pressed")]));
+  const tiles = get("quick-chips").children;
+  const pressed = Object.fromEntries(tiles.map((c) => [c.querySelector(".tile-name").textContent, c.getAttribute("aria-pressed")]));
+  assert.equal(get("quick-chips").querySelector('[data-key="autoeat"]').querySelector(".ic").className, "ic ic-food", "each switch carries its module's icon");
   assert.equal(pressed.Fullbright, "true", "an On module's chip is announced as pressed");
   assert.equal(pressed.AutoEat, "false", "DEFAULT_STARTER_PINS seeds pinned off modules on fresh load");
+
+  // Polls must never swap a button out from under the mouse: same state, same elements.
+  const quick = get("quick-chips");
+  const chipOf = (id) => quick.querySelector(`[data-key="${id}"]`);
+  const items = (eat) => ({ items: [
+    { id: "fullbright", hack_id: "fullbright", name: "Fullbright", state: "On" },
+    { id: "autoeat", hack_id: "autoeat", name: "AutoEat", state: eat },
+  ] });
+  const before = chipOf("autoeat");
+  modulesChanged(items("Off"));
+  assert.equal(chipOf("autoeat"), before, "an unchanged poll keeps the same button");
+  before.focus();
+  const order = quick.children.map((c) => c.dataset.key);
+  modulesChanged(items("On"));
+  assert.notEqual(chipOf("autoeat"), before);
+  assert.equal(chipOf("autoeat").getAttribute("aria-pressed"), "true");
+  assert.equal(document.activeElement, chipOf("autoeat"), "keyboard focus follows the rebuilt button");
+  assert.deepEqual(quick.children.map((c) => c.dataset.key), order, "switching on does not move the tile");
+
+  // Jobs: one row each, pinned first, with what it is doing; updated in place.
+  const playing = { ...idle, active_sessions: 1, upstream_state: "connected", running_jobs: ["miner", "vein"] };
+  healthChanged(playing);
+  assert.equal(get("home-jobs").hidden, false);
+  const rows = get("running").children;
+  const button = (job) => get("running").querySelector(`[data-key="act-${job}"]`);
+  assert.deepEqual(rows.map((r) => r.dataset.job), ["miner", "tunnel", "move", "vein"], "pins keep their order, then what else runs; nothing is listed twice");
+  assert.deepEqual(["miner", "tunnel", "vein"].map((j) => button(j).textContent), ["Stop", "Start", "Stop"]);
+  assert.equal(button("miner").getAttribute("aria-label"), "Stop Diamond Miner");
+  live = { x: 0, y: 64, z: 0, items: [], miner: "Mining diamond 3 of 14" };
+  liveChanged({ in_game: true, state: live });
+  healthChanged(playing);
+  assert.equal(get("running").children, rows, "a health poll keeps the Stop buttons in place");
+  assert.deepEqual(rows.map((r) => r.querySelector(".run-status").textContent), ["Mining diamond 3 of 14", "", "", "Running"]);
+  button("miner").dispatchEvent(new Event("click"));
+  button("tunnel").dispatchEvent(new Event("click"));
+  get("running").querySelector('[data-key="move .nudge left 3"]').dispatchEvent(new Event("click"));
+  button("move").dispatchEvent(new Event("click"));
+  assert.deepEqual(commands, [".miner stop", ".autotunnel start regular facing 0", ".nudge left 3", ".goto stop"]);
+  healthChanged({ ...playing, running_jobs: [] });
+  assert.deepEqual(get("running").children.map((r) => r.dataset.job), ["miner", "tunnel", "move"], "stopping a pinned job leaves its row where it was");
+  assert.equal(button("miner").textContent, "Start");
+
+  // Activity: the time shows once per minute and the source stands apart from the message.
+  const at = (s) => new Date(2026, 11, 17, 9, 30, s).toISOString();
+  feedChanged([{ text: "AutoTotem: totem in off hand", time: at(1) }, { text: "Packet cut armed", time: at(40) }, { text: "Low food: 6 of 20", time: at(75) }], true);
+  const feed = get("feed").children;
+  assert.deepEqual(feed.map((li) => li.children[0].textContent !== ""), [true, false, true]);
+  assert.deepEqual(feed[0].children[1].children.map((n) => n.textContent), ["AutoTotem:", " ", "totem in off hand"]);
+  assert.deepEqual(feed[1].children[1].children.map((n) => n.textContent), ["Packet cut armed"]);
+  assert.equal(feed[2].className, "warn");
+
+  // Live state: the position button survives polls, and health, food and the hotbar match the game.
+  const vitals = get("vitals");
+  const state = { x: -112.4, y: 63.9995, z: 402.8, yaw: 0, health: 5, hunger: 20, dimension: 1, held_slot: 1, items: [{ slot: 1, name: "minecraft:torch", count: 23 }] };
+  liveChanged({ in_game: true, state });
+  const pos = vitals.querySelector(".pos");
+  assert.equal(pos.dataset.xyz, "-113 64 402", "block coordinates round down, not toward zero");
+  assert.equal(vitals.querySelector(".where").children[0].textContent, "Nether");
+  const [hearts, food] = vitals.querySelector(".body").children;
+  assert.equal(hearts.getAttribute("aria-label"), "Health 5 of 20");
+  assert.deepEqual(hearts.children.slice(0, 10).map((p) => p.className), ["full", "full", "half", ...Array(7).fill("empty")]);
+  assert.ok(food.children.slice(0, 10).every((p) => p.className === "full"));
+  const slots = get("hotbar").children;
+  assert.equal(slots.length, 9);
+  assert.equal(get("inv-count").textContent, "1 stack, holding torch");
+  assert.equal(slots[1].className, "slot held");
+  assert.equal(slots[1].title, "Slot 2: torch, 23");
+  assert.equal(slots[0].className, "slot empty");
+
+  liveChanged({ in_game: true, state: { ...state, x: 10 } });
+  assert.equal(vitals.querySelector(".pos"), pos, "a poll must not replace a button the user may be clicking");
+  assert.equal(pos.dataset.xyz, "10 64 402");
+
+  liveChanged({ in_game: false, reason: "Not spawned yet" });
+  assert.equal(vitals.children[0].textContent, "Not spawned yet");
+  assert.equal(slots === get("hotbar").children, false);
+  assert.equal(get("hotbar").children.length, 0);
 });

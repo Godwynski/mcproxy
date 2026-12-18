@@ -1,6 +1,7 @@
 package launcher
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -93,7 +94,7 @@ func (h *handler) health(w http.ResponseWriter, r *http.Request) {
 	if resp.RunningJobs == nil {
 		resp.RunningJobs = []string{}
 	}
-	resp.Bridge = h.bridgeHealth(r.Context())
+	resp.Bridge = h.bridgeHealthSoon(r.Context())
 	if resp.Bridge.Status == "healthy" && resp.UpstreamState != "error" && resp.UpstreamState != "stopping" {
 		resp.Status = "ok"
 	} else {
@@ -104,6 +105,26 @@ func (h *handler) health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// How long /api/health waits for a fresh device check. The page polls it every 2 s and shows nothing
+// until it answers, while a check takes about 8 s when MuMu is off.
+const bridgeWait = 250 * time.Millisecond
+
+// bridgeHealthSoon returns a fresh bridge check if one is quick, else the last finished one. The
+// slow check carries on in the background, so a later poll picks up its result.
+func (h *handler) bridgeHealthSoon(parent context.Context) BridgeHealth {
+	ctx, cancel := context.WithTimeout(parent, bridgeWait)
+	defer cancel()
+	health := h.bridgeHealth(ctx)
+	if ctx.Err() == nil {
+		h.lastBridge.Store(&health)
+		return health
+	}
+	if last := h.lastBridge.Load(); last != nil {
+		return *last
+	}
+	return BridgeHealth{Status: "checking", Detail: "Looking for MuMu."}
+}
+
 func connectionChecks(bridge BridgeHealth, upstreamState string, bridgeInspected, signInFailed bool) []ConnectionCheck {
 	running := ConnectionCheck{"proxy", "Windows proxy", "ready", "The local launcher is responding."}
 	if upstreamState == "stopping" {
@@ -111,25 +132,29 @@ func connectionChecks(bridge BridgeHealth, upstreamState string, bridgeInspected
 	}
 
 	adb := ConnectionCheck{"adb", "MuMu device", "unknown", "Waiting for a MuMu device check."}
-	tcp := ConnectionCheck{"tcp", "TCP signaling", "unknown", "Waiting for a bridge check."}
-	udp := ConnectionCheck{"udp", "UDP gameplay", "unknown", "Waiting for a bridge check."}
+	tcp := ConnectionCheck{"tcp", "TCP signaling", "unknown", "Waiting for a MuMu check."}
+	udp := ConnectionCheck{"udp", "UDP gameplay", "unknown", "Waiting for a MuMu check."}
 	switch {
 	case bridge.Status == "disabled":
 		adb.State, adb.Detail = "disabled", "The launcher has no configured MuMu device."
 		tcp.State, tcp.Detail = "disabled", "A MuMu device is needed to check TCP signaling."
 		udp.State, udp.Detail = "disabled", "A MuMu device is needed to check the UDP relay."
+	case bridge.Status == "checking":
+		adb.State, adb.Detail = "checking", "Looking for MuMu. This takes a few seconds when it is closed."
+		tcp.Detail = "Checked once the MuMu device responds."
+		udp.Detail = "Checked once the MuMu device responds."
 	case bridge.Status == "offline":
-		adb.State, adb.Detail = "problem", "Start MuMu and verify ADB is enabled."
+		adb.State, adb.Detail = "problem", "MuMu is closed, or ADB is off in its settings."
 		tcp.Detail = "Checked once the MuMu device responds."
 		udp.Detail = "Checked once the MuMu device responds."
 	case bridge.ADBConnected:
 		adb.State, adb.Detail = "ready", "The configured MuMu device is responding."
 		if bridgeInspected {
-			tcp.State, tcp.Detail = "problem", "The signaling port mapping is missing or could not be verified. Choose Repair bridge."
+			tcp.State, tcp.Detail = "problem", "The signaling port mapping is missing or could not be verified. Choose Reconnect MuMu."
 			if bridge.TCPReverse {
 				tcp.State, tcp.Detail = "ready", "The ADB reverse maps the expected signaling port."
 			}
-			udp.State, udp.Detail = "problem", "The gameplay relay is missing or could not be verified. Choose Repair bridge."
+			udp.State, udp.Detail = "problem", "The gameplay relay is missing or could not be verified. Choose Reconnect MuMu."
 			if bridge.UDPRelay {
 				udp.State, udp.Detail = "ready", "The MuMu gameplay relay is running on the expected port."
 			}

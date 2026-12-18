@@ -22,7 +22,7 @@ Two goroutines (`clientToServer` and `serverToClient`) pump packets independentl
 - Dot-command router: `.xray`, `.mods`, `.panic`, `.hud`, `.daylight`, `.weather`, `.nightvision`, `.coords`, `.profile`, `.pos`, `.ping`, `.death`, `.wp`, `.cut` (incl. `.cut idle [1-60]`: abort upstream N s after the last ItemStackRequest), `.dropcut`, `.help`, plus delegation to `hack.Manager` commands and alias expansion.
 - Access gate: `privateAllowed` / `privateReason` disables private modules and falls back to plain passthrough on target/identity mismatch.
 
-Citations: `internal/proxy/session.go:24-86`, `internal/proxy/session.go:101-111`, `internal/proxy/session.go:113-162`, `internal/proxy/session.go:233-331`, `internal/proxy/session.go:422-495`.
+Citations: `internal/proxy/session.go:25-87`, `internal/proxy/session.go:102-112`, `internal/proxy/session.go:114-163`, `internal/proxy/session.go:234-332`, `internal/proxy/session.go:423-496`.
 
 ## Connected to
 

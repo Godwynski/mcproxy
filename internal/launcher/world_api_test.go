@@ -81,6 +81,8 @@ func (f *waypointEditorFixture) WorldSelectWaypoint(target, id string, death boo
 	return nil
 }
 
+func (f *waypointEditorFixture) WorldTracking() string { return f.selected }
+
 func TestWaypointEditingKeepsIdentityAndRespectsTargetAndOrigin(t *testing.T) {
 	const local = "http://127.0.0.1:8787"
 	store, err := nav.NewWaypointStoreWithLimit("", 2)
@@ -125,6 +127,15 @@ func TestWaypointEditingKeepsIdentityAndRespectsTargetAndOrigin(t *testing.T) {
 	}
 	if rt.selected != "death" {
 		t.Fatalf("death location was not selected: %q", rt.selected)
+	}
+	req := httptest.NewRequest(http.MethodGet, local+"/api/map/meta", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var meta struct {
+		Tracking string `json:"tracking"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &meta); err != nil || meta.Tracking != "death" {
+		t.Fatalf("map meta should say what the HUD tracks: %q %v", meta.Tracking, err)
 	}
 }
 

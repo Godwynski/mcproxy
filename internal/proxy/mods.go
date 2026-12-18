@@ -329,18 +329,29 @@ func (s *session) openNavigationMenuLocked(retries int) error {
 	return s.sendMenuLocked("World Mods · Navigation", content, buttons, actions, s.openNavigationMenuLocked, retries)
 }
 
+// openWaypointsMenuLocked lists the waypoints of the player's dimension; the others are one button away.
 func (s *session) openWaypointsMenuLocked(retries int) error {
+	here, elsewhere := s.waypointsHereLocked()
+	return s.openWaypointListLocked(here, len(elsewhere), retries)
+}
+
+func (s *session) openWaypointListLocked(wps []nav.Waypoint, elsewhere, retries int) error {
 	var buttons []formButton
 	var actions []func() error
 	add := func(label string, fn func() error) {
 		buttons = append(buttons, formButton{Text: label})
 		actions = append(actions, fn)
 	}
-	wps := s.waypoints.List(s.target.ID)
-	content := fmt.Sprintf("Saved waypoints for this world (%d/%d). Use .wp add <name> to save a named location.", len(wps), nav.MaxWaypointsPerTarget)
+	content := fmt.Sprintf("Saved waypoints for this world (%d/%d). Use .wp add <name> to save a named location.", len(s.waypoints.List(s.target.ID)), nav.MaxWaypointsPerTarget)
+	if elsewhere > 0 && len(wps) == 0 {
+		content = "No waypoints in this dimension yet. Use .wp add <name> to save a named location."
+	}
 	if s.selectedWP != nil {
 		add("Clear Active Waypoint ("+s.selectedWP.Name+")", func() error {
 			s.selectedWP = nil
+			if err := s.syncBeaconsLocked(); err != nil {
+				return err
+			}
 			return s.say("Cleared active waypoint.")
 		})
 	}
@@ -349,11 +360,22 @@ func (s *session) openWaypointsMenuLocked(retries int) error {
 		label := fmt.Sprintf("%s · %d, %d, %d (%s)", w.Name, int(math.Floor(float64(w.X))), int(math.Floor(float64(w.Y))), int(math.Floor(float64(w.Z))), nav.DimensionTag(w.Dimension))
 		add(label, func() error {
 			s.selectedWP = &w
+			if err := s.syncBeaconsLocked(); err != nil {
+				return err
+			}
 			return s.say(fmt.Sprintf("Selected waypoint %q (%s).", w.Name, nav.DimensionTag(w.Dimension)))
 		})
 	}
+	if elsewhere > 0 {
+		add(fmt.Sprintf("Other dimensions (%d)", elsewhere), func() error {
+			_, others := s.waypointsHereLocked()
+			return s.openWaypointListLocked(others, 0, 0)
+		})
+	}
 	add("← Back", func() error { return s.openNavigationMenuLocked(0) })
-	return s.sendMenuLocked("World Mods · Waypoints", content, buttons, actions, s.openWaypointsMenuLocked, retries)
+	return s.sendMenuLocked("World Mods · Waypoints", content, buttons, actions, func(n int) error {
+		return s.openWaypointListLocked(wps, elsewhere, n)
+	}, retries)
 }
 
 func (s *session) openProfilesMenuLocked(retries int) error {
@@ -700,7 +722,7 @@ func (s *session) moduleCatalog() []ModuleInfo {
 		},
 		{
 			ID: "coordinates", Name: "Coordinates", Category: "Render",
-			Description: "Client-side coordinate HUD toggle with Use world default restoration.",
+			Description: "Shows your coordinates on screen. World default goes back to the setting of the world.",
 			State:       coordState, Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("coordinates"), ProxyControlled: true, Command: ".coords",
 		},
 		{

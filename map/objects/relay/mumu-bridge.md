@@ -35,7 +35,7 @@ Citations: `internal/launcher/mumu.go:20-78`, `internal/launcher/mumu.go:91-164`
 
 ## If you change this
 
-- **Hits:** `build.ps1` (cross-builds `mumu-relay`), `internal/launcher/server.go` (`device` / `healthReporter` / `coldOpener` interfaces), `internal/launcher/web/connection-doctor.js`, `internal/hack/mod_autowalk.go` & `mod_diamondminer_keys.go` (`hack.Walker`)
+- **Hits:** `build.ps1` (cross-builds `mumu-relay`), `internal/launcher/server.go` (`device` / `healthReporter` / `coldOpener` interfaces), `internal/launcher/web/core.js` (`checkRows`, `playButtonState`), `internal/hack/mod_autowalk.go` & `mod_diamondminer_keys.go` (`hack.Walker`)
 - **Does not hit:** RakNet direct-server sessions without MuMu, `internal/xray/`
 
 ## Surfaces

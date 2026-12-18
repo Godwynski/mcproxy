@@ -1,6 +1,6 @@
 // Home: state at a glance. Not in game: the Join card (Realms, failing checks only, one primary
-// button). In game: vitals, hotbar, Running strip, Quick row (pinned modules and jobs, control
-// pads), Visibility bar, minimap, Activity feed and inventory. No configuration forms live here.
+// button). In game: vitals, Jobs (pinned and running, one list), Switches (pinned modules), X-ray,
+// Activity, minimap and inventory. No configuration forms live here.
 (() => {
   const connect = byId("connect");
   const cockpit = byId("cockpit");
@@ -28,7 +28,7 @@
   function renderQuickPlay(h) {
     const realm = quickPlayRealm(realmData);
     const state = joinState(h, realm);
-    quickPlay.hidden = !realm || inGame || state.action === "open-hacks";
+    quickPlay.hidden = !realm || inGame || isViewVisible("home") || state.action === "open-hacks";
     updatePlayButton(quickPlay, state);
     quickPlay.title = state.label;
   }
@@ -39,11 +39,12 @@
 
   function realmRow(realm) {
     const li = el("li");
-    li.append(el("span", "name", realm.name));
-    li.append(el("span", "muted small", realm.expired ? "expired" : (realm.state || "").toLowerCase()));
-    if (realm.id === realmData.active_id) li.append(el("span", "muted small", "· selected"));
+    const state = realm.expired ? "EXPIRED" : realm.state || "";
+    const tag = el("span", "realm-state", state[0] ? state[0] + state.slice(1).toLowerCase() : "");
+    tag.dataset.open = String(state === "OPEN");
+    li.append(el("span", "name", realm.name), tag);
     const end = el("span", "end");
-    const b = el("button", "btn sm" + (realm.id === realmData.active_id ? " primary" : ""), "Play");
+    const b = el("button", "btn sm", "Play");
     b.type = "button";
     b.disabled = Boolean(launching) || realm.expired || realm.state === "CLOSED";
     if (b.disabled) b.title = realm.expired ? "This Realm subscription has expired." : realm.state === "CLOSED" ? "The Realm owner has closed this Realm." : "Already joining…";
@@ -57,22 +58,12 @@
     const realm = quickPlayRealm(realmData) || realmData.items.find((r) => r.id === realmData.active_id);
     updatePlayButton(byId("current-play"), joinState(h, realm));
     renderQuickPlay(h);
-    const doctor = connect.querySelector(".doctor");
+    renderChecks(byId("join-faults"), h, true);
     if (!h) {
-      doctor.hidden = true;
-      byId("realm-list").replaceChildren(el("li", "muted", "The proxy is not running. Start proxy.exe (or scripts\\start.ps1); this page reconnects by itself."));
+      rebuild(byId("realm-list"), "offline", () => [el("li", "muted", "The proxy is not running. Start proxy.exe (or scripts\\start.ps1); this page reconnects by itself.")]);
       return;
     }
-    doctor.hidden = false;
-    byId("realm-list").replaceChildren(...(realmData.items.length ? realmData.items.map(realmRow) : [el("li", "muted", realmData.error || (realmData.loaded ? "No Realms on this account. Local worlds are below." : "Loading Realms…"))]));
-    // Sign-in and Realm checks are only "unknown" because nobody joined yet: that is not a fault.
-    const checks = (Array.isArray(h.checks) ? h.checks : []).filter((c) => !((c.id === "signin" || c.id === "upstream") && c.state === "unknown"));
-    if (typeof renderConnectionDoctor === "function") renderConnectionDoctor({ ...h, checks });
-    const empty = byId("doctor-empty");
-    if (checks.length && !failingChecks({ checks }).length) {
-      empty.hidden = false;
-      empty.textContent = `All ${checks.length} checks OK. Sign-in and Realm are checked when you join.`;
-    }
+    rebuild(byId("realm-list"), [realmData, launching], () => (realmData.items.length ? realmData.items.map(realmRow) : [el("li", "muted", realmData.error || (realmData.loaded ? "No Realms on this account. Local worlds are below." : "Loading Realms…"))]));
   }
 
   async function loadRealms() {
@@ -93,14 +84,14 @@
         b.addEventListener("click", () => launch("/api/world/play", { id: w.id }, "play", "Opening " + w.name + "…"));
         const end = el("span", "end"); end.append(b); li.append(end);
         return li;
-      }) : [el("li", "muted", "No shared local saves. In Minecraft choose Play → Worlds first.")]));
+      }) : [el("li", "muted", "No shared local saves. Open a world in Minecraft first, then it shows up here.")]));
     } catch (e) { wl.replaceChildren(el("li", "muted", "Local worlds: " + e.message)); }
     try {
       const t = await request("/api/targets");
       tl.replaceChildren(...(t.items || []).map((x) => {
         const li = el("li");
         li.append(el("span", "name", x.name), el("span", "muted small", x.realm || ""));
-        if (x.name === t.active) li.append(el("span", "muted small", "· active target"));
+        if (x.name === t.active) li.append(el("span", "muted small", "in use"));
         return li;
       }));
     } catch { tl.replaceChildren(); }
@@ -117,7 +108,7 @@
       .finally(() => { launching = ""; loadRealms(); });
   }
 
-  // The primary button is the only Repair on this card: it reads "Fix bridge first" when needed.
+  // The primary button is the only Repair on this card: it reads "Start MuMu" when that comes first.
   function handlePlayClick(e) {
     const a = e.currentTarget.dataset.action;
     if (a === "play") joinRealm(quickPlayRealm(realmData));
@@ -131,10 +122,13 @@
   byId("worlds-fold").addEventListener("toggle", (e) => { if (e.target.open) loadWorlds(); });
 
   // ================= vitals, hotbar, inventory =================
-  function vital(k, value, cls) {
-    const s = el("span", "vital" + (cls ? " " + cls : ""));
-    s.append(el("span", "k", k), el("b", "", value));
-    return s;
+  function pipRow(kind, label, value) {
+    const row = el("span", "pips pips-" + kind);
+    row.setAttribute("role", "img");
+    row.setAttribute("aria-label", `${label} ${value} of 20`);
+    row.dataset.level = vitalLevel(value);
+    row.append(...pips(value).map((p) => el("i", p)), el("b", "", value));
+    return row;
   }
 
   function renderLive(data) {
@@ -156,161 +150,161 @@
     const dim = DIM[s.dimension] || "overworld";
     const dimTag = el("span", "dim-tag", dim[0].toUpperCase() + dim.slice(1));
     dimTag.dataset.dim = dim;
-    const xyz = `${Math.floor(s.x)} ${Math.floor(s.y)} ${Math.floor(s.z)}`;
-    const pos = vital("XYZ", xyz, "pos");
-    pos.title = "Click to copy";
-    pos.style.cursor = "copy";
-    pos.addEventListener("click", () => navigator.clipboard?.writeText(xyz).then(() => toast("Copied position")));
-    vitals.replaceChildren(
-      vital("HP", hp + "/20", vitalLevel(hp)),
-      vital("Food", Math.round(Number(s.hunger) || 0) + "/20", vitalLevel(s.hunger)),
-      pos,
+    const at = [["x", s.x], ["y", s.y + 0.001], ["z", s.z]].map(([axis, v]) => [axis, Math.floor(v)]);
+    // Keep the button itself between polls, so a click or keyboard focus is never lost.
+    let pos = vitals.querySelector(".pos");
+    if (!pos) {
+      pos = el("button", "pos");
+      pos.type = "button";
+      pos.title = "Copy position";
+      pos.addEventListener("click", () => navigator.clipboard?.writeText(pos.dataset.xyz).then(() => toast("Copied " + pos.dataset.xyz), () => toast("Copy failed", { error: true })));
+      const loc = el("div", "loc");
+      loc.append(pos, el("div", "where"));
+      vitals.replaceChildren(loc, el("div", "body"));
+    }
+    pos.dataset.xyz = at.map(([, v]) => v).join(" ");
+    pos.replaceChildren(...at.map(([axis, v]) => {
+      const part = el("span", "axis");
+      part.append(el("small", "", axis), el("b", "", v));
+      return part;
+    }));
+    vitals.querySelector(".where").replaceChildren(
       dimTag,
-      vital("Facing", compass(s.yaw)),
-      ...(s.dead ? [el("span", "err", "DEAD")] : []),
-      ...(s.on_ground === false ? [el("span", "muted small", "airborne")] : []),
+      el("span", "", "Facing " + compass(s.yaw)),
+      ...(s.on_ground === false ? [el("span", "muted", "In the air")] : []),
+      ...(s.dead ? [el("span", "err", "You died")] : []),
     );
+    vitals.querySelector(".body").replaceChildren(pipRow("heart", "Health", hp), pipRow("food", "Food", Math.round(Number(s.hunger) || 0)));
 
     const items = Array.isArray(s.items) ? s.items : [];
     const bySlot = new Map(items.map((it) => [it.slot, it]));
     const bar = [];
     for (let i = 0; i < 9; i++) {
       const it = bySlot.get(i);
-      const span = el("span", (i === s.held_slot ? "held" : "") + (it ? "" : " empty"), it ? `${i + 1} ${itemLabel(it.name)}${it.count > 1 ? " ×" + it.count : ""}` : String(i + 1));
-      if (!it) span.title = "Slot " + (i + 1) + " is empty";
-      bar.push(span);
+      const slot = el("span", "slot" + (i === s.held_slot ? " held" : "") + (it ? "" : " empty"));
+      slot.append(el("small", "", i + 1), el("span", "", it ? itemLabel(it.name) : ""));
+      if (it?.count > 1) slot.append(el("b", "", it.count));
+      slot.title = it ? `Slot ${i + 1}: ${itemLabel(it.name)}, ${it.count}` : `Slot ${i + 1} is empty`;
+      bar.push(slot);
     }
     byId("hotbar").replaceChildren(...bar);
-    byId("inv-count").textContent = `(${items.length} stacks)`;
+    const held = bySlot.get(s.held_slot);
+    byId("inv-count").textContent = `${items.length} ${items.length === 1 ? "stack" : "stacks"}` + (held ? `, holding ${itemLabel(held.name)}` : "");
+    renderRunStatus(s);
     if (byId("inv-fold").open) {
-      byId("inv-list").replaceChildren(...items.map((it) => el("li", it.slot === s.held_slot ? "held" : "", `${it.slot < 9 ? "H" + (it.slot + 1) : "#" + it.slot} ${itemLabel(it.name)} ×${it.count}`)));
+      byId("inv-list").replaceChildren(...items.map((it) => el("li", it.slot === s.held_slot ? "held" : "", `${itemLabel(it.name)} ×${it.count}`)));
     }
   }
   byId("inv-fold").addEventListener("toggle", () => { const s = window.liveState(); if (s) renderLive({ in_game: true, state: s }); });
 
-  // ================= Running strip =================
-  function renderRunning() {
-    const jobs = runningJobs(health);
-    byId("running-line").hidden = !jobs.length;
-    byId("running").replaceChildren(...jobs.map((j) => {
-      const chip = el("span", "chip on run-chip");
-      const open = el("button", "ib", "● " + j.label);
-      open.type = "button";
-      open.style.width = "auto";
-      open.title = jobById(j.id)?.panel ? "Open " + j.label + " in Jobs" : j.label + " is running";
-      open.disabled = !jobById(j.id)?.panel;
-      open.addEventListener("click", () => window.showJob?.(j.id));
-      chip.append(open);
-      if (j.stop) {
-        const stop = el("button", "btn sm danger", "Stop");
-        stop.type = "button";
-        stop.setAttribute("aria-label", "Stop " + j.label);
-        stop.addEventListener("click", () => runCommand(j.stop, { toast: "Stopping " + j.label }));
-        chip.append(stop);
-      }
-      return chip;
-    }));
+  // Polls land every couple of seconds. Replacing a button between mouse down and mouse up swallows
+  // the click, so a box is rebuilt only when what it shows changed, and keeps keyboard focus.
+  function rebuild(box, state, build) {
+    const sig = JSON.stringify(state);
+    if (box.dataset.sig === sig) return;
+    box.dataset.sig = sig;
+    const key = box.contains?.(document.activeElement) ? document.activeElement.dataset.key : "";
+    box.replaceChildren(...build());
+    if (key) box.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus();
   }
 
-  // ================= Quick row: pinned modules + pinned jobs, then control pads =================
+  // ================= Jobs: pinned first in a fixed order, then anything else that is running =================
   function jobPins() {
     const saved = store.get("launcher.jobPins", null);
     return Array.isArray(saved) ? saved : DEFAULT_JOB_PINS;
   }
 
-  function moduleChip(m) {
-    const on = m.state === "On";
-    const b = el("button", "chip" + (on ? " on" : ""));
+  function rowButton(j, label, line, title, cls = "") {
+    const b = el("button", "btn sm" + cls, label);
     b.type = "button";
-    b.setAttribute("aria-pressed", String(on));
-    b.title = (on ? "Turn off " : "Turn on ") + m.name;
-    b.append(document.createTextNode(m.name));
-    const key = window.bindKeyFor?.(m.hack_id);
-    if (key) b.append(el("span", "k", key));
-    b.disabled = !(m.state === "On" || m.state === "Off") || (m.transient && !inGame);
-    if (b.disabled) b.title = m.transient && !inGame ? m.name + " needs an active game." : m.name + " can't be changed right now.";
-    b.addEventListener("click", () => window.toggleModule?.(m.hack_id, !on));
+    b.dataset.key = j.id + " " + line;
+    b.title = title;
+    b.disabled = !inGame;
+    b.addEventListener("click", () => runCommand(line));
     return b;
   }
 
-  function worldChip(m) {
-    const t = worldToggle(m);
-    const b = el("button", "chip" + (t.on ? " on" : ""), m.name);
-    b.type = "button";
-    b.setAttribute("aria-pressed", String(t.on));
-    b.title = (t.on ? "Turn off " : "Turn on ") + m.name;
-    b.disabled = !inGame || m.available === false;
-    b.addEventListener("click", () => runCommand(t.command));
-    return b;
-  }
-
-  function jobChip(j, hacks) {
-    const chip = el("span", "chip job-chip" + (j.running ? " on" : ""));
-    chip.append(el("span", "", (j.running ? "● " : "") + j.label));
-    const start = jobStartCommand(j.id, hacks);
-    if (j.running) {
-      const stop = el("button", "ib", "■");
-      stop.type = "button";
-      stop.title = "Stop " + j.label;
-      stop.setAttribute("aria-label", "Stop " + j.label);
-      stop.addEventListener("click", () => runCommand(j.stop, { toast: "Stopping " + j.label }));
-      chip.append(stop);
-    } else if (start) {
-      const go = el("button", "ib", "▶");
-      go.type = "button";
-      go.title = "Start " + j.label + " with its last settings";
-      go.setAttribute("aria-label", "Start " + j.label);
-      go.disabled = !inGame;
-      go.addEventListener("click", () => runCommand(start, { toast: "Starting " + j.label }));
-      chip.append(go);
+  // Extra buttons for the two jobs you steer by hand.
+  function jobPad(j) {
+    if (j.id === "move") {
+      return ["left", "forward", "back", "right"].map((dir) => {
+        const b = rowButton(j, "", `.nudge ${dir} 3`, `Nudge ${dir} 3 blocks`, " icon-btn");
+        b.setAttribute("aria-label", "Nudge " + dir);
+        b.append(el("i", "ic sm ic-" + dir));
+        return b;
+      });
     }
-    const open = el("button", "ib", "⚙");
+    if (j.id === "cut") return [rowButton(j, "Cut now", ".cut now", "Cut upstream immediately"), rowButton(j, "Drop and cut", ".dropcut", "Drop the held stack and cut")];
+    return [];
+  }
+
+  function jobRow(j, start) {
+    const row = el("li", "job-row" + (j.running ? " on" : ""));
+    row.dataset.job = j.id;
+    const open = el("button", "job-open");
     open.type = "button";
-    open.title = "Open " + j.label + " in Jobs";
-    open.setAttribute("aria-label", "Open " + j.label + " in Jobs");
+    open.dataset.key = "open-" + j.id;
+    open.title = j.panel ? "Open " + j.label + " in Jobs" : j.label + " is running";
+    open.disabled = !j.panel;
     open.addEventListener("click", () => window.showJob?.(j.id));
-    chip.append(open);
-    return chip;
-  }
-
-  function nudgeButtons() {
-    return ["left:◀", "forward:▲", "back:▼", "right:▶"].map((pair) => {
-      const [dir, label] = pair.split(":");
-      const b = el("button", "btn sm", label);
+    const text = el("span", "job-text");
+    text.append(el("span", "job-name", j.label), el("span", "run-status"));
+    open.append(iconWell(j.icon), text);
+    const act = el("span", "job-act");
+    act.append(...jobPad(j));
+    const stop = j.running || j.id === "move"; // a nudge is over before the next poll, so Move always offers Stop
+    const line = stop ? j.stop : start;
+    if (line) {
+      const verb = j.id === "cut" ? (stop ? "Disarm" : "Arm") : stop ? "Stop" : "Start";
+      const b = el("button", "btn sm" + (j.running ? " danger" : ""), verb);
       b.type = "button";
-      b.title = "Nudge " + dir + " 3 blocks";
-      b.setAttribute("aria-label", "Nudge " + dir);
-      b.addEventListener("click", () => runCommand(`.nudge ${dir} 3`));
-      return b;
-    });
-  }
-
-  function cmdButton(label, line, title, cls = "btn sm") {
-    const b = el("button", cls, label);
-    b.type = "button";
-    b.dataset.cmd = line;
-    if (title) b.title = title;
-    return b;
-  }
-
-  function pad(label, buttons) {
-    const row = el("div", "line pad");
-    for (const b of buttons) b.disabled = !inGame;
-    row.append(el("span", "lbl", label), ...buttons);
+      b.dataset.key = "act-" + j.id;
+      b.setAttribute("aria-label", verb + " " + j.label);
+      b.title = stop ? verb + " " + j.label : !inGame ? "Join a game first." : j.id === "cut" ? "Cut after the next inventory move" : "Start " + j.label + " with its last settings";
+      b.disabled = !inGame;
+      b.addEventListener("click", () => runCommand(line, j.id === "cut" || j.id === "move" ? undefined : { toast: (stop ? "Stopping " : "Starting ") + j.label }));
+      act.append(b);
+    }
+    row.append(open, act);
     return row;
   }
-  function renderPads(pins, running) {
-    const pads = [];
-    if (pins.includes("move")) pads.push(pad("Move", [...nudgeButtons(), cmdButton("Stop", ".goto stop", "Stop walking", "btn sm danger")]));
-    if (pins.includes("cut") || running.includes("cut")) {
-      pads.push(pad("Packet Cut", [
-        cmdButton("Arm", ".cut 0", "Drop upstream after the next inventory move"),
-        cmdButton("Now", ".cut now", "Cut upstream immediately"),
-        cmdButton("DropCut", ".dropcut", "Drop held stack and cut"),
-        cmdButton("Disarm", ".cut off", "Disarm packet cut", "btn sm danger"),
-      ]));
+
+  function renderJobs(hacks) {
+    const jobs = homeJobs(jobPins(), health).map((j) => [j, j.id === "cut" ? ".cut 0" : jobStartCommand(j.id, hacks)]);
+    byId("home-jobs").hidden = !jobs.length;
+    rebuild(byId("running"), [inGame, jobs.map(([j, start]) => [j.id, j.running, start])], () => jobs.map(([j, start]) => jobRow(j, start)));
+    renderRunStatus(window.liveState?.());
+  }
+  function renderRunStatus(state) {
+    const running = runningJobs(health).map((j) => j.id);
+    for (const row of byId("running").children) {
+      const id = row.dataset.job;
+      row.querySelector(".run-status").textContent = running.includes(id) ? jobStatus(id, state) || "Running" : "";
     }
-    byId("quick-pads").replaceChildren(...pads);
+  }
+
+  // ================= Switches: pinned modules, then whatever else is on =================
+  function tile(m, on, usable, click) {
+    const look = moduleLook(m);
+    const b = el("button", "tile" + (on ? " on" : ""));
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(on));
+    b.dataset.key = m.hack_id || m.id;
+    b.title = usable ? (on ? "Turn off " : "Turn on ") + look.name : m.transient && !inGame ? look.name + " needs an active game." : look.name + " can't be changed right now.";
+    b.disabled = !usable;
+    b.append(iconWell(look.icon), el("span", "tile-name", look.name));
+    const key = window.bindKeyFor?.(m.hack_id || m.command);
+    if (key) b.append(el("kbd", "", key));
+    b.addEventListener("click", click);
+    return b;
+  }
+  function moduleTile(m) {
+    const on = m.state === "On";
+    return tile(m, on, (on || m.state === "Off") && (inGame || !m.transient), () => window.toggleModule?.(m.hack_id, !on));
+  }
+  function worldTile(m) {
+    const t = worldToggle(m);
+    return tile(m, t.on, inGame && m.available !== false, () => runCommand(t.command));
   }
 
   function renderQuick(data) {
@@ -318,19 +312,16 @@
     const hacks = items.filter((m) => m.hack_id);
     const savedPins = store.get("launcher.pins", null);
     const pins = Array.isArray(savedPins) ? savedPins : DEFAULT_STARTER_PINS;
-    const running = Array.isArray(health?.running_jobs) ? health.running_jobs : [];
-    const jp = jobPins();
     const mods = quickChips(hacks, pins).filter((m) => moduleKind(m) === "switch");
     const world = pins.filter((p) => String(p).startsWith("w:")).map((p) => items.find((m) => m.id === p.slice(2))).filter((m) => worldToggle(m));
-    const jobs = jobChips(jp, running).filter((j) => j.id !== "move" && j.id !== "cut");
-    const box = byId("quick-chips");
-    if (!mods.length && !world.length && !jobs.length) box.replaceChildren(el("span", "muted small", "Nothing pinned. Use ☆ in Modules or Jobs to keep things here."));
-    else box.replaceChildren(...mods.map(moduleChip), ...world.map(worldChip), ...jobs.map((j) => jobChip(j, hacks)));
-    renderPads(jp, running);
+    const shown = [...mods, ...world].map((m) => [m.id, m.state, m.available, window.bindKeyFor?.(m.hack_id || m.command)]);
+    rebuild(byId("quick-chips"), [inGame, shown],
+      () => (shown.length ? [...mods.map(moduleTile), ...world.map(worldTile)] : [el("p", "muted small", "Nothing pinned yet. Open a module's settings and choose Pin to Home.")]));
+    renderJobs(hacks);
     renderVisibility(items);
   }
 
-  // ================= Visibility bar =================
+  // ================= X-ray =================
   function renderVisibility(items) {
     const xray = items.find((m) => m.id === "xray");
     const mode = xrayMode(xray?.state);
@@ -351,9 +342,6 @@
     const mSearch = String(xray?.state || "").match(/Search:\s*([^,)]+)/i);
     if (document.activeElement !== xraySearch) xraySearch.value = mSearch ? mSearch[1].trim() : "";
     byId("xray-search-clear").hidden = !mSearch;
-    const hud = items.find((m) => m.id === "hud");
-    byId("hud-btn").setAttribute("aria-pressed", String(hud?.state === "On"));
-    byId("hud-btn").disabled = !inGame || hud?.available === false;
     for (const id of ["profile-save", "profile-apply"]) byId(id).disabled = !inGame;
   }
   byId("xray-preset").addEventListener("change", (e) => runCommand(".xray " + e.target.value));
@@ -389,17 +377,6 @@
   const chatChip = byId("feed-chat");
   let showChat = store.get("ui.feedChat", true) !== false;
   const alerts = [];
-  const clock = (t) => (t ? new Date(t) : new Date()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-  function addFeedLine(text, cls, time, extra) {
-    const li = el("li", cls || "");
-    li.append(el("span", "t", clock(time)));
-    if (extra) li.append(extra);
-    li.append(el("span", "", text));
-    const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 30;
-    feed.append(li);
-    while (feed.children.length > 200) feed.firstElementChild.remove();
-    if (atBottom) feed.scrollTop = feed.scrollHeight;
-  }
   function renderAlerts() {
     const now = Date.now();
     for (let i = alerts.length - 1; i >= 0; i--) if (now - alerts[i].at > 90000) alerts.splice(i, 1);
@@ -407,7 +384,7 @@
       const d = el("div", "alert" + (now - a.at < 1500 ? " is-new" : ""));
       d.dataset.level = a.level;
       d.append(el("span", "a-time", new Date(a.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })), el("span", "a-text", a.text));
-      const x = el("button", "ib", "×");
+      const x = el("button", "ib ic-x");
       x.type = "button";
       x.setAttribute("aria-label", "Dismiss alert");
       x.addEventListener("click", () => { alerts.splice(alerts.indexOf(a), 1); renderAlerts(); });
@@ -418,7 +395,7 @@
   onFeed((lines, first) => {
     for (const line of lines) {
       const level = feedLevel(line.text);
-      addFeedLine(line.text, level === "err" ? "bad" : level, line.time);
+      addLine(feed, { text: line.text, cls: level === "err" ? "bad" : level, time: line.time });
       const t = new Date(line.time).getTime();
       if (level && !first && Date.now() - t < 60000) alerts.push({ text: line.text, level, at: t || Date.now() });
     }
@@ -426,11 +403,11 @@
   });
   onChat((entries) => {
     if (!showChat) return;
-    for (const e of entries) addFeedLine((e.muted ? "[muted] " : "") + (e.message || ""), "chat" + (e.muted ? " muted" : ""), e.time, e.sender ? el("span", "who", (e.friend ? "★ " : "") + e.sender + ":") : null);
+    for (const e of entries) addLine(feed, { ...chatLine(e), cls: "chat" + (e.muted ? " muted" : "") });
     if (isViewVisible("home")) window.markChatRead?.();
   });
   setInterval(renderAlerts, 15000);
-  window.addEventListener("launcher:sent", (e) => addFeedLine("> " + e.detail, "me"));
+  window.addEventListener("launcher:sent", (e) => addLine(feed, { text: "> " + e.detail, cls: "me" }));
   byId("feed-clear").addEventListener("click", () => feed.replaceChildren());
   function syncChatChip() {
     chatChip.setAttribute("aria-pressed", String(showChat));
@@ -450,6 +427,7 @@
   function setMode(game) {
     if (game === inGame) return;
     inGame = game;
+    byId("home-wait").hidden = true;
     connect.hidden = game;
     cockpit.hidden = !game;
     if (!game) { loadRealms(); lastHp = null; }
@@ -461,11 +439,12 @@
   onHealth((h) => {
     health = h;
     setMode(inGameFromHealth(h));
-    if (inGame) { renderQuickPlay(h); renderRunning(); renderQuick(); }
+    if (inGame) { renderQuickPlay(h); renderQuick(); }
     else renderJoin(h);
   });
   onModules(renderQuick);
   onLive(renderLive);
   for (const ev of ["launcher:binds", "launcher:pins", "launcher:jobpins"]) window.addEventListener(ev, renderQuick);
+  window.addEventListener("launcher:map-dock", () => renderQuickPlay(health));
   window.addEventListener("launcher:view", (e) => { if (e.detail === "home") { window.pullChat?.(true); if (showChat && inGame) window.markChatRead?.(); } });
 })();

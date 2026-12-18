@@ -1,4 +1,5 @@
-function createEndCityLayer({ document, storage, load, redraw, focus, waypoint, go, reportError }) {
+// Predicted End Cities: pins on the map, a nearest-first list, and a tray for the one you pick.
+function createEndCityLayer({ document, storage, load, redraw, focus, opened, closed, waypoint, go, reportError }) {
   const get = (id) => document.getElementById(id);
   const panel = get("end-cities");
   if (!panel) return null;
@@ -9,6 +10,7 @@ function createEndCityLayer({ document, storage, load, redraw, focus, waypoint, 
   const details = get("end-city-selection");
   const coords = get("end-city-coords");
   const doneButton = get("end-city-done");
+  get("end-city-icon").append(iconWell("gem"));
   const cityID = ({ x, z }) => `${x},${z}`;
   const storageKey = (city) => `end-city-done:${scope}:${cityID(city)}`;
   let scope = "";
@@ -29,6 +31,7 @@ function createEndCityLayer({ document, storage, load, redraw, focus, waypoint, 
     if (selected && !visible.includes(selected)) selected = null;
     details.hidden = !selected;
     if (selected) {
+      get("end-city-far").textContent = bearingTo(meta.player, selected.x, selected.z);
       coords.textContent = `${selected.x}, ${selected.y}, ${selected.z}`;
       doneButton.textContent = completed.has(cityID(selected)) ? "Mark as open" : "Mark done";
     }
@@ -40,19 +43,21 @@ function createEndCityLayer({ document, storage, load, redraw, focus, waypoint, 
     const focusedID = hadFocus ? document.activeElement.dataset.city : null;
     let nextFocus;
     list.replaceChildren(...rows.map((city) => {
-      const row = document.createElement("li");
-      const button = document.createElement("button");
-      button.className = "btn sm";
-      button.type = "button";
       const id = cityID(city);
-      button.dataset.city = id;
-      button.setAttribute("aria-pressed", String(selected === city));
-      if (id === focusedID) nextFocus = button;
-      const done = completed.has(id) ? " · Done" : "";
-      button.textContent = `${city.x}, ${city.z} · ${Math.round(distance(city))} blocks${done}`;
-      button.addEventListener("click", () => { select(city); focus(city); });
-      row.append(button);
-      return row;
+      const done = completed.has(id);
+      const row = placeRow(done ? "check" : "gem", () => {
+        if (selected === city) { close(); return; }
+        select(city);
+        focus(city);
+      });
+      row.main.dataset.city = id;
+      row.main.setAttribute("aria-expanded", String(selected === city));
+      row.li.classList.toggle("open", selected === city);
+      row.name.textContent = `${city.x}, ${city.z}`;
+      row.far.textContent = bearingTo(meta.player, city.x, city.z);
+      row.where.textContent = done ? "Done" : "";
+      if (id === focusedID) nextFocus = row.main;
+      return row.li;
     }));
     nextFocus?.focus();
     redraw();
@@ -60,8 +65,18 @@ function createEndCityLayer({ document, storage, load, redraw, focus, waypoint, 
 
   function select(city) {
     if (!visibleCities().includes(city)) return;
+    opened();
     selected = city;
     render();
+    details.focus({ preventScroll: true });
+  }
+
+  // quiet: something else is about to open, so the map stays where it is.
+  function close({ quiet = false } = {}) {
+    if (!selected) return;
+    selected = null;
+    render();
+    if (!quiet) closed();
   }
 
   function reset(nextScope = "") {
@@ -144,8 +159,9 @@ function createEndCityLayer({ document, storage, load, redraw, focus, waypoint, 
   get("end-city-waypoint").addEventListener("click", () => {
     if (selected) waypoint(selected);
   });
-  get("end-city-go")?.addEventListener("click", () => {
-    if (selected) go?.(selected);
+  get("end-city-close").addEventListener("click", () => close());
+  get("end-city-go").addEventListener("click", () => {
+    if (selected) go(selected);
   });
   doneButton.addEventListener("click", () => {
     if (!selected) return;
@@ -185,7 +201,7 @@ function createEndCityLayer({ document, storage, load, redraw, focus, waypoint, 
     }
   }
 
-  return { update, draw, select };
+  return { update, draw, select, close, isOpen: () => Boolean(selected) };
 }
 
 globalThis.createEndCityLayer = createEndCityLayer;

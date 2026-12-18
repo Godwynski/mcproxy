@@ -1,5 +1,5 @@
 // Jobs: every long-running task, one panel at a time. Each panel has the same skeleton:
-// Target/Area → Options → Start / Stop + status line + job log → Advanced (all module settings).
+// target, options, one Start or Stop, the job log, then all module settings.
 // Exposes: showJob, isJobVisible.
 (() => {
   const strip = byId("job-strip");
@@ -8,6 +8,7 @@
   let health = null;
   let inGame = false;
   let running = [];
+  let live = null;
 
   function jobPins() {
     const saved = store.get("launcher.jobPins", null);
@@ -21,6 +22,18 @@
     renderStrip();
   }
 
+  // Each panel's header carries its own pin, so the strip stays a plain list of jobs.
+  const pinButtons = new Map();
+  for (const [id, node] of panels) {
+    const head = node?.querySelector(".job-head, .build-header > div");
+    if (!head) continue;
+    const pin = el("button", "btn sm pin pin-job", "Pin to Home");
+    pin.type = "button";
+    pin.addEventListener("click", () => togglePin(id));
+    head.append(pin);
+    pinButtons.set(id, pin);
+  }
+
   // ---------- pill strip ----------
   function renderStrip() {
     const pins = jobPins();
@@ -30,22 +43,18 @@
     strip.replaceChildren(...JOB_PANELS.map((id) => {
       const j = jobById(id);
       const on = running.includes(id);
-      const wrap = el("span", "job-pill" + (on ? " running" : ""));
-      const b = el("button", "chip", "");
+      const b = el("button", "job-tab" + (on ? " on" : ""));
       b.type = "button";
       b.setAttribute("aria-pressed", String(id === current));
-      b.append(document.createTextNode((on ? "● " : "") + j.label));
-      b.title = j.label + (on ? " (running)" : "");
+      b.append(iconWell(j.icon), el("span", "job-tab-name", j.label));
+      if (on) b.append(el("span", "sr-only", ", running"));
       b.addEventListener("click", () => showJob(id));
-      const pin = el("button", "ib", pins.includes(id) ? "★" : "☆");
-      pin.type = "button";
-      pin.setAttribute("aria-pressed", String(pins.includes(id)));
-      pin.setAttribute("aria-label", (pins.includes(id) ? "Unpin " : "Pin ") + j.label + " on Home");
-      pin.title = "Pin to Home's Quick row";
-      pin.addEventListener("click", () => togglePin(id));
-      wrap.append(b, pin);
-      return wrap;
+      return b;
     }));
+    for (const [id, pin] of pinButtons) {
+      pin.setAttribute("aria-pressed", String(pins.includes(id)));
+      pin.textContent = pins.includes(id) ? "Pinned to Home" : "Pin to Home";
+    }
   }
 
   function showJob(id) {
@@ -67,21 +76,27 @@
     for (const [id, node] of panels) node?.classList.toggle("running", running.includes(id));
     const note = byId("jobs-note");
     note.hidden = inGame;
-    if (!inGame) note.textContent = health ? "Not in game: jobs need an active game session. Settings you change here are kept." : "Proxy offline: start proxy.exe to run jobs.";
+    if (!inGame) note.textContent = health ? "Join a game to run jobs. Options you change now are kept." : "The proxy is not running. Start proxy.exe to run jobs.";
     for (const b of document.querySelectorAll("#view-jobs .job-go button, #view-jobs .area-picker button[data-cmd], #goto-form button[type=submit], #view-jobs .nudge-pad button")) {
       if (b.closest("#job-build") || b.closest("#job-macros")) continue;
       if (b.dataset.title0 === undefined) b.dataset.title0 = b.title || "";
       b.disabled = !inGame;
       b.title = inGame ? b.dataset.title0 : "Join a game first.";
     }
+    if (!inGame) return;
+    for (const [btn, id, mode] of [["area-start", "area"], ["place-start", "place", byId("place-mode").value]]) {
+      const why = areaBlocker(id, live, mode);
+      if (why) { byId(btn).disabled = true; byId(btn).title = why; }
+    }
   }
   onHealth((h) => {
     health = h;
     inGame = inGameFromHealth(h);
+    if (!inGame) live = null;
     running = Array.isArray(h?.running_jobs) ? h.running_jobs : [];
     renderStrip();
     applyRunning();
-    byId("surface-line").textContent = running.includes("surface") ? "Digging up" : "Idle";
+    byId("surface-line").textContent = running.includes("surface") ? "Digging up" : "";
     byId("macros-line").textContent = running.includes("macros") ? "Running" : "";
   });
 
@@ -91,12 +106,14 @@
   onLive((d) => {
     if (!isViewVisible("jobs") || !d?.state) return;
     const s = d.state;
-    line("miner-line", s.miner, "Idle");
-    line("area-line", s.area, "None selected");
-    line("place-line", s.placer, "None selected");
-    line("tunnel-line", s.tunnel, "Idle");
+    live = s;
+    applyRunning();
+    line("miner-line", s.miner, "");
+    line("area-line", s.area, "No area selected. Choose one below.");
+    line("place-line", s.placer, "No area selected. Choose one below.");
+    line("tunnel-line", s.tunnel, "");
     line("move-line", s.moving, "");
-    line("cut-line", s.cut, "Off");
+    line("cut-line", s.cut, "");
   });
 
   // ---------- job logs: proxy messages routed by job ----------
@@ -106,11 +123,7 @@
         if (!jobLogMatch(id, l.text)) continue;
         const log = document.querySelector(`.job-log[data-log="${id}"]`);
         if (!log) continue;
-        const li = el("li", feedLevel(l.text) === "err" ? "bad" : "");
-        li.append(el("span", "t", new Date(l.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })), el("span", "", l.text));
-        log.append(li);
-        while (log.children.length > 30) log.firstElementChild.remove();
-        log.scrollTop = log.scrollHeight;
+        addLine(log, { text: l.text, time: l.time, cls: feedLevel(l.text) === "err" ? "bad" : "", max: 30 });
       }
     }
   });
@@ -157,7 +170,7 @@
   byId("area-mode").addEventListener("change", (e) => runCommand(".miner area mode " + e.target.value));
   byId("area-unsafe").addEventListener("change", (e) => runCommand(".miner area unsafe " + (e.target.checked ? "on" : "off")));
   byId("area-start").addEventListener("click", () => runCommand(".miner area start " + (byId("area-mode").value || "top")));
-  byId("place-mode").addEventListener("change", (e) => runCommand(".place mode " + e.target.value));
+  byId("place-mode").addEventListener("change", (e) => { runCommand(".place mode " + e.target.value); applyRunning(); });
   byId("place-wall-btn").addEventListener("click", () => runCommand(`.place wall ${clampInt("place-wall-len", 1, 500, 16)} ${clampInt("place-wall-h", 1, 256, 4)}`));
   byId("place-floor-btn").addEventListener("click", () => runCommand(`.place floor ${clampInt("place-floor-w", 1, 256, 16)} ${clampInt("place-floor-len", 1, 256, 16)}`));
   function applyPlaceBlock() { runCommand(".place block " + (byId("place-block").value.trim() || "held")); }
@@ -210,9 +223,9 @@
         const li = el("li");
         li.append(el("span", "name", m.name));
         const parts = [m.trigger || "manual", `${m.steps} steps`];
-        if (m.running) parts.push("RUNNING");
+        if (m.running) parts.push("running");
         if (m.last_error) parts.push("error: " + m.last_error);
-        li.append(el("span", "muted small" + (m.last_error ? " err" : ""), parts.join(" · ")));
+        li.append(el("span", "muted small" + (m.last_error ? " err" : ""), parts.join(", ")));
         const b = el("button", "btn sm" + (m.running ? " danger" : " primary"), m.running ? "Stop" : "Run");
         b.type = "button";
         b.addEventListener("click", () => macroAction(m.running ? "stop" : "run", m.name));

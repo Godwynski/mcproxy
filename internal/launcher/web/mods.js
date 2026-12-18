@@ -1,6 +1,6 @@
-// Modules: switches only. Hack modules and world tools (Render) toggle in place; job-backed modules
-// show Running/Idle + Stop + "Open in Jobs" (their settings live in the job panel); Realm add-ons
-// are one info line. Exposes: toggleModule, showModsFilter, loadPreset, focusModule, renderModuleSettings.
+// Modules: a wall of tiles, each an icon, a name and a few words. A tile is the switch; lit means on. Job-backed modules
+// light up while running and open their job (Stop and settings live there); Realm add-ons are one info line.
+// A gear opens that module in the one tray docked under the tiles. Exposes: toggleModule, showModsFilter, loadPreset, focusModule, renderModuleSettings.
 (() => {
   const list = byId("panel");
   const search = byId("mod-search");
@@ -8,11 +8,13 @@
   const pending = new Map();   // hack_id -> wanted boolean
   const errors = new Map();    // hack_id -> message
   let filter = store.get("ui.modsFilter", "all");
-  let expanded = new Set(store.get("ui.expanded", []));
+  const sheet = byId("mod-sheet");
+  const sheetBody = byId("mod-sheet-body");
+  let openId = "";             // the one module whose settings are in the tray
   const savedPins = store.get("launcher.pins", null);
   let pins = new Set(Array.isArray(savedPins) ? savedPins : (typeof DEFAULT_STARTER_PINS !== "undefined" ? DEFAULT_STARTER_PINS : []));
   let data = { items: [], defaults: {}, in_game: false };
-  const rows = new Map();      // id -> { root, sig, detailSig }
+  const rows = new Map();      // id -> { root, sig }
   let settingWrites = 0;
 
   const groupOf = (m) => categoryOf(m);
@@ -74,29 +76,32 @@
     const items = (data.items || []).filter((m) => moduleKind(m) !== "addon");
     const counts = categoryCounts(items.map((m) => ({ ...m, state: isOn(m) ? "On" : "Off" })));
     const defs = [
-      ["all", "All", items.length],
+      ["all", "All", 0],
       ["on", "On", onCount(items)],
-      ["pinned", "★ Pinned", items.filter((m) => pins.has(pinKey(m))).length],
-      ...Object.entries(counts).map(([cat, c]) => [cat, cat, `${c.on}/${c.total}`]),
+      ["pinned", "Pinned", items.filter((m) => pins.has(pinKey(m))).length],
+      ...Object.keys(counts).map((cat) => [cat, cat, 0]),
     ];
     if (!defs.some((d) => d[0] === filter)) filter = "all";
     const sig = JSON.stringify([defs, filter]);
     if (chipsBox.dataset.sig === sig) return;
     chipsBox.dataset.sig = sig;
-    chipsBox.replaceChildren(...defs.map(([id, label, n]) => {
-      const b = el("button", "chip");
+    const tabs = defs.map(([id, label, n]) => {
+      const b = el("button", "tab");
       b.type = "button";
       b.setAttribute("aria-pressed", String(id === filter));
-      b.append(document.createTextNode(label + " "), el("span", "n", String(n)));
-      b.addEventListener("click", () => { filter = id; store.set("ui.modsFilter", id); render(); });
+      b.append(document.createTextNode(label));
+      if (n) b.append(el("span", "n", String(n)));
+      b.addEventListener("click", () => { filter = id; store.set("ui.modsFilter", id); closeIfFiltered(); render(); });
       return b;
-    }));
+    });
+    tabs.splice(3, 0, el("span", "tabs-break")); // what state it is in, then what kind it is
+    chipsBox.replaceChildren(...tabs);
   }
   window.showModsFilter = (f) => { filter = f; store.set("ui.modsFilter", f); search.value = ""; showView("modules"); render(); };
 
-  search.addEventListener("input", () => render());
+  search.addEventListener("input", () => { closeIfFiltered(); render(); });
   search.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { search.value = ""; render(); return; }
+    if (e.key === "Escape" && search.value) { e.preventDefault(); search.value = ""; render(); return; }
     if (e.key === "Enter") {
       e.preventDefault();
       const hit = singleMatch(hacksCache, search.value);
@@ -111,7 +116,6 @@
     const def = data.defaults?.[m.hack_id]?.[c.id];
     const row = el("div", "setting");
     const name = el("label", "s-name", c.name);
-    if (def !== undefined) name.append(el("span", "s-def", "default " + def));
     const ctl = el("div", "s-ctl");
     const out = el("span", "s-out");
     out.setAttribute("role", "status");
@@ -122,13 +126,16 @@
     const save = (raw, delay = 0) => {
       clearTimeout(timer);
       const mine = ++rev;
-      out.textContent = "saving…";
+      out.textContent = "Saving…";
       out.dataset.error = "false";
       const go = () => {
         settingWrites++;
         writer.save(String(raw)).then((v) => {
           c.value = v;
-          if (mine === rev) out.textContent = "✓";
+          if (mine === rev) {
+            out.textContent = "Saved";
+            setTimeout(() => { if (mine === rev) out.textContent = ""; }, 1500); // then the reset takes its place
+          }
           reset.hidden = def === undefined || String(v) === String(def);
         }).catch((e) => {
           if (mine === rev) { apply(writer.value()); out.textContent = e.message; out.dataset.error = "true"; }
@@ -140,6 +147,7 @@
     name.htmlFor = id;
     if (c.type === "bool") {
       const input = el("input");
+      row.classList.add("is-switch");
       input.type = "checkbox"; input.id = id; input.checked = c.value === "true"; input.disabled = !live;
       input.addEventListener("change", () => save(input.checked));
       apply = (v) => { input.checked = String(v) === "true"; };
@@ -185,166 +193,184 @@
       }
       ctl.append(num);
     }
-    const reset = el("button", "btn sm", "Reset");
+    // The default only matters once a setting differs from it, so only then is it named.
+    const plain = def === "" ? "empty" : def === "true" ? "on" : def === "false" ? "off" : def;
+    const reset = el("button", "ib ic-undo");
     reset.type = "button";
-    reset.title = "Reset to " + def;
+    reset.title = "Reset to " + plain;
+    reset.setAttribute("aria-label", `Reset ${c.name} to ${plain}`);
     reset.hidden = def === undefined || String(c.value) === String(def);
     reset.disabled = !live;
-    reset.addEventListener("click", () => { apply(def); save(def); });
-    const end = el("div", "s-ctl");
-    end.append(reset, out);
-    row.append(name, ctl, end);
+    reset.addEventListener("click", () => { apply(def); save(def); byId(id)?.focus({ preventScroll: true }); });
+    row.append(name, ctl, out, reset);
     return row;
   }
 
-  function detailFor(m) {
-    const d = el("div", "mod-detail");
-    if (m.description) d.append(el("p", "", m.description));
-    const risk = m.hack_id ? riskLevel(m.hack_id) : null;
-    if (risk) d.append(el("p", "small", "Risk: " + risk.title + "."));
-    if (!m.available && m.reason) d.append(el("p", "small err", m.reason));
-    if (moduleKind(m) === "job") d.append(el("p", "small muted", "Its settings live in Jobs → " + jobById(jobForModule(m.hack_id)).label + " → Advanced."));
-    else for (const c of m.controls || []) d.append(settingControl(m, c));
-    const actions = el("div", "detail-actions");
-    if (m.hack_id) {
-      const key = window.bindKeyFor?.(m.hack_id) || "";
-      const kb = el("button", "btn sm", key ? "Key: " + key : "Set key");
-      kb.type = "button";
-      kb.addEventListener("click", () => window.captureKey?.(m.hack_id, kb, m.name));
-      actions.append(kb);
-      if (moduleKind(m) === "switch") {
-        const pin = el("button", "btn sm", pins.has(m.hack_id) ? "★ Unpin from Home" : "☆ Pin to Home");
-        pin.type = "button";
-        pin.addEventListener("click", () => togglePin(m.hack_id));
-        actions.append(pin);
-      }
-    } else if (m.id === "coordinates") {
-      const defBtn = el("button", "btn sm", "World default");
-      defBtn.type = "button";
-      defBtn.disabled = !data.in_game;
-      defBtn.addEventListener("click", () => runCommand(".coords default"));
-      actions.append(defBtn);
+  // What a tile does, and the button in its settings: switch the module, or open the view that owns it.
+  function primary(m) {
+    const kind = moduleKind(m);
+    const wt = worldToggle(m);
+    if (kind === "job") {
+      const job = jobById(jobForModule(m.hack_id));
+      return { opens: true, on: running.includes(job.id), label: "Open in Jobs", title: "Open " + job.label + " in Jobs", run: () => window.showJob?.(job.id) };
     }
-    if (m.command) {
-      const cmd = el("code", "cmd", m.command);
-      cmd.title = "Put in command box";
-      actions.append(cmd);
+    if (m.id === "waypoints") return { opens: true, on: false, label: "Open the map", title: "Open the map", run: () => showView("map") };
+    if (kind !== "switch") return null;
+    const on = isOn(m);
+    const act = { on, label: on ? "Turn off" : "Turn on", title: m.description || m.name };
+    if (wt) {
+      act.disabled = !data.in_game || m.available === false;
+      if (act.disabled) act.title = !data.in_game ? "Join a game to change " + m.name + "." : (m.reason || m.name + " is unavailable here.");
+      act.run = () => runCommand(wt.command, { toast: m.name + (on ? " off" : " on") });
+    } else {
+      act.disabled = !canToggle(m); // a switch still on its way keeps its focus; toggleModule ignores a second press
+      if (act.disabled) act.title = !isLive() ? "Proxy offline." : m.transient && !data.in_game ? m.name + " needs an active game." : (m.reason || m.name + " can't be changed right now.");
+      act.run = () => toggleModule(m.hack_id, !on);
     }
-    d.append(actions);
-    return d;
+    return act;
   }
+
+  // ---------- the settings tray ----------
+  const openModule = () => (data.items || []).find((m) => m.id === openId);
+  const tileOf = (id) => list.querySelector(`.mod[data-id="${CSS.escape(id)}"]`);
+  let bodySig = "";
+  function renderSheet() {
+    const m = openModule();
+    sheet.hidden = !m;
+    if (!m) { bodySig = ""; return; }
+    const act = primary(m);
+    const go = byId("mod-sheet-go");
+    const look = moduleLook(m);
+    sheet.classList.toggle("is-on", Boolean(act?.on));
+    byId("mod-sheet-name").textContent = m.name;
+    go.hidden = !act;
+    if (act) { go.textContent = act.label; go.disabled = Boolean(act.disabled); go.title = act.disabled ? act.title : ""; }
+    const pin = byId("mod-sheet-pin");
+    pin.hidden = moduleKind(m) !== "switch";
+    pin.textContent = pins.has(pinKey(m)) ? "Pinned to Home" : "Pin to Home";
+    pin.setAttribute("aria-pressed", String(pins.has(pinKey(m))));
+    const key = m.hack_id ? window.bindKeyFor?.(m.hack_id) || "" : "";
+    byId("mod-sheet-key").hidden = !m.hack_id;
+    byId("mod-sheet-key").textContent = key ? "Key: " + key : "Set key";
+    byId("mod-sheet-default").hidden = m.id !== "coordinates";
+    byId("mod-sheet-default").disabled = !data.in_game;
+    const cmd = byId("mod-sheet-cmd");
+    cmd.hidden = !m.command;
+    cmd.querySelector(".cmd-ref").textContent = m.command || "";
+
+    // The settings are rebuilt only when they changed, and never while one of them is in use.
+    const sig = JSON.stringify([m.id, isLive(), m.available, m.reason, (m.controls || []).map((c) => [c.id, c.value]), data.defaults?.[m.hack_id]]);
+    const sameModule = sheet.dataset.id === m.id;
+    if (sig === bodySig || (sameModule && (settingWrites || sheetBody.contains(document.activeElement)))) return;
+    bodySig = sig;
+    sheet.dataset.id = m.id;
+    byId("mod-sheet-icon").replaceChildren(iconWell(look.icon));
+    const parts = [];
+    if (m.description) parts.push(el("p", "", m.description));
+    const risk = m.hack_id ? riskLevel(m.hack_id) : null;
+    if (risk) {
+      const line = el("p", "tray-risk");
+      line.append(el("i", "ic sm ic-warn"), document.createTextNode(risk.title));
+      parts.push(line);
+    }
+    if (m.available === false && m.reason) parts.push(el("p", "err", m.reason));
+    if (moduleKind(m) === "job") parts.push(el("p", "muted", "Its settings are in Jobs, under " + jobById(jobForModule(m.hack_id)).label + "."));
+    else if ((m.controls || []).length) {
+      const grid = el("div", "settings");
+      grid.append(...m.controls.map((c) => settingControl(m, c)));
+      parts.push(grid);
+    }
+    sheetBody.replaceChildren(...parts);
+    if (!sameModule) sheetBody.scrollTop = 0;
+  }
+  function openSheet(id) {
+    openId = id;
+    bodySig = "";
+    render();
+    sheet.focus({ preventScroll: true });
+    const tile = tileOf(id);
+    if (tile) showAbove(tile, sheet);
+  }
+  function closeSheet(refocus = true) {
+    if (!openId) return;
+    const id = openId;
+    openId = "";
+    render();
+    if (refocus) tileOf(id)?.querySelector(".ib")?.focus({ preventScroll: true });
+  }
+  // Picking another filter or searching puts the open module away once its tile is gone.
+  function closeIfFiltered() {
+    const m = openModule();
+    if (m && !visible(m)) closeSheet(false);
+  }
+  byId("mod-sheet-close").addEventListener("click", () => closeSheet());
+  byId("mod-sheet-go").addEventListener("click", () => primary(openModule())?.run());
+  byId("mod-sheet-pin").addEventListener("click", () => togglePin(pinKey(openModule())));
+  byId("mod-sheet-key").addEventListener("click", () => { const m = openModule(); window.captureKey?.(m.hack_id, byId("mod-sheet-key"), m.name); });
+  byId("mod-sheet-default").addEventListener("click", () => runCommand(".coords default"));
+  document.addEventListener("keydown", (e) => {
+    const here = e.target === document.body || byId("view-modules").contains(e.target);
+    if (e.key === "Escape" && !e.defaultPrevented && openId && here && isViewVisible("modules")) { e.preventDefault(); closeSheet(); }
+  });
 
   function togglePin(id) {
     if (pins.has(id)) pins.delete(id); else pins.add(id);
-    savePins();
-    render(true);
+    savePins(); // its event draws the change
   }
 
   // ---------- rows ----------
   function rowSig(m) {
-    return JSON.stringify([m.state, m.available, pending.get(m.hack_id), errors.get(m.hack_id), pins.has(pinKey(m)), expanded.has(m.id),
+    return JSON.stringify([m.state, m.available, pending.get(m.hack_id), errors.get(m.hack_id), openId === m.id,
       window.bindKeyFor?.(m.hack_id || m.command) || "", isLive(), data.in_game, running.includes(jobForModule(m.hack_id))]);
   }
   function buildRow(m) {
     const id = m.id;
-    const on = m.state === "On";
-    const root = el("div", "mod" + (on ? " is-on" : "") + (pending.has(m.hack_id) ? " pending" : ""));
+    const act = primary(m);
+    const open = openId === id;
+    const root = el("div", "mod" + (act?.on ? " is-on" : "") + (open ? " open" : "") + (pending.has(m.hack_id) ? " pending" : ""));
     root.setAttribute("role", "listitem");
     root.dataset.id = id;
     if (m.hack_id) root.dataset.hackId = m.hack_id;
     const r = el("div", "mod-row");
     const main = el("button", "mod-main");
     main.type = "button";
-    main.title = m.description || m.name;
-    const kind = moduleKind(m);
-    const job = kind === "job" ? jobById(jobForModule(m.hack_id)) : null;
-    const jobRunning = Boolean(job) && running.includes(job.id);
-    const wt = worldToggle(m);
-    if (kind === "switch" && m.hack_id) {
+    const look = moduleLook(m);
+    main.append(iconWell(look.icon));
+    main.title = act?.title || m.description || m.name;
+    main.disabled = Boolean(act?.disabled);
+    if (act && !act.opens) {
       main.setAttribute("role", "switch");
-      main.setAttribute("aria-checked", String(on));
-      main.disabled = !canToggle(m) || pending.has(m.hack_id);
-      if (main.disabled) main.title = !isLive() ? "Proxy offline." : m.transient && !data.in_game ? m.name + " needs an active game." : (m.reason || m.name + " can't be changed right now.");
-      main.append(el("span", "sw"));
-      main.addEventListener("click", () => toggleModule(m.hack_id, !on));
-    } else if (wt) {
-      main.setAttribute("role", "switch");
-      main.setAttribute("aria-checked", String(wt.on));
-      main.disabled = !data.in_game || m.available === false;
-      if (main.disabled) main.title = !data.in_game ? "Join a game to change " + m.name + "." : (m.reason || m.name + " is unavailable here.");
-      main.append(el("span", "sw"));
-      main.addEventListener("click", () => runCommand(wt.command, { toast: m.name + (wt.on ? " off" : " on") }));
-      root.classList.toggle("is-on", wt.on);
-    } else if (job) {
-      main.addEventListener("click", () => window.showJob?.(job.id));
-      main.title = "Open " + job.label + " in Jobs";
-      main.append(el("span", "job-dot" + (jobRunning ? " on" : ""), jobRunning ? "●" : "○"));
-      root.classList.toggle("is-on", jobRunning);
-    } else {
-      main.addEventListener("click", () => toggleExpand(id));
+      main.setAttribute("aria-checked", String(act.on));
     }
-    main.append(el("span", "mod-name", m.name));
-    if (job) main.append(el("span", "mod-state", jobRunning ? "Running" : "Idle"));
-    else if (!m.hack_id) main.append(el("span", "mod-state", m.state || ""));
+    main.addEventListener("click", () => (act ? act.run() : openSheet(id)));
+    main.append(el("span", "mod-name" + (act?.opens ? " opens" : ""), look.name));
+    // The name always gets the first line; everything that qualifies it shares the second.
     const err = errors.get(m.hack_id);
     if (err) main.append(el("span", "mod-err", err));
-    else if (m.description) main.append(el("span", "mod-desc", m.description));
+    else {
+      const desc = el("span", "mod-desc");
+      const risk = m.hack_id ? riskLevel(m.hack_id) : null;
+      if (risk?.level === "risk") {
+        const tag = el("i", "ic sm ic-warn");
+        tag.title = risk.title;
+        desc.append(tag, el("span", "sr-only", "Risky. "));
+      }
+      const note = moduleKind(m) === "job" ? (act.on ? "Running now" : "") : m.hack_id ? "" : worldStateNote(m.state);
+      desc.append(el("span", note ? "mod-state" : "", note || look.hint));
+      main.append(desc);
+    }
     r.append(main);
     const key = window.bindKeyFor?.(m.hack_id || m.command) || "";
-    if (key) {
-      const k = el("span", "key", key);
-      k.title = "Keybind";
-      r.append(k);
-    }
-    const risk = m.hack_id ? riskLevel(m.hack_id) : null;
-    if (risk) {
-      const rk = el("span", "risk", risk.level === "risk" ? "!" : "?");
-      rk.dataset.level = risk.level;
-      rk.title = risk.title;
-      r.append(rk);
-    }
-    if (job) {
-      if (jobRunning) {
-        const stop = el("button", "btn sm danger", "Stop");
-        stop.type = "button";
-        stop.setAttribute("aria-label", "Stop " + job.label);
-        stop.addEventListener("click", () => runCommand(job.stop, { toast: "Stopping " + job.label }));
-        r.append(stop);
-      }
-      const open = el("button", "btn sm", "Open in Jobs →");
-      open.type = "button";
-      open.addEventListener("click", () => window.showJob?.(job.id));
-      r.append(open);
-    } else if (kind === "switch") {
-      const k = pinKey(m);
-      const pin = el("button", "ib", pins.has(k) ? "★" : "☆");
-      pin.type = "button";
-      pin.setAttribute("aria-pressed", String(pins.has(k)));
-      pin.setAttribute("aria-label", (pins.has(k) ? "Unpin " : "Pin ") + m.name);
-      pin.title = "Pin to Home's Quick row";
-      pin.addEventListener("click", () => togglePin(k));
-      r.append(pin);
-    } else if (m.id === "waypoints") {
-      const open = el("button", "btn sm", "Open Map →");
-      open.type = "button";
-      open.addEventListener("click", () => showView("map"));
-      r.append(open);
-    }
-    const more = el("button", "ib", "⚙");
+    if (key) main.append(el("kbd", "", key));
+    const more = el("button", "ib ic-gear");
     more.type = "button";
-    more.setAttribute("aria-expanded", String(expanded.has(id)));
-    more.setAttribute("aria-label", "Details for " + m.name);
-    more.addEventListener("click", () => toggleExpand(id));
+    more.setAttribute("aria-expanded", String(open));
+    more.setAttribute("aria-controls", "mod-sheet");
+    more.setAttribute("aria-label", "Settings for " + m.name);
+    more.addEventListener("click", () => (openId === id ? closeSheet() : openSheet(id)));
     r.append(more);
     root.append(r);
-    if (expanded.has(id)) root.append(detailFor(m));
     return root;
-  }
-  function toggleExpand(id) {
-    if (expanded.has(id)) expanded.delete(id); else expanded.add(id);
-    store.set("ui.expanded", [...expanded]);
-    render(true);
-    list.querySelector(`.mod[data-id="${CSS.escape(id)}"] .ib[aria-expanded]`)?.focus();
   }
 
   function render(force = false) {
@@ -361,21 +387,18 @@
     for (const [g, mods] of groups) {
       const on = mods.filter(isOn).length;
       const h = el("div", "group-h");
-      h.append(el("span", "", g), el("span", "n", `${on}/${mods.length}`));
+      h.append(el("h3", "", g), el("span", "n", on ? `${on} on` : ""));
       nodes.push(h);
       for (const m of mods) {
         const sig = rowSig(m);
         let entry = rows.get(m.id);
         const focusInside = entry && entry.root.contains(document.activeElement);
-        const detailBusy = focusInside && entry.root.querySelector(".mod-detail")?.contains(document.activeElement);
-        if (!entry || force || (entry.sig !== sig && !detailBusy)) {
+        if (!entry || force || entry.sig !== sig) {
           const fresh = buildRow(m);
-          const hadFocus = focusInside ? (document.activeElement.classList.contains("mod-main") ? ".mod-main" : document.activeElement.classList.contains("ib") ? ".ib[aria-expanded]" : null) : null;
-          if (!detailBusy || force) {
-            entry = { root: fresh, sig };
-            rows.set(m.id, entry);
-            if (hadFocus) requestAnimationFrame(() => fresh.querySelector(hadFocus)?.focus());
-          }
+          const hadFocus = focusInside ? (document.activeElement.classList.contains("ib") ? ".ib" : ".mod-main") : null;
+          entry = { root: fresh, sig };
+          rows.set(m.id, entry);
+          if (hadFocus) requestAnimationFrame(() => { if (document.activeElement === document.body) fresh.querySelector(hadFocus)?.focus({ preventScroll: true }); });
         }
         nodes.push(entry.root);
       }
@@ -397,15 +420,16 @@
     }
     list.removeAttribute("aria-busy");
     byId("mods-empty").hidden = nodes.length > 0;
-    if (!nodes.length) byId("mods-empty").textContent = search.value ? `No module matches “${search.value}”. Clear the search (Esc) to see everything.` : filter === "pinned" ? "Nothing pinned yet. Use ☆ on a row to keep it on Home." : filter === "on" ? "Nothing is on. Flip a switch below or load a preset." : "No modules: start proxy.exe to load them.";
+    if (!nodes.length) byId("mods-empty").textContent = search.value ? `No module matches “${search.value}”. Clear the search (Esc) to see everything.` : filter === "pinned" ? "Nothing pinned yet. Open a module's settings and choose Pin to Home." : filter === "on" ? "Nothing is on. Choose All to see every module, or load a preset." : "No modules: start proxy.exe to load them.";
     const addons = (data.items || []).filter((m) => moduleKind(m) === "addon");
     const addonNote = byId("addon-note");
     addonNote.hidden = !addons.length;
     if (addons.length) addonNote.textContent = `Realm add-on abilities (${addons.map((m) => m.name.replace(/ \(.*\)$/, "")).join(", ")}) are managed in game with /example:menu.`;
     const note = byId("mods-note");
-    if (!isLive()) { note.hidden = false; note.textContent = "Proxy not reachable: toggles are disabled."; }
-    else if (!data.in_game) { note.hidden = false; note.textContent = "Not in game: changes are saved and apply when you join. Movement tasks need a session."; }
+    if (!isLive()) { note.hidden = false; note.textContent = "The proxy is not answering, so nothing can be switched."; }
+    else if (!data.in_game) { note.hidden = false; note.textContent = "Not in game. What you switch now applies when you join."; }
     else note.hidden = true;
+    renderSheet();
   }
 
   onModules((d) => {
@@ -416,6 +440,7 @@
   window.addEventListener("launcher:binds", () => render(true));
   window.addEventListener("launcher:pins", () => {
     pins = new Set(store.get("launcher.pins", []));
+    render();
   });
   onHealth((h) => {
     const next = Array.isArray(h?.running_jobs) ? h.running_jobs : [];
@@ -423,7 +448,7 @@
   });
   window.addEventListener("launcher:view", (e) => { if (e.detail === "modules" && document.activeElement === document.body) search.focus({ preventScroll: true }); });
 
-  // Job panels render a job-backed module's settings with the same controls (Jobs → Advanced).
+  // Job panels render a job-backed module's settings with the same controls (Jobs, All settings).
   window.renderModuleSettings = (hackId, box) => {
     const m = hacksCache.find((x) => x.hack_id === hackId);
     if (!m || !(m.controls || []).length) {
@@ -436,11 +461,7 @@
   window.focusModule = (id) => {
     filter = "all"; search.value = ""; showView("modules");
     const m = (data.items || []).find((x) => x.hack_id === id || x.id === id);
-    if (m && !expanded.has(m.id)) { expanded.add(m.id); store.set("ui.expanded", [...expanded]); }
-    render(true);
-    const node = list.querySelector(`.mod[data-hack-id="${CSS.escape(id)}"], .mod[data-id="${CSS.escape(id)}"]`);
-    node?.scrollIntoView({ block: "center" });
-    node?.querySelector(".mod-main")?.focus();
+    if (m) openSheet(m.id); else render();
   };
 
   // ---------- presets ----------
@@ -454,18 +475,17 @@
   function renderPresets() {
     const box = byId("preset-list");
     if (box.querySelector('[data-armed="true"]')) return; // keep an armed delete on screen
-    if (!presets.length) { box.replaceChildren(el("span", "muted small", "No presets yet.")); return; }
+    if (!presets.length) { box.replaceChildren(el("span", "muted small", "None yet. Turn on what you want, then save it.")); return; }
     box.replaceChildren(...presets.map((p) => {
       const diff = presetDiff(p, hacksCache);
       const wrap = el("span", "chip");
-      const load = el("button", "ib", "");
+      const load = el("button", "chip-main");
       load.type = "button";
-      load.style.width = "auto";
       load.textContent = p.name;
       load.title = `Load: on ${diff.turnOn.length}, off ${diff.turnOff.length}` + (diff.turnOn.length ? "\nOn: " + diff.turnOn.join(", ") : "") + (diff.turnOff.length ? "\nOff: " + diff.turnOff.join(", ") : "");
       load.addEventListener("click", () => loadPreset(p.name));
       const n = el("span", "n", `+${diff.turnOn.length} −${diff.turnOff.length}`);
-      const del = el("button", "ib", "×");
+      const del = el("button", "ib ic-x");
       del.type = "button";
       del.setAttribute("aria-label", "Delete preset " + p.name);
       // Two-step delete: the first click arms it for 3 s, the second deletes (no confirm dialog).
@@ -473,8 +493,8 @@
         if (del.dataset.armed !== "true") {
           del.dataset.armed = "true";
           del.textContent = "Delete?";
-          del.style.width = "auto";
-          setTimeout(() => { del.dataset.armed = "false"; del.textContent = "×"; del.style.width = ""; }, 3000);
+          del.className = "chip-main err";
+          setTimeout(() => { del.dataset.armed = "false"; del.textContent = ""; del.className = "ib ic-x"; }, 3000);
           return;
         }
         try { await request("/api/presets", { action: "delete", name: p.name }); toast("Deleted preset " + p.name); }

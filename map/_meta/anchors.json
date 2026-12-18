@@ -78,7 +78,7 @@
   "verified_date": "2026-12-14"
  },
  "objects/relay/mumu-bridge.md": {
-  "card": "ad9f33955a0e3ee5",
+  "card": "cce203ced7aabed6",
   "cites": {
    "cmd/mumu-relay/main.go:13-27": "5c4a150eb99e84dc",
    "cmd/proxy/main.go:209": "160ac9b77f176a7e",
@@ -107,14 +107,14 @@
   "verified_date": "2026-12-16"
  },
  "objects/relay/session.md": {
-  "card": "472bee7c54eba39b",
+  "card": "b383ad7a3dff0312",
   "cites": {
    "internal/proxy/relay.go:620": "521b5a10a409a60c",
-   "internal/proxy/session.go:101-111": "a6e44bde3606aa03",
-   "internal/proxy/session.go:113-162": "ae017032e566ec54",
-   "internal/proxy/session.go:233-331": "5bf1eacebae0b716",
-   "internal/proxy/session.go:24-86": "fe5318cd7035f23a",
-   "internal/proxy/session.go:422-495": "dfda02728d58a368"
+   "internal/proxy/session.go:102-112": "a6e44bde3606aa03",
+   "internal/proxy/session.go:114-163": "ae017032e566ec54",
+   "internal/proxy/session.go:234-332": "5bf1eacebae0b716",
+   "internal/proxy/session.go:25-87": "fe5318cd7035f23a",
+   "internal/proxy/session.go:423-496": "dfda02728d58a368"
   },
   "verified_date": "2026-12-15"
  },
@@ -128,50 +128,50 @@
   "verified_date": "2026-12-06"
  },
  "objects/surfaces/module-catalog.md": {
-  "card": "2259359e484568b1",
+  "card": "2f65f580d190c7de",
   "cites": {
-   "internal/launcher/server.go:340-386": "94f5332c0d1233dc",
+   "internal/launcher/server.go:342-388": "94f5332c0d1233dc",
    "internal/proxy/access.go:101-105": "9eab3edd31593442",
    "internal/proxy/access.go:16-60": "476578d6e9e2ca3a"
   },
   "verified_date": "2026-12-06"
  },
  "objects/surfaces/repo-leftovers.md": {
-  "card": "c5aed6a577f8a6b3",
+  "card": "43ba1186ecdca83c",
   "cites": {
    "cmd/elytrabench/main.go:1-10": "7a9129827d842713",
    "cmd/minerbench/main.go:1-10": "330a16f6ed48babc",
    "cmd/placebench/main.go:1-8": "321a8d9a97969134",
    "cmd/realms/main.go:1-33": "b8838f6e2e7ed6d1",
-   "internal/launcher/server.go:347-348": "e6beee500aa50529"
+   "internal/launcher/server.go:349-350": "e6beee500aa50529"
   },
   "verified_date": "2026-12-16"
  },
  "objects/surfaces/world-launcher.md": {
-  "card": "83a42b8dcf0397c8",
+  "card": "d36138d40c33b797",
   "cites": {
    "cmd/proxy/main.go:210-258": "b1d7e70b03b9468c",
    "internal/hack/livestate.go:10-40": "39fd1cf611143e8d",
    "internal/launcher/autobuild_api.go:25-31": "2eaace31acf60c67",
-   "internal/launcher/health.go:12-52": "9e40830bd6ef3d06",
-   "internal/launcher/health.go:27-52": "bdd06d0ada2bd33b",
-   "internal/launcher/server.go:185-231": "40ee59d6d8eb378a",
-   "internal/launcher/server.go:203-229": "13bffccf654fc456",
-   "internal/launcher/server.go:29-72": "bb62a86888bb69bc",
-   "internal/launcher/server.go:612-620": "4e2caa76d78ed36b"
+   "internal/launcher/health.go:13-53": "9e40830bd6ef3d06",
+   "internal/launcher/health.go:28-53": "bdd06d0ada2bd33b",
+   "internal/launcher/server.go:187-233": "40ee59d6d8eb378a",
+   "internal/launcher/server.go:205-231": "13bffccf654fc456",
+   "internal/launcher/server.go:30-73": "bb62a86888bb69bc",
+   "internal/launcher/server.go:614-622": "4e2caa76d78ed36b"
   },
-  "verified_date": "2026-12-16"
+  "verified_date": "2026-12-18"
  },
  "objects/world-view/navigation.md": {
-  "card": "cf71a37b5206a238",
+  "card": "f76b18fb3941fc97",
   "cites": {
    "internal/nav/entities.go:108-118": "a95fd2818cab6601",
    "internal/nav/state.go:55-70": "aa2714aae6432bb4",
    "internal/nav/waypoints.go:22-60": "8d7d364833e92458",
    "internal/proxy/beacons.go:55-60": "bccc60b36c006818",
-   "internal/proxy/session.go:268-283": "decbd25cd0447040"
+   "internal/proxy/session.go:269-284": "decbd25cd0447040"
   },
-  "verified_date": "2026-12-06"
+  "verified_date": "2026-12-18"
  },
  "objects/world-view/social.md": {
   "card": "b8e07dc6ce414700",
@@ -193,10 +193,10 @@
   "verified_date": "2026-12-08"
  },
  "objects/world-view/xray.md": {
-  "card": "038622cc58984430",
+  "card": "0f421293fd0f824b",
   "cites": {
-   "internal/proxy/session.go:513-542": "d76eb8e09c24fead",
-   "internal/proxy/session.go:534-535": "2149a80f7d070fe9",
+   "internal/proxy/session.go:514-543": "d76eb8e09c24fead",
+   "internal/proxy/session.go:535-536": "2149a80f7d070fe9",
    "internal/xray/cache.go:13-83": "2e06f690efdc9bf9",
    "internal/xray/cache.go:518-536": "be553c94d4217c32",
    "internal/xray/outline.go:393-404": "cb14559fde219cda",
@@ -241,40 +241,40 @@
   "verified_date": "2026-12-16"
  },
  "processes/command-and-bind-dispatch.md": {
-  "card": "78abe499f6215f07",
+  "card": "603579e9136219ef",
   "cites": {
    "cmd/proxy/main.go:195-202": "8bdeb444b7d951ec",
    "internal/hack/manager.go:530-601": "bb0832c987ab2d04",
-   "internal/launcher/server.go:119-134": "abe5ba9cd886ca6f",
-   "internal/launcher/server.go:215": "67e20240160bca60",
+   "internal/launcher/server.go:120-135": "abe5ba9cd886ca6f",
+   "internal/launcher/server.go:217": "67e20240160bca60",
    "internal/proxy/keybinds.go:108": "06d1cb896ef94168",
    "internal/proxy/keybinds.go:127": "16a907db653bd16a",
    "internal/proxy/relay.go:409": "c7ec3acb5e3d5a6c",
-   "internal/proxy/session.go:105-111": "603e9b2164c1739a",
-   "internal/proxy/session.go:396": "63419f4adec5d990",
-   "internal/proxy/session.go:422-495": "dfda02728d58a368"
+   "internal/proxy/session.go:106-112": "603e9b2164c1739a",
+   "internal/proxy/session.go:397": "63419f4adec5d990",
+   "internal/proxy/session.go:423-496": "dfda02728d58a368"
   },
   "verified_date": "2026-12-15"
  },
  "processes/mumu-bridge-launch.md": {
-  "card": "5df68867165f8933",
+  "card": "48f9b179826345d6",
   "cites": {
    "cmd/proxy/main.go:248-256": "f9e41480c71ccac8",
    "internal/launcher/bridge_health.go:39": "e4d4e94e91900fe3",
    "internal/launcher/bridge_health.go:55-95": "ddd6872bfcc2236c",
    "internal/launcher/mumu.go:337": "f7ecd912b3b8c3f4",
    "internal/launcher/mumu.go:91-164": "26440ed539ed235a",
-   "internal/launcher/server.go:209": "8b3687eae45d21ed",
-   "internal/launcher/server.go:528-536": "512a3a058dc88d4a",
-   "internal/launcher/server.go:537": "a2abc019cdead80a",
-   "internal/launcher/server.go:539-540": "83af3cc570d79bc4",
-   "internal/launcher/server.go:581-589": "46c62fadaa97cd7c",
+   "internal/launcher/server.go:211": "8b3687eae45d21ed",
+   "internal/launcher/server.go:530-538": "512a3a058dc88d4a",
+   "internal/launcher/server.go:539": "a2abc019cdead80a",
+   "internal/launcher/server.go:541-542": "83af3cc570d79bc4",
+   "internal/launcher/server.go:583-591": "46c62fadaa97cd7c",
    "internal/proxy/directory.go:57": "7d8cedb1aa5b7227"
   },
   "verified_date": "2026-12-14"
  },
  "processes/session-join-and-relay.md": {
-  "card": "c2d592df08984331",
+  "card": "612fd5803697cd88",
   "cites": {
    "internal/proxy/access.go:59": "7bcd29dd25ce5efc",
    "internal/proxy/autobuild.go:43": "8c8fa6f569240ffd",
@@ -285,9 +285,9 @@
    "internal/proxy/relay.go:691": "cda6cd8524dbbb54",
    "internal/proxy/relay.go:727-737": "1954a8314dd56204",
    "internal/proxy/relay.go:89-121": "cb5e12b06db0c10c",
-   "internal/proxy/session.go:113-162": "ae017032e566ec54",
-   "internal/proxy/session.go:260-331": "6f6af9ab31e88401",
-   "internal/proxy/session.go:333": "aeec52841f7064ac"
+   "internal/proxy/session.go:114-163": "ae017032e566ec54",
+   "internal/proxy/session.go:261-332": "6f6af9ab31e88401",
+   "internal/proxy/session.go:334": "aeec52841f7064ac"
   },
   "verified_date": "2026-12-06"
  },

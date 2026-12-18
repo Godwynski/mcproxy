@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { runInThisContext } from "node:vm";
 import "./web/core.js";
+
+runInThisContext(await readFile(new URL("./web/parts.js", import.meta.url), "utf8")); // el, iconWell, addLine
 
 test("the header launches the first playable Realm from Map and guards duplicate starts", async (t) => {
   class Element extends EventTarget {
-    dataset = {};
+    dataset = {}; children = [];
     classList = { toggle() {} };
     setAttribute() {}
     append() {}
@@ -22,15 +26,15 @@ test("the header launches the first playable Realm from Map and guards duplicate
   const repaired = [];
   const globals = {
     byId: get,
-    el: () => new Element(),
     window: Object.assign(new EventTarget(), { repairBridge: (button) => repaired.push(button) }),
     onHealth: (fn) => { healthChanged = fn; },
     onModules() {},
     onLive() {}, onFeed() {}, onChat() {},
     store: { get: (k, d) => d, set() {} },
-    document: { querySelectorAll: () => [], activeElement: null, createTextNode: (x) => ({ textContent: x }) },
+    document: { createElement: () => new Element(), querySelectorAll: () => [], activeElement: null, createTextNode: (x) => ({ textContent: x }) },
     isViewVisible: (view) => view === "map",
     setInterval() {},
+    renderChecks() {},
     toast() {},
     runCommand() {},
     request: async (url, payload) => {

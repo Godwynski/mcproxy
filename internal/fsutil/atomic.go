@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 var (
@@ -75,11 +76,24 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if perm != 0 {
 		_ = os.Chmod(tmpPath, perm)
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := renameRetry(tmpPath, path); err != nil {
 		return fmt.Errorf("rename temp file to %s: %w", path, err)
 	}
 	cleanup = false
 	return nil
+}
+
+// renameRetry retries for up to about a quarter second: on Windows, antivirus or the search indexer
+// can hold either file open for a moment, which makes a rename fail that would otherwise succeed.
+func renameRetry(from, to string) error {
+	var err error
+	for i := range 10 {
+		if err = os.Rename(from, to); err == nil {
+			return nil
+		}
+		time.Sleep(time.Duration(i+1) * 5 * time.Millisecond)
+	}
+	return err
 }
 
 // WriteJSONAtomic marshals v with indentation and writes it atomically to path.

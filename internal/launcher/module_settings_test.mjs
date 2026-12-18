@@ -1,0 +1,224 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+import { createContext, runInContext } from "node:vm";
+import { makeDom } from "./testdata/fake-dom.mjs";
+
+const src = (name) => readFile(new URL("./web/" + name, import.meta.url), "utf8");
+const [coreSrc, partsSrc, modsSrc] = await Promise.all(["core.js", "parts.js", "mods.js"].map(src));
+
+function modulesDom() {
+  const { document, get, Element } = makeDom();
+  document.body.append(get("view-modules"), get("cmd-input"));
+  get("view-modules").append(get("mod-search"), get("mod-chips"), get("panel"), get("mod-sheet"));
+  get("mod-sheet").hidden = true;
+  const ref = new Element(); ref.className = "cmd-ref";
+  get("mod-sheet-cmd").append(ref);
+  get("mod-sheet").append(...["icon", "name", "go", "close", "body", "pin", "key", "default", "cmd"].map((n) => get("mod-sheet-" + n)));
+  return { document, get };
+}
+
+const modules = () => [
+  { id: "hack_killaura", hack_id: "killaura", name: "KillAura", category: "Hacks · Combat", state: "Off", available: true, description: "Attacks nearby mobs.", command: ".t killaura",
+    controls: [{ id: "range", name: "Range", type: "float", min: 1, max: 6, step: 0.1, value: "6" }, { id: "players", name: "Players", type: "bool", value: "false" }] },
+  { id: "hack_breadcrumbs", hack_id: "breadcrumbs", name: "Breadcrumbs", category: "Hacks · Render", state: "Off", available: true, description: "Draws a trail.", controls: [] },
+  { id: "hack_diamondminer", hack_id: "diamondminer", name: "DiamondMiner", category: "Hacks · World", state: "Off", available: true, description: "Mines diamonds.", controls: [{ id: "x", name: "X", type: "bool", value: "true" }] },
+  { id: "coordinates", name: "Coordinates", category: "Render", state: "Off", available: true, description: "Shows your coordinates.", command: ".coords", controls: [] },
+];
+
+function load({ inGame = true, refuse = "" } = {}) {
+  const { document, get } = modulesDom();
+  const posts = [], commands = [], opened = [], captured = [], stored = {}, timers = [];
+  const listeners = [];
+  const window = Object.assign(new EventTarget(), {
+    holdModules: (fn) => fn(), refreshModules() {}, bindKeyFor: (id) => (id === "killaura" ? "F6" : ""),
+    captureKey: (...a) => captured.push(a), showJob: (j) => opened.push(j),
+  });
+  const ctx = createContext({
+    document, window, byId: get, Event, EventTarget, CustomEvent, CSS: { escape: (s) => s }, matchMedia: () => ({ matches: false }),
+    onModules: (fn) => listeners.push(fn), onHealth() {}, onLive() {}, modulesCache: null, hacksCache: [],
+    publishModules() {}, showView() {}, isViewVisible: () => true, toast() {}, requestAnimationFrame: (fn) => fn(),
+    runCommand: (line) => commands.push(line), setInterval() {}, setTimeout: (fn) => timers.push(fn), clearTimeout() {},
+    store: { get: (k, d) => (k in stored ? stored[k] : d), set: (k, v) => { stored[k] = v; } },
+    request: async (url, body) => {
+      if (url === "/api/presets") return { details: [] };
+      if (refuse) throw new Error(refuse);
+      posts.push([url, { ...body }]);
+      return {};
+    },
+  });
+  for (const code of [coreSrc, partsSrc, modsSrc]) runInContext(code, ctx);
+  const poll = (items = modules()) => { ctx.hacksCache = items.filter((m) => m.hack_id); for (const fn of listeners) fn({ in_game: inGame, defaults: { killaura: { range: "3.6", players: "false" } }, items }); };
+  poll();
+  const tiles = () => get("panel").children.filter((n) => n.dataset.id);
+  const tile = (id) => tiles().find((n) => n.dataset.id === id);
+  const sheet = get("mod-sheet");
+  return {
+    ctx, get, document, posts, commands, opened, captured, stored, timers, poll, tiles, tile, sheet,
+    gear: (id) => tile(id).querySelector(".ib"),
+    key: (key, target) => { const e = Object.assign(new Event("keydown", { cancelable: true }), { key }); Object.defineProperty(e, "target", { value: target }); document.dispatchEvent(e); return e; },
+  };
+}
+const settle = () => new Promise((r) => setImmediate(r));
+
+test("a gear opens one tray and leaves every tile where it was", () => {
+  const p = load();
+  const order = p.tiles().map((n) => n.dataset.id);
+  assert.equal(p.sheet.hidden, true);
+
+  p.gear("hack_killaura").click();
+  assert.equal(p.sheet.hidden, false);
+  assert.equal(p.get("mod-sheet-name").textContent, "KillAura");
+  assert.equal(p.document.activeElement, p.sheet);
+  assert.equal(p.gear("hack_killaura").getAttribute("aria-expanded"), "true");
+  assert.equal(p.tile("hack_killaura").children.length, 1, "the tile holds its row and nothing else");
+  assert.equal(p.tile("hack_killaura").scrolls.length, 1, "and is brought into sight above the tray");
+  assert.deepEqual(p.tiles().map((n) => n.dataset.id), order);
+
+  const untouched = p.tile("coordinates");
+  p.gear("hack_breadcrumbs").click();
+  assert.equal(p.get("mod-sheet-name").textContent, "Breadcrumbs");
+  assert.deepEqual(p.tiles().filter((n) => n.classList.contains("open")).map((n) => n.dataset.id), ["hack_breadcrumbs"]);
+  assert.equal(p.tile("coordinates"), untouched, "other tiles are not rebuilt");
+  assert.deepEqual(p.tiles().map((n) => n.dataset.id), order);
+});
+
+test("the same gear, the close button and Esc close the tray and hand focus back", () => {
+  const p = load();
+  const ways = [() => p.gear("hack_killaura").click(), () => p.get("mod-sheet-close").click(), () => p.key("Escape", p.get("mod-sheet-body")), () => p.key("Escape", p.document.body)];
+  for (const close of ways) {
+    p.gear("hack_killaura").click();
+    assert.equal(p.sheet.hidden, false);
+    close();
+    assert.equal(p.sheet.hidden, true);
+    assert.equal(p.document.activeElement, p.gear("hack_killaura"));
+    assert.equal(p.gear("hack_killaura").getAttribute("aria-expanded"), "false");
+  }
+  p.gear("hack_killaura").click();
+  p.key("Escape", p.get("cmd-input"));
+  assert.equal(p.sheet.hidden, false, "Esc in the command box is not for the tray");
+});
+
+test("the tray switches the module, and says why when it can't", async () => {
+  const p = load();
+  p.gear("hack_killaura").click();
+  const go = p.get("mod-sheet-go");
+  assert.equal(go.textContent, "Turn on");
+  go.click();
+  await settle();
+  assert.deepEqual(p.posts, [["/api/hack/toggle", { id: "killaura", on: true }]]);
+  p.poll(modules().map((m) => (m.hack_id === "killaura" ? { ...m, state: "On" } : m)));
+  assert.equal(go.textContent, "Turn off");
+  assert.ok(p.sheet.classList.contains("is-on") && p.tile("hack_killaura").classList.contains("is-on"));
+
+  p.gear("coordinates").click();
+  go.click();
+  assert.deepEqual(p.commands, [".coords"]); // a toggle command
+
+  const away = load({ inGame: false });
+  away.gear("coordinates").click();
+  assert.equal(away.get("mod-sheet-go").disabled, true);
+  assert.equal(away.get("mod-sheet-go").title, "Join a game to change Coordinates.");
+  away.get("mod-sheet-go").click();
+  assert.deepEqual(away.commands, []);
+});
+
+test("the tray shows the description, a plain risk note, the settings and only the actions that apply", () => {
+  const p = load();
+  const shown = () => ["pin", "key", "default", "cmd"].filter((n) => !p.get("mod-sheet-" + n).hidden);
+  const body = p.get("mod-sheet-body");
+  p.gear("hack_killaura").click();
+  assert.match(body.textContent, /Attacks nearby mobs\.Not proven in a live game yet\./);
+  assert.equal(body.all().filter((n) => n.className.split(" ").includes("setting")).length, 2);
+  assert.deepEqual(shown(), ["pin", "key", "cmd"]);
+  assert.equal(p.get("mod-sheet-key").textContent, "Key: F6");
+  p.get("mod-sheet-key").click();
+  assert.deepEqual(p.captured.map((a) => [a[0], a[2]]), [["killaura", "KillAura"]]);
+
+  p.gear("coordinates").click();
+  assert.deepEqual(shown(), ["pin", "default", "cmd"]);
+
+  p.gear("hack_diamondminer").click();
+  assert.deepEqual(shown(), ["key"]);
+  assert.match(body.textContent, /Its settings are in Jobs, under Diamond Miner\./);
+  assert.equal(body.querySelector(".setting"), null);
+  p.get("mod-sheet-go").click();
+  assert.deepEqual(p.opened, ["miner"]);
+});
+
+test("pinning from the tray is saved and shown at once", () => {
+  const p = load();
+  p.gear("hack_breadcrumbs").click();
+  const pin = p.get("mod-sheet-pin");
+  assert.equal(pin.textContent, "Pin to Home");
+  pin.click();
+  assert.equal(pin.textContent, "Pinned to Home");
+  assert.ok(p.stored["launcher.pins"].includes("breadcrumbs"));
+  pin.click();
+  assert.equal(pin.textContent, "Pin to Home");
+  assert.ok(!p.stored["launcher.pins"].includes("breadcrumbs"));
+});
+
+test("a poll never rebuilds a setting in use; a change from elsewhere shows once it is free", () => {
+  const p = load();
+  p.gear("hack_killaura").click();
+  const box = () => p.get("mod-sheet-body").querySelector(".num");
+  const first = box();
+  p.poll();
+  assert.equal(box(), first, "nothing changed, nothing rebuilt");
+
+  const changed = modules(); changed[0].controls[0].value = "4";
+  first.focus();
+  p.poll(changed);
+  assert.equal(box(), first);
+  p.sheet.focus();
+  p.poll(changed);
+  assert.equal(box().value, "4");
+});
+
+test("a save reports in the row, then gives its place to the reset; a refused one restores the value", async () => {
+  const p = load();
+  p.gear("hack_killaura").click();
+  const row = p.get("mod-sheet-body").querySelector(".setting");
+  const [num, out, reset] = [".num", ".s-out", ".ic-undo"].map((s) => row.querySelector(s));
+  assert.deepEqual([reset.hidden, reset.title], [false, "Reset to 3.6"]);
+  reset.click();
+  assert.equal(out.textContent, "Saving…");
+  await settle();
+  assert.deepEqual(p.posts, [["/api/hack/set", { id: "killaura", setting: "range", value: "3.6" }]]);
+  assert.deepEqual([out.textContent, num.value, reset.hidden], ["Saved", "3.6", true]);
+  for (const fn of p.timers) fn();
+  assert.equal(out.textContent, "");
+
+  const no = load({ refuse: "Proxy offline." });
+  no.gear("hack_killaura").click();
+  const bad = no.get("mod-sheet-body").querySelector(".setting");
+  bad.querySelector(".ic-undo").click();
+  await settle();
+  assert.equal(bad.querySelector(".s-out").textContent, "Proxy offline.");
+  assert.equal(bad.querySelector(".s-out").dataset.error, "true");
+  assert.equal(bad.querySelector(".num").value, "6");
+});
+
+test("searching the open tile away closes its tray, keeping the search box focused", () => {
+  const p = load();
+  const search = p.get("mod-search");
+  p.gear("hack_killaura").click();
+  search.focus();
+  search.value = "kill";
+  search.dispatchEvent(new Event("input"));
+  assert.equal(p.sheet.hidden, false);
+  search.value = "bread";
+  search.dispatchEvent(new Event("input"));
+  assert.equal(p.sheet.hidden, true);
+  assert.equal(p.document.activeElement, search);
+});
+
+test("focusModule opens a module by hack id, and an unknown one opens nothing", () => {
+  const p = load();
+  p.ctx.window.focusModule("breadcrumbs");
+  assert.equal(p.get("mod-sheet-name").textContent, "Breadcrumbs");
+  const q = load();
+  q.ctx.window.focusModule("gone");
+  assert.equal(q.sheet.hidden, true);
+});
