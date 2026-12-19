@@ -312,7 +312,7 @@ const SUBCOMMANDS = {
   ],
   ".miner": [
     { sub: "start", hint: "Start diamond mining" },
-    { sub: "area", hint: "Area mining (select|pos1|pos2|chunk|mode|unsafe|start|stop|clear)" },
+    { sub: "area", hint: "Area mining (select|pos1|pos2|chunk|down|mode|unsafe|start|stop|clear)" },
     { sub: "stop", hint: "Stop mining" },
     { sub: "status", hint: "Show miner status" },
     { sub: "home", hint: "Return to saved home" },

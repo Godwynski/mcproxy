@@ -487,3 +487,63 @@ func TestMinerAreaClearsFloatingCeilingBlocksAndWalksOnGravel(t *testing.T) {
 		t.Fatalf("floating ceiling finish = %q, want all 9 ceiling blocks cleared", got)
 	}
 }
+
+func TestMinerAreaSkipsBuriedBlocksAndRequeuesRejectedBreaks(t *testing.T) {
+	t.Run("buried block is skipped until exposed", func(t *testing.T) {
+		env := newMinerTestEnv(t, miner.Pos{X: 0, Y: 0, Z: 0}, true)
+		env.fillBox(-4, -2, -4, 6, -1, 6, "minecraft:stone")
+		env.fillBox(-4, 0, -4, 6, 6, 6, "minecraft:air")
+		// Solid 3x3x3 cube at X=2..4, Y=0..2, Z=-1..1; center (3,1,0) has 6 solid neighbors.
+		env.fillBox(2, 0, -1, 4, 2, 1, "minecraft:stone")
+		env.mod.area.setCorners(miner.Pos{X: 2, Y: 0, Z: -1}, miner.Pos{X: 4, Y: 2, Z: 1}, 0)
+		env.mod.area.active = true
+		eye := mgl32.Vec3{0.5, EyeHeight, 0.5}
+
+		env.mod.enqueueAreaReach(env.w, miner.Pos{X: 0, Y: 0, Z: 0}, eye)
+		buried := miner.Pos{X: 3, Y: 1, Z: 0}
+		for _, p := range env.mod.shellQueue {
+			if p == buried {
+				t.Fatalf("enqueueAreaReach queued buried block %v with no exposed face", buried)
+			}
+		}
+		if len(env.mod.shellQueue) == 0 {
+			t.Fatal("expected exposed front blocks to be queued")
+		}
+		// Once front block (2,1,0) is cleared, (3,1,0) has exposed face 4 (-X, facing player).
+		env.setBlock(miner.Pos{X: 2, Y: 1, Z: 0}, "minecraft:air")
+		face, exposed := areaExposedFace(env.w, eye, buried)
+		if !exposed || face != 4 {
+			t.Fatalf("areaExposedFace(%v) = (%d, %v), want (4, true)", buried, face, exposed)
+		}
+	})
+
+	t.Run("rejected area break is re-queued immediately after confirm window", func(t *testing.T) {
+		env := newMinerTestEnv(t, miner.Pos{X: 0, Y: 0, Z: 0}, true)
+		env.fillBox(-4, -2, -4, 6, -1, 6, "minecraft:stone")
+		env.fillBox(-4, 0, -4, 6, 6, 6, "minecraft:air")
+		target := miner.Pos{X: 2, Y: 1, Z: 0}
+		env.setBlock(target, "minecraft:stone")
+		env.mod.area.setCorners(target, target, 0)
+		env.mod.area.active = true
+		env.mod.tickCount = 100
+		env.mod.areaTrackPending(target)
+
+		eye := mgl32.Vec3{0.5, EyeHeight, 0.5}
+		feet := miner.Pos{X: 0, Y: 0, Z: 0}
+		// Before confirm window expires, still pending (not yet re-queued).
+		env.mod.tickCount = 100 + minerAreaConfirmTicks - 1
+		env.mod.areaCheckPending(env.w, feet, eye)
+		if len(env.mod.shellQueue) != 0 {
+			t.Fatalf("re-queued too early: %v", env.mod.shellQueue)
+		}
+		// After confirm window expires while block is still solid, re-queued at front of shellQueue + m.ores.
+		env.mod.tickCount = 100 + minerAreaConfirmTicks
+		env.mod.areaCheckPending(env.w, feet, eye)
+		if len(env.mod.shellQueue) != 1 || env.mod.shellQueue[0] != target {
+			t.Fatalf("expected rejected block %v re-queued at front, got %v", target, env.mod.shellQueue)
+		}
+		if env.mod.ores.Len() != 1 {
+			t.Fatalf("expected rejected block restored to ores index, len=%d", env.mod.ores.Len())
+		}
+	})
+}

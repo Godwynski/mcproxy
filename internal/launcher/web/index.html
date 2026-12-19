@@ -258,10 +258,15 @@
               <label class="fl">Order <select id="area-mode" class="sel sm">
                 <option value="top">Top to bottom</option><option value="side">Side to side</option><option value="nearest">Nearest first</option><option value="bottom">Bottom to top</option><option value="perimeter">Outside in</option>
               </select></label>
+              <label class="fl" title="Build a solid floor under the selected area and bridge over cave holes"><input id="area-fill-floor" type="checkbox" checked> Fill floor</label>
+              <label class="fl" title="Plug lava and water inside or spilling into the selected area"><input id="area-plug-fluids" type="checkbox" checked> Plug lava &amp; water</label>
+              <label class="fl" title="Keep your camera free to look around while digging"><input id="area-free-look" type="checkbox" checked> Free look</label>
               <label class="fl" title="Ignore lava, water, gravel, and unknown chunk-edge blocks"><input id="area-unsafe" type="checkbox"> Ignore hazards</label>
             </div>
             <div class="job-sec job-go"><span class="lbl"><b>3</b> Start</span>
               <button id="area-start" class="btn primary big when-idle" type="button">Mine this area</button>
+              <button id="area-down-1" class="btn big when-idle" type="button" title="Shift the selected area 1 block deeper and start digging">1 level down</button>
+              <button id="area-down-2" class="btn big when-idle" type="button" title="Shift the selected area 2 blocks deeper and start digging">2 levels down</button>
               <button class="btn danger big when-running" type="button" data-cmd=".miner area stop">Stop mining</button>
             </div>
             <ol class="feed job-log" data-log="area" aria-label="Area Mine log"></ol>
@@ -332,6 +337,7 @@
               <label class="fl">Z <input id="t3-z" class="num sm" type="number" placeholder="0" required></label>
               <button class="btn primary" type="submit">Tunnel to</button>
               <button id="t3-here" class="btn sm" type="button">Here</button>
+              <button class="btn sm" type="button" data-pick-map="tunnel3x3" title="Open the Map, click a spot, then Use it as the 3×3 Tunnel target">Pick on map</button>
             </form>
             <div class="job-sec"><span class="lbl">Direction</span>
               <label class="fl">Blocks <input id="t3-len" class="num sm" type="number" min="1" max="10000" placeholder="any" title="Tunnel length when starting by direction. Leave empty for endless."></label>

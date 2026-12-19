@@ -282,3 +282,109 @@ func TestKillAuraLineOfSightFilter(t *testing.T) {
 		t.Fatalf("LOS=false: got %d txs, want 2", len(txs2))
 	}
 }
+
+func TestKillAuraLineOfSightStabilityEdgeCases(t *testing.T) {
+	t.Run("player under 2-high ceiling is attacked", func(t *testing.T) {
+		w := testWorld()
+		blocks := map[protocol.BlockPos]string{}
+		for x := int32(-1); x <= 4; x++ {
+			blocks[protocol.BlockPos{x, 66, 0}] = "minecraft:stone"
+		}
+		w.BlockAt = func(x, y, z int32) (string, bool) {
+			if b, ok := blocks[protocol.BlockPos{x, y, z}]; ok {
+				return b, true
+			}
+			return "minecraft:air", true
+		}
+		// Player Pos is EYE height (feet 64 + 1.62 = 65.62).
+		w.ObserveClient(authInput(mgl32.Vec3{0.5, 65.62, 0.5}, 1))
+		spawnPlayer(w, 20, "TargetPlayer", mgl32.Vec3{3.0, 65.62, 0.5})
+
+		m := NewKillAura()
+		m.setEnabled(true)
+		_ = m.cps.Set("20")
+		_ = m.who.players.Set("true")
+		_ = m.who.fov.Set("360")
+		ctx := &fakeCtx{}
+		if err := m.OnTick(ctx, w); err != nil {
+			t.Fatal(err)
+		}
+		if len(sentTo[*packet.InventoryTransaction](ctx.toServer)) != 1 {
+			t.Fatalf("expected KillAura to attack player under 2-high ceiling")
+		}
+	})
+
+	t.Run("mob with blocked head but visible torso is attacked", func(t *testing.T) {
+		w := testWorld()
+		// Lintel at y=65 blocks eye-to-head ray, but torso at y=64.9 is open.
+		blocks := map[protocol.BlockPos]string{
+			{2, 65, 0}: "minecraft:stone",
+		}
+		w.BlockAt = func(x, y, z int32) (string, bool) {
+			if b, ok := blocks[protocol.BlockPos{x, y, z}]; ok {
+				return b, true
+			}
+			return "minecraft:air", true
+		}
+		w.ObserveClient(authInput(mgl32.Vec3{0.5, 65.62, 0.5}, 1))
+		spawnMob(w, 21, "minecraft:zombie", mgl32.Vec3{3.2, 64.0, 0.5})
+
+		m := NewKillAura()
+		m.setEnabled(true)
+		_ = m.cps.Set("20")
+		_ = m.who.fov.Set("360")
+		ctx := &fakeCtx{}
+		if err := m.OnTick(ctx, w); err != nil {
+			t.Fatal(err)
+		}
+		if len(sentTo[*packet.InventoryTransaction](ctx.toServer)) != 1 {
+			t.Fatalf("expected KillAura to attack mob whose torso is visible under lintel")
+		}
+	})
+
+	t.Run("non-full blocks allow LOS while full solid walls block LOS", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			block     string
+			wantSwing bool
+		}{
+			{"oak_fence", "minecraft:oak_fence", true},
+			{"stone_slab", "minecraft:stone_block_slab", true},
+			{"oak_stairs", "minecraft:oak_stairs", true},
+			{"glass", "minecraft:glass", true},
+			{"oak_leaves", "minecraft:oak_leaves", true},
+			{"grass_block", "minecraft:grass_block", false},
+			{"bedrock", "minecraft:bedrock", false},
+			{"netherrack", "minecraft:netherrack", false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				w := testWorld()
+				blocks := map[protocol.BlockPos]string{
+					{2, 64, 0}: tc.block,
+					{2, 65, 0}: tc.block,
+				}
+				w.BlockAt = func(x, y, z int32) (string, bool) {
+					if b, ok := blocks[protocol.BlockPos{x, y, z}]; ok {
+						return b, true
+					}
+					return "minecraft:air", true
+				}
+				w.ObserveClient(authInput(mgl32.Vec3{0.5, 65.62, 0.5}, 1))
+				spawnMob(w, 30, "minecraft:zombie", mgl32.Vec3{3.5, 64, 0.5})
+
+				m := NewKillAura()
+				m.setEnabled(true)
+				_ = m.cps.Set("20")
+				_ = m.who.fov.Set("360")
+				ctx := &fakeCtx{}
+				if err := m.OnTick(ctx, w); err != nil {
+					t.Fatal(err)
+				}
+				got := len(sentTo[*packet.InventoryTransaction](ctx.toServer)) == 1
+				if got != tc.wantSwing {
+					t.Fatalf("block=%s: attacked=%v, want %v", tc.block, got, tc.wantSwing)
+				}
+			})
+		}
+	})
+}

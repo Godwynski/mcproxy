@@ -222,6 +222,8 @@ type DiamondMiner struct {
 	unsafeMode      *BoolSetting
 	plugLava        *BoolSetting
 	areaUnsafe      *BoolSetting
+	areaFillFloor   *BoolSetting
+	areaPlugFluids  *BoolSetting
 	autoYield       *BoolSetting
 	autoResume      *BoolSetting
 	lookAtMining    *BoolSetting
@@ -317,6 +319,8 @@ func NewDiamondMiner() *DiamondMiner {
 		unsafeMode:      b.Bool("unsafe", "Unsafe Mode (Ignore Hazards)", false),
 		plugLava:        b.Bool("plugLava", "Plug Lava Near Diamonds", true),
 		areaUnsafe:      b.Bool("areaUnsafe", "Area Unsafe Mode", false),
+		areaFillFloor:   b.Bool("areaFillFloor", "Area Fill Floor", true),
+		areaPlugFluids:  b.Bool("areaPlugFluids", "Area Plug Lava & Water", true),
 		autoYield:       b.Bool("autoYield", "Yield On Manual Move", false),
 		autoResume:      b.Bool("autoResume", "Auto Resume After Idle", false),
 		lookAtMining:    b.Bool("lookAtMining", "Look At Mining (Camera)", false),
@@ -674,6 +678,9 @@ func (m *DiamondMiner) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (pack
 	}
 	switch p := pk.(type) {
 	case *packet.UpdateBlock:
+		if m.area.active && p.Layer == 0 {
+			m.areaOnBlockUpdate(w, p.Position, p.NewBlockRuntimeID)
+		}
 		pos := miner.Pos{X: p.Position.X(), Y: p.Position.Y(), Z: p.Position.Z()}
 		if m.grid != nil {
 			m.grid.Invalidate(pos)
@@ -700,6 +707,16 @@ func (m *DiamondMiner) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (pack
 		}
 		m.ores = miner.OreIndex{}
 		m.breadcrumbs = miner.Breadcrumbs{}
+	case *packet.UpdateSubChunkBlocks:
+		if m.area.active {
+			for _, ch := range p.Blocks {
+				m.areaOnBlockUpdate(w, ch.BlockPos, ch.BlockRuntimeID)
+			}
+		}
+	case *packet.InventoryContent, *packet.InventorySlot, *packet.InventoryTransaction:
+		if m.area.active {
+			m.area.fill.uses.observe(w)
+		}
 	case *packet.ChangeDimension:
 		m.halt(ctx, w, "changed dimension")
 		if m.grid != nil {
@@ -1053,6 +1070,9 @@ func (m *DiamondMiner) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (pack
 	if look, ok := m.plugLook(); ok {
 		g.look = protocol.Option(look)
 	}
+	if look, ok := m.areaFillLook(); ok {
+		g.look = protocol.Option(look)
+	}
 	m.avoidEndermanGaze(w, &g)
 	m.pup.camFollow = m.lookAtMining.Value
 	qp.Position = p.Position // client eye, for the sync distance
@@ -1097,7 +1117,15 @@ func (m *DiamondMiner) onClientInput(ctx Ctx, w *World, pk packet.Packet) (packe
 	}
 	m.inputYaw, m.inputTick = p.Yaw, p.Tick
 	m.inputFeet = p.Position.Sub(mgl32.Vec3{0, EyeHeight, 0})
-	m.updateYaw(ctx, w)
+	if m.keyMode() && (m.lookAtMining == nil || !m.lookAtMining.Value) {
+		m.yaw.active = false
+		m.yawErr = 0
+		if m.forwardHeld {
+			m.setForward(ctx, w, true)
+		}
+	} else {
+		m.updateYaw(ctx, w)
+	}
 	busy := minerToolsBusy(w) || w.Self.isSyntheticBreak(p.Tick)
 	if pr := m.probe; pr != nil {
 		if !m.Enabled() || w.Self.Dead {
@@ -1175,6 +1203,7 @@ func (m *DiamondMiner) onClientInput(ctx Ctx, w *World, pk packet.Packet) (packe
 
 	m.ensureGrid(w)
 	feet := minerInputFeet(p)
+	m.areaCheckPending(w, feet, p.Position)
 	m.breadcrumbs.Push(feet)
 	m.recordWalked(feet)
 
@@ -1256,7 +1285,11 @@ func (m *DiamondMiner) onClientInput(ctx Ctx, w *World, pk packet.Packet) (packe
 						m.area.tries = map[miner.Pos]int{}
 					}
 					m.area.tries[mpos]++
-					if len(m.shellQueue) > 0 && m.shellQueue[0] == mpos {
+					// Only discard from shellQueue if max retries reached or block is actually unreachable/unsafe;
+					// transient slot-borrow aborts (e.g. KillAura) stay at the front and retry immediately.
+					keepForRetry := m.area.tries[mpos] < minerAreaReachTries && safe &&
+						blockCenterDist(p.Position, pos) <= maxBlockReach
+					if !keepForRetry && len(m.shellQueue) > 0 && m.shellQueue[0] == mpos {
 						m.shellQueue = m.shellQueue[1:]
 					}
 				} else {
@@ -1281,6 +1314,7 @@ func (m *DiamondMiner) onClientInput(ctx Ctx, w *World, pk packet.Packet) (packe
 				m.oreConfirm = minerOreConfirm{active: true, pos: mpos, waitTicks: 0, retries: retries}
 				m.setForward(ctx, w, false)
 			} else {
+				m.areaTrackPending(mpos)
 				m.onBlockBroken(mpos)
 			}
 		}
@@ -1363,6 +1397,12 @@ func (m *DiamondMiner) onClientInput(ctx Ctx, w *World, pk packet.Packet) (packe
 	if m.plug.active {
 		m.setForward(ctx, w, false)
 		m.plugInput(ctx, w, p)
+		m.syncWorldState(w)
+		return p, false
+	}
+
+	// Area Mine: bridge hollow floors, plug lava/water, and seal the bottom floor before digging/walking.
+	if m.areaStepFill(ctx, w, p, feet) {
 		m.syncWorldState(w)
 		return p, false
 	}
@@ -1548,6 +1588,9 @@ func (m *DiamondMiner) tunnelShellOreCovered(w *World, feet, ore miner.Pos) bool
 }
 
 func (m *DiamondMiner) tryDigShellOre(ctx Ctx, w *World, p *packet.PlayerAuthInput, feet miner.Pos) bool {
+	if m.area.active && len(m.shellQueue) == 0 {
+		m.enqueueAreaReach(w, feet, p.Position)
+	}
 	for len(m.shellQueue) > 0 {
 		ore := m.shellQueue[0]
 		name, ok := w.Block(ore.X, ore.Y, ore.Z)
@@ -1561,12 +1604,20 @@ func (m *DiamondMiner) tryDigShellOre(ctx Ctx, w *World, p *packet.PlayerAuthInp
 				m.shellQueue = m.shellQueue[1:]
 				continue
 			}
+			if _, exposed := areaExposedFace(w, p.Position, ore); !exposed {
+				m.shellQueue = m.shellQueue[1:]
+				continue
+			}
 		} else if cls != miner.Ore || !minerShellContains(feet, ore) || !m.safeToDig(w, ore) {
 			m.shellQueue = m.shellQueue[1:]
 			continue
 		}
 		bpos := protocol.BlockPos{ore.X, ore.Y, ore.Z}
-		if blockCenterDist(p.Position, bpos) > maxBlockReach {
+		maxDist := maxBlockReach
+		if m.area.active {
+			maxDist = minerAreaStartReach
+		}
+		if blockCenterDist(p.Position, bpos) > maxDist {
 			m.shellQueue = m.shellQueue[1:]
 			continue
 		}
@@ -1599,7 +1650,8 @@ func (m *DiamondMiner) startBreakCell(ctx Ctx, w *World, p *packet.PlayerAuthInp
 		m.stopPlan(ctx, w)
 		return
 	}
-	if slot != w.Self.HeldSlot {
+	swapped := slot != w.Self.HeldSlot
+	if swapped {
 		equipHotbarSlot(ctx, w, slot)
 	}
 	held := w.HeldItem()
@@ -1608,13 +1660,22 @@ func (m *DiamondMiner) startBreakCell(ctx Ctx, w *World, p *packet.PlayerAuthInp
 		m.stopPlan(ctx, w)
 		return
 	}
+	if swapped || (m.area.active && ticks > 1) {
+		ticks++
+	}
 	bpos := protocol.BlockPos{pos.X, pos.Y, pos.Z}
 	face := faceToward(p.Position, bpos)
+	if m.area.active {
+		if f, ok := areaExposedFace(w, p.Position, pos); ok {
+			face = f
+		}
+	}
 	m.breakTool = w.ItemName(held)
 	m.breakSlot = w.Self.HeldSlot
 	slog.Debug("miner dig", "pos", pos, "block", blockName, "slot", slot, "tool", m.breakTool, "ench", itemEnchants(held), "ticks", ticks)
 	m.lastProgressTick = m.tickCount
 	if m.breaker.start(p, bpos, ticks, face) {
+		m.areaTrackPending(pos)
 		m.onBlockBroken(pos)
 	}
 }
@@ -1631,8 +1692,13 @@ func (m *DiamondMiner) steerOnly(ctx Ctx, w *World, step miner.Step) {
 	}
 	if m.keyMode() {
 		m.moveStep, m.hasMoveStep = step, true
-		m.holdCamera()
-		m.updateYaw(ctx, w)
+		if m.lookAtMining != nil && m.lookAtMining.Value {
+			m.holdCamera()
+			m.updateYaw(ctx, w)
+		} else {
+			m.yaw.active = false
+			m.yawErr = 0
+		}
 		if m.forwardHeld {
 			m.setForward(ctx, w, true) // refresh keys for the new step
 		}
@@ -1984,6 +2050,9 @@ func (m *DiamondMiner) isUnsafe() bool {
 }
 
 func (m *DiamondMiner) safeToDig(w *World, p miner.Pos) bool {
+	if m.area.active {
+		return m.areaSafeToDig(w, p)
+	}
 	return miner.SafeToDigWith(liveWorldGrid{w: w}, p, m.isUnsafe())
 }
 
@@ -1995,6 +2064,9 @@ func (m *DiamondMiner) toolSlotFor(w *World, blockName string, cls miner.Class) 
 	if cls != miner.Ore {
 		if preferred := preferredTools(blockName); len(preferred) > 0 && preferred[0] != "pickaxe" {
 			if slot := bestDurableHotbarTool(w, preferred, m.pickMinDurability()); slot >= 0 {
+				return slot, true
+			}
+			if slot, ok := nonToolHotbarSlot(w); ok {
 				return slot, true
 			}
 		}
@@ -2240,6 +2312,15 @@ func (m *DiamondMiner) applyPlanResult(ctx Ctx, w *World, res minerPlanResult) {
 		}
 		return
 	case minerPlanExplore:
+		if m.area.active {
+			if m.area.fill.skipUntil == nil {
+				m.area.fill.skipUntil = make(map[miner.Pos]uint64)
+			}
+			// Mark floor cell below unreachable walk goal so areaFillWalkGoals moves on.
+			m.area.fill.skipUntil[miner.Pos{X: res.goal.X, Y: res.goal.Y - 1, Z: res.goal.Z}] = m.tickCount + areaFillSkipBackoff
+			m.area.fill.skipUntil[res.goal] = m.tickCount + areaFillSkipBackoff
+			return
+		}
 		// Chunks ahead not loaded yet (common on Realms): wait for them before calling it a dead end.
 		if res.failure == miner.PlanUnknownTerrain && m.chunkWaits < minerChunkWaitTries {
 			m.chunkWaits++

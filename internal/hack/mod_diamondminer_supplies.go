@@ -471,6 +471,12 @@ func (m *DiamondMiner) supplies(ctx Ctx, w *World) bool {
 			return true
 		}
 	}
+	if m.area.active && canMove && s.cooldown == 0 {
+		if src, ok := m.areaNeedsFillerRestock(w); ok && m.stageToHotbar(ctx, w, src) {
+			m.pauseFor(ctx, w, "sorting inventory")
+			return true
+		}
+	}
 	if s.dropWait > 0 {
 		s.dropWait--
 	}

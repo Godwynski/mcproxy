@@ -28,10 +28,12 @@ import (
 //   - perimeter (outside in):    clears outer rings around the box border first, stepping inward.
 
 const (
-	minerAreaMaxVolume   = 100_000
-	minerAreaRescanTicks = 600 // 30 s: catch gravel that fell in and chunks that loaded since
-	minerAreaReachTries  = 6   // failed reach-break attempts per cell before leaving it to the planner
-	minerAreaFarDist     = 1 << 16
+	minerAreaMaxVolume     = 100_000
+	minerAreaRescanTicks   = 600  // 30 s: catch gravel that fell in and chunks that loaded since
+	minerAreaReachTries    = 6    // failed reach-break attempts per cell before leaving it to the planner
+	minerAreaFarDist       = 1 << 16
+	minerAreaStartReach    = 4.25 // start reach breaks with 0.25-block margin inside maxBlockReach (4.5)
+	minerAreaConfirmTicks  = 6    // ticks to wait for UpdateBlock before re-queuing an unconfirmed break
 
 	areaModeTop       = "top"
 	areaModeSide      = "side"
@@ -88,9 +90,11 @@ type minerArea struct {
 	sweepDir  int32 // +1 (min->max) or -1 (max->min)
 
 	tries          map[miner.Pos]int
+	pending        map[miner.Pos]uint64 // pos -> tick PredictDestroyBlock was sent, awaiting server confirm
 	retryPass      int
 	lastScan       uint64
 	left, unloaded int
+	fill           areaFillState
 }
 
 func (a *minerArea) contains(p miner.Pos) bool {
@@ -196,7 +200,7 @@ func areaCount(w *World, a *minerArea, each func(miner.Pos)) (blocks, unloaded i
 	return blocks, unloaded
 }
 
-const minerAreaUsage = "Usage: .miner area select | pos1 [x y z] | pos2 [x y z] | chunk [depth | y1 y2] | mode <top|side|nearest|bottom|perimeter> | unsafe [on|off] | start [mode] | stop | clear"
+const minerAreaUsage = "Usage: .miner area select | pos1 [x y z] | pos2 [x y z] | chunk [depth | y1 y2] | down [n] | mode <top|side|nearest|bottom|perimeter> | unsafe [on|off] | start [mode] | stop | clear"
 
 func (m *DiamondMiner) areaCommand(ctx Ctx, w *World, args []string) error {
 	a := &m.area
@@ -303,6 +307,8 @@ func (m *DiamondMiner) areaCommand(ctx Ctx, w *World, args []string) error {
 			return ctx.Say("Area: unsafe mode ON (mines through gravel, water, lava edges, and chunk borders).")
 		}
 		return ctx.Say("Area: unsafe mode OFF (safe hazard checks restored).")
+	case "down":
+		return m.areaDownCommand(ctx, w, args[1:])
 	case "start":
 		if len(args) >= 2 {
 			mode, ok := normalizeAreaMode(args[1])
@@ -334,7 +340,9 @@ func (m *DiamondMiner) areaCommand(ctx Ctx, w *World, args []string) error {
 		}
 		a.active = true
 		a.tries = map[miner.Pos]int{}
+		a.pending = map[miner.Pos]uint64{}
 		a.retryPass = 0
+		a.fill.reset()
 		if w != nil {
 			a.initSweep(selfFeetPos(w))
 		} else {
@@ -345,11 +353,13 @@ func (m *DiamondMiner) areaCommand(ctx Ctx, w *World, args []string) error {
 	case "stop":
 		if a.active && m.Enabled() {
 			a.active = false
+			a.fill.reset()
 			_ = m.OnDisable(ctx, w)
 			m.setEnabled(false)
 			return ctx.Say("Area mining stopped (selection kept).")
 		}
 		a.active = false
+		a.fill.reset()
 		return ctx.Say("Area mining is not running.")
 	case "clear":
 		if a.active && m.Enabled() {
@@ -479,6 +489,7 @@ func (m *DiamondMiner) scanArea(w *World) {
 	a := &m.area
 	m.ores = miner.OreIndex{}
 	a.tries = map[miner.Pos]int{}
+	a.pending = map[miner.Pos]uint64{}
 	_, a.unloaded = areaCount(w, a, func(p miner.Pos) { m.ores.Add(p) })
 	a.left = m.ores.Len()
 	a.lastScan = m.tickCount
@@ -578,12 +589,103 @@ func (m *DiamondMiner) areaCandidates(w *World, feet miner.Pos) []miner.Pos {
 	}
 }
 
-// enqueueAreaReach queues every box block within reach at or above the feet, ordered by the active
-// area mining method, so the player clears what it can from where it stands without undermining
-// its own floor.
+// areaExposedFace returns the best open block face (0..5) of p facing eye, or (_, false) if all
+// six neighbors are solid (buried block with no exposed face).
+func areaExposedFace(w *World, eye mgl32.Vec3, p miner.Pos) (int32, bool) {
+	if w == nil {
+		return faceToward(eye, protocol.BlockPos{p.X, p.Y, p.Z}), true
+	}
+	cx := float64(p.X) + 0.5
+	cy := float64(p.Y) + 0.5
+	cz := float64(p.Z) + 0.5
+	dx := float64(eye.X()) - cx
+	dy := float64(eye.Y()) - cy
+	dz := float64(eye.Z()) - cz
+	type faceDef struct {
+		face       int32
+		nx, ny, nz int32
+		dot        float64
+	}
+	faces := [6]faceDef{
+		{0, 0, -1, 0, -dy},
+		{1, 0, 1, 0, dy},
+		{2, 0, 0, -1, -dz},
+		{3, 0, 0, 1, dz},
+		{4, -1, 0, 0, -dx},
+		{5, 1, 0, 0, dx},
+	}
+	bestFace := int32(-1)
+	bestDot := -math.MaxFloat64
+	for _, f := range faces {
+		name, ok := w.Block(p.X+f.nx, p.Y+f.ny, p.Z+f.nz)
+		if !ok {
+			continue
+		}
+		switch miner.Classify(name) {
+		case miner.Air, miner.Passable, miner.Water, miner.Lava:
+			if f.dot > bestDot {
+				bestDot = f.dot
+				bestFace = f.face
+			}
+		}
+	}
+	if bestFace < 0 {
+		return 0, false
+	}
+	return bestFace, true
+}
+
+// areaTrackPending records a just-sent area PredictDestroyBlock so it is verified asynchronously.
+func (m *DiamondMiner) areaTrackPending(pos miner.Pos) {
+	if !m.area.active || !m.area.contains(pos) {
+		return
+	}
+	if m.area.pending == nil {
+		m.area.pending = map[miner.Pos]uint64{}
+	}
+	m.area.pending[pos] = m.tickCount
+}
+
+// areaCheckPending checks previously sent area breaks: clears confirmed breaks and immediately
+// re-queues rejected breaks that are still solid after minerAreaConfirmTicks.
+func (m *DiamondMiner) areaCheckPending(w *World, feet miner.Pos, eye mgl32.Vec3) {
+	if !m.area.active || len(m.area.pending) == 0 || w == nil {
+		return
+	}
+	for pos, sentTick := range m.area.pending {
+		name, ok := w.Block(pos.X, pos.Y, pos.Z)
+		if !ok || !minerAreaBreakable(name) {
+			delete(m.area.pending, pos)
+			delete(m.area.tries, pos)
+			continue
+		}
+		if m.tickCount-sentTick < minerAreaConfirmTicks {
+			continue
+		}
+		delete(m.area.pending, pos)
+		if m.area.tries == nil {
+			m.area.tries = map[miner.Pos]int{}
+		}
+		m.area.tries[pos]++
+		m.ores.Add(pos)
+		m.area.left = m.ores.Len()
+		if m.area.tries[pos] < minerAreaReachTries &&
+			m.areaShellOK(feet, pos, name) &&
+			m.safeToDig(w, pos) &&
+			blockCenterDist(eye, protocol.BlockPos{pos.X, pos.Y, pos.Z}) <= minerAreaStartReach {
+			if _, exposed := areaExposedFace(w, eye, pos); exposed && !slices.Contains(m.shellQueue, pos) {
+				m.shellQueue = append([]miner.Pos{pos}, m.shellQueue...)
+			}
+		}
+	}
+}
+
+// enqueueAreaReach queues every exposed box block within reach at or above the feet, ordered by
+// the active area mining method, so the player clears visible blocks cleanly without attempting
+// buried blocks behind walls or drifting out of reach mid-break.
 func (m *DiamondMiner) enqueueAreaReach(w *World, feet miner.Pos, eye mgl32.Vec3) {
 	a := &m.area
-	r := int32(math.Ceil(maxBlockReach))
+	r := int32(math.Ceil(minerAreaStartReach))
 	var cells []miner.Pos
 	for x := feet.X - r; x <= feet.X+r; x++ {
 		for y := feet.Y; y <= feet.Y+r+1; y++ {
@@ -592,10 +694,16 @@ func (m *DiamondMiner) enqueueAreaReach(w *World, feet miner.Pos, eye mgl32.Vec3
 				if !a.contains(p) || a.tries[p] >= minerAreaReachTries || slices.Contains(m.shellQueue, p) {
 					continue
 				}
-				if blockCenterDist(eye, protocol.BlockPos{x, y, z}) > maxBlockReach {
+				if _, pending := a.pending[p]; pending {
+					continue
+				}
+				if blockCenterDist(eye, protocol.BlockPos{x, y, z}) > minerAreaStartReach {
 					continue
 				}
 				if name, ok := w.Block(x, y, z); !ok || !minerAreaBreakable(name) || !m.safeToDig(w, p) {
+					continue
+				}
+				if _, exposed := areaExposedFace(w, eye, p); !exposed {
 					continue
 				}
 				cells = append(cells, p)
@@ -666,6 +774,15 @@ func (m *DiamondMiner) areaPlan(ctx Ctx, w *World) bool {
 		m.state = minerStateMining
 		m.requestOrePlan(ctx, w, feet, ores)
 		return true
+	}
+	if goals := m.areaFillWalkGoals(w, feet); len(goals) > 0 {
+		m.state = minerStateMining
+		req := m.buildPlanRequest(w, minerPlanExplore, feet, nil, goals[0])
+		m.dispatchPlan(ctx, w, req)
+		return true
+	}
+	if len(m.area.pending) > 0 {
+		return true // wait for in-flight area breaks to confirm before declaring done
 	}
 	if m.tickCount-m.area.lastScan > minerScanIntervalTicks/2 {
 		m.hasScanned = false // confirm with a fresh scan before calling the area done

@@ -75,17 +75,27 @@ test("job panels start with the chosen options and the Move panel walks via goTo
   j.click("surface-start");
   j.get("area-mode").value = "side";
   j.click("area-start");
+  j.click("area-down-1");
+  j.click("area-down-2");
   j.get("cut-ms").value = "99999";
   j.click("cut-arm");
   assert.deepEqual(j.commands, [
     ".autotunnel start debris 24", ".autotunnel start regular east 0", ".autotunnel start 3x3 ne 64", ".autotunnel to 120 70 -40", ".autotunnel start debris 0",
-    ".surface", ".surface 70", ".miner area start side", ".cut 5000",
+    ".surface", ".surface 70", ".miner area start side", ".miner area down 1", ".miner area down 2", ".cut 5000",
   ]);
 
   j.commands.length = 0;
   for (const fn of j.listeners.modules) {
     fn({
       items: [{
+        hack_id: "diamondminer",
+        settings: {
+          areaMode: "top",
+          areaFillFloor: "true",
+          areaPlugFluids: "false",
+          lookAtMining: "false",
+        },
+      }, {
         hack_id: "autotunnel",
         settings: {
           direction: "follow",
@@ -102,6 +112,22 @@ test("job panels start with the chosen options and the Move panel walks via goTo
       }],
     });
   }
+  assert.equal(j.get("area-fill-floor").checked, true);
+  assert.equal(j.get("area-plug-fluids").checked, false);
+  assert.equal(j.get("area-free-look").checked, true);
+  j.get("area-fill-floor").checked = false;
+  j.get("area-fill-floor").dispatchEvent(new Event("change"));
+  j.get("area-plug-fluids").checked = true;
+  j.get("area-plug-fluids").dispatchEvent(new Event("change"));
+  j.get("area-free-look").checked = false;
+  j.get("area-free-look").dispatchEvent(new Event("change"));
+  assert.deepEqual(j.commands, [
+    ".set diamondminer areaFillFloor off",
+    ".set diamondminer areaPlugFluids on",
+    ".set diamondminer lookAtMining on",
+  ]);
+  j.commands.length = 0;
+
   assert.equal(j.get("tunnel-dir").value, "follow");
   assert.equal(j.get("t3-dir").value, "follow");
   assert.equal(j.get("t3-walk").value, "manual");
