@@ -282,6 +282,11 @@ type DiamondMiner struct {
 	// syncTest makes planning and walker calls synchronous for deterministic tests.
 	syncTest bool
 
+	// Saved Area Mine selection (see mod_diamondminer_area_save.go).
+	configDir       string
+	targetID        string
+	areaKeepCorrupt bool
+
 	// One worker sends the latest queued actuator request.
 	walkMu       sync.Mutex
 	walkRequest  WalkRequest

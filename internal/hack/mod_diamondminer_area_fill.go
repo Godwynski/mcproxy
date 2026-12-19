@@ -63,11 +63,11 @@ func (f *areaFillState) ensureInit() {
 }
 
 func (m *DiamondMiner) areaFillFloorEnabled() bool {
-	return m.area.active && m.packetMode() && m.areaFillFloor != nil && m.areaFillFloor.Value
+	return m.area.active && m.areaFillFloor != nil && m.areaFillFloor.Value
 }
 
 func (m *DiamondMiner) areaPlugFluidsEnabled() bool {
-	return m.area.active && m.packetMode() && m.areaPlugFluids != nil && m.areaPlugFluids.Value
+	return m.area.active && m.areaPlugFluids != nil && m.areaPlugFluids.Value
 }
 
 func (m *DiamondMiner) areaFillEnabled() bool {
@@ -341,6 +341,7 @@ func (m *DiamondMiner) areaCollectPlacements(w *World, eye mgl32.Vec3, feet mine
 	}
 
 	// Priority 2: Lava & water inside the selected box and 1-block spilling borders (never dry cave air).
+	// Plug border sources first and top-down so waterfalls/springs are sealed at the source before puddles.
 	if m.areaPlugFluidsEnabled() {
 		r := int32(math.Ceil(areaFillReach))
 		minX := max(a.min.X-1, feet.X-r)
@@ -349,15 +350,21 @@ func (m *DiamondMiner) areaCollectPlacements(w *World, eye mgl32.Vec3, feet mine
 		maxY := min(a.max.Y+1, feet.Y+r+1)
 		minZ := max(a.min.Z-1, feet.Z-r)
 		maxZ := min(a.max.Z+1, feet.Z+r)
-		for y := minY; y <= maxY; y++ {
-			for x := minX; x <= maxX; x++ {
-				for z := minZ; z <= maxZ; z++ {
-					p := miner.Pos{X: x, Y: y, Z: z}
-					inBox := a.contains(p)
-					if !inBox && !areaBordersBox(a, p) {
-						continue
+		for pass := 0; pass < 2; pass++ {
+			for y := maxY; y >= minY; y-- {
+				for x := minX; x <= maxX; x++ {
+					for z := minZ; z <= maxZ; z++ {
+						p := miner.Pos{X: x, Y: y, Z: z}
+						inBox := a.contains(p)
+						border := !inBox && areaBordersBox(a, p)
+						if pass == 0 && !border {
+							continue
+						}
+						if pass == 1 && !inBox {
+							continue
+						}
+						tryAdd(p, true, false)
 					}
-					tryAdd(p, true, false)
 				}
 			}
 		}

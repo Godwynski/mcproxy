@@ -174,3 +174,39 @@ func TestAreaMineRestocksFillerFromMainInventory(t *testing.T) {
 		t.Fatalf("areaNeedsFillerRestock = (%d, %v), want (12, true)", src, ok)
 	}
 }
+
+func TestAreaMineKeysModePlugsWaterTopDownFromBorder(t *testing.T) {
+	blocks := map[protocol.BlockPos]string{
+		{0, 63, 0}: "minecraft:stone",
+		{1, 63, 0}: "minecraft:stone",
+		{2, 63, 0}: "minecraft:stone",
+		{3, 63, 0}: "minecraft:stone",
+		{3, 64, 0}: "minecraft:stone",
+		// Water spilling in from border (3,65,0) down to (2,65,0) and (2,64,0).
+		{3, 65, 0}: "minecraft:water",
+		{2, 65, 0}: "minecraft:flowing_water",
+		{2, 64, 0}: "minecraft:flowing_water",
+	}
+	w := areaFillTestWorld(mgl32.Vec3{0.5, 64 + EyeHeight, 0.5}, blocks)
+
+	m := NewDiamondMiner()
+	_ = m.moveMode.Set("keys")
+	m.area.setCorners(miner.Pos{X: 0, Y: 64, Z: 0}, miner.Pos{X: 2, Y: 65, Z: 0}, 0)
+	m.area.active = true
+
+	if !m.areaPlugFluidsEnabled() || !m.areaFillFloorEnabled() {
+		t.Fatalf("expected areaPlugFluids and areaFillFloor enabled in keys mode")
+	}
+
+	cands := m.areaCollectPlacements(w, w.Self.Pos, miner.Pos{X: 0, Y: 64, Z: 0})
+	if len(cands) < 3 {
+		t.Fatalf("expected at least 3 water placements, got %d (%+v)", len(cands), cands)
+	}
+	// Border source (3,65,0) must be prioritized before interior flowing water (2,65,0) and (2,64,0).
+	if cands[0].pos != (protocol.BlockPos{3, 65, 0}) {
+		t.Fatalf("first water plug = %v, want border source (3,65,0)", cands[0].pos)
+	}
+	if cands[1].pos != (protocol.BlockPos{2, 65, 0}) {
+		t.Fatalf("second water plug = %v, want upper interior (2,65,0)", cands[1].pos)
+	}
+}
