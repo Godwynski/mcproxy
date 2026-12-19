@@ -287,6 +287,7 @@ func (m *DiamondMiner) areaCommand(ctx Ctx, w *World, args []string) error {
 		if m.areaMode != nil {
 			_ = m.areaMode.Set(mode)
 		}
+		m.saveAreaState()
 		if a.active && w != nil {
 			a.initSweep(selfFeetPos(w))
 			m.shellQueue = nil
@@ -343,6 +344,7 @@ func (m *DiamondMiner) areaCommand(ctx Ctx, w *World, args []string) error {
 		a.pending = map[miner.Pos]uint64{}
 		a.retryPass = 0
 		a.fill.reset()
+		m.saveAreaState()
 		if w != nil {
 			a.initSweep(selfFeetPos(w))
 		} else {
@@ -367,6 +369,7 @@ func (m *DiamondMiner) areaCommand(ctx Ctx, w *World, args []string) error {
 			m.setEnabled(false)
 		}
 		m.area = minerArea{}
+		m.clearSavedAreaState()
 		return ctx.Say("Area cleared.")
 	}
 	return ctx.Say(minerAreaUsage)
@@ -434,6 +437,7 @@ func (m *DiamondMiner) finishSelection(ctx Ctx, w *World, p miner.Pos) error {
 	if v := a.volume(); v > minerAreaMaxVolume {
 		return ctx.Say(fmt.Sprintf("Area %s is %d cells; the limit is %d. Select a smaller box.", a.size(), v, minerAreaMaxVolume))
 	}
+	m.saveAreaState()
 	return ctx.Say(m.areaStatus(w) + ". Say .miner area start to mine it.")
 }
 
@@ -479,6 +483,7 @@ func (m *DiamondMiner) observeClientPacket(ctx Ctx, w *World, pk packet.Packet) 
 			} else {
 				m.area.setCorners(a.corner, pos, w.Self.Dimension)
 				m.area.selecting = 0
+				m.saveAreaState()
 			}
 		}
 	}

@@ -843,6 +843,11 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 				at.SetTarget(target.ID)
 			}
 		}
+		if mod, ok := s.hacks.Module("diamondminer"); ok {
+			if dm, ok := mod.(*hack.DiamondMiner); ok {
+				dm.SetTarget(target.ID)
+			}
+		}
 		if mod, ok := s.hacks.Module("macro"); ok {
 			if mm, ok := mod.(*hack.MacroMod); ok && waypoints != nil {
 				mm.SetWaypointStore(waypoints, target.ID)
