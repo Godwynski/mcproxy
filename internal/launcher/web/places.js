@@ -12,7 +12,7 @@ function createPlaces({ map, request }) {
   let openKey = "";          // the place in the tray
   let spot = null;           // { target_id, x, y, z, dimension } in the new-waypoint tray
   let spotOpener = null;     // what opened that tray, to give the focus back to
-  let pick = "";             // what Jobs asked to pick on the map: "go" or a corner target
+  let pick = "";             // what Jobs asked to pick on the map: "go", "fly" or a corner target
   let busy = false;
 
   const meta = () => map.meta();
@@ -98,6 +98,9 @@ function createPlaces({ map, request }) {
     put(byId("place-portal"), portal ? `(${portal.x}, ${portal.z} in the ${dimensionBadge(portal.dimension).label})` : "");
     byId("place-go").disabled = !walk;
     byId("place-go").title = walk ? "Walk there with packet movement" : player() ? `It is in the ${dimensionBadge(p.dimension).label}.` : "Join the game first.";
+    const fly = walk && p.dimension !== 1;
+    byId("place-fly").disabled = !fly;
+    byId("place-fly").title = fly ? "Fly there with the elytra autopilot (Jobs → Elytra flight)" : !player() ? "Join the game first." : walk ? "The autopilot does not fly in the Nether." : `It is in the ${dimensionBadge(p.dimension).label}.`;
     put(byId("place-track"), p.tracked ? "Untrack" : "Track");
     byId("place-track").disabled = !player();
     byId("place-rename").hidden = byId("place-delete").hidden = p.kind !== "wp";
@@ -162,6 +165,7 @@ function createPlaces({ map, request }) {
   }
   byId("place-close").addEventListener("click", () => closePlace());
   byId("place-go").addEventListener("click", () => { const p = openPlaceData(); if (p) goTo(p.x, p.y, p.z); });
+  byId("place-fly").addEventListener("click", () => { const p = openPlaceData(); if (p) flyTo(p.x, p.z); });
   byId("place-track").addEventListener("click", () => track(openKey));
   byId("place-delete").addEventListener("click", () => { const p = openPlaceData(); if (p) remove(p); });
   byId("place-rename").addEventListener("click", () => {
@@ -199,9 +203,10 @@ function createPlaces({ map, request }) {
     if (!spot) return;
     const walk = here(spot.dimension);
     byId("spot-go").hidden = !walk;
+    byId("spot-fly").hidden = !walk || spot.dimension === 1; // the autopilot does not fly in the Nether
     byId("spot-corner").hidden = !walk;
     byId("spot-h").textContent = pick ? "This spot" : "New waypoint";
-    byId("wp-use-corner").classList.toggle("primary", Boolean(pick) && pick !== "go");
+    byId("wp-use-corner").classList.toggle("primary", Boolean(pick) && pick !== "go" && pick !== "fly");
   }
   const groundAt = (dimension) => (here(dimension) ? Math.floor(player().y) : 64); // the height you stand at, or sea level
   function openSpot({ x, y, z, dimension }, name = "") {
@@ -219,7 +224,7 @@ function createPlaces({ map, request }) {
     if (CORNER_TARGETS.some((c) => c.id === saved)) corner.value = saved;
     renderSpot();
     map.redraw();
-    (pick === "go" ? byId("spot-go") : pick ? byId("wp-use-corner") : spotName).focus({ preventScroll: true });
+    (pick === "go" ? byId("spot-go") : pick === "fly" ? byId("spot-fly") : pick ? byId("wp-use-corner") : spotName).focus({ preventScroll: true });
   }
   function closeSpot({ quiet = false } = {}) {
     if (!spot) return;
@@ -269,12 +274,19 @@ function createPlaces({ map, request }) {
     closeSpot();
     goTo(s.x, s.y, s.z);
   });
+  byId("spot-fly").addEventListener("click", () => {
+    const s = spot;
+    if (!s || !readSpot()) return;
+    closeSpot();
+    flyTo(s.x, s.z);
+  });
   byId("wp-use-corner").addEventListener("click", () => {
     const s = spot, target = corner.value;
     if (!s || !readSpot()) return;
     store.set("ui.cornerTarget", target);
     closeSpot();
     if (target === "build") { window.setBuildAnchor?.(s.x, s.y, s.z); return; }
+    if (target === "tunnel3x3") { window.setTunnel3x3Target?.(s.x, s.y, s.z); return; }
     runCommand(cornerCommand(target, s.x, s.y, s.z));
     const job = CORNER_TARGETS.find((c) => c.id === target).job;
     toast("Set. Start it from " + jobById(job).label + " in Jobs.", { action: { label: "Open", run: () => window.showJob?.(job) } });

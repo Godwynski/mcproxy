@@ -36,7 +36,7 @@ func newChatLogWithClock(now func() time.Time, maxLogBytes int64) *ChatLog {
 	}
 	b := NewBase("chatlog", "ChatLog", CatOther, "Logs chat/system messages daily, buffers recent chat, and supports .mute/.unmute.")
 	mw := &StringSetting{id: "muted_words", name: "Muted words"}
-	b.settings = append(b.settings, mw)
+	b.add(mw)
 	return &ChatLog{
 		Base:       b,
 		mutedWords: mw,

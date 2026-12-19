@@ -7,6 +7,7 @@
 //	python scripts/bds_console.py &   # local BDS with a console port
 //	go run ./cmd/elytrabench
 //	go run ./cmd/elytrabench -mode rescue   # hack.VoidRescue's glide + rocket climb (see rescue.go)
+//	go run ./cmd/elytrabench -mode timer    # does the server simulate extra inputs per tick (see timer.go)
 package main
 
 import (
@@ -53,11 +54,15 @@ type state struct {
 func main() {
 	addr := flag.String("addr", "127.0.0.1:19132", "BDS address (NetherNet)")
 	logPath := flag.String("console-log", "bds/console.log", "BDS console log (for /querytarget)")
-	mode := flag.String("mode", "drift", "drift: position-spoof phases; rescue: VoidRescue's glide + rockets climb")
+	mode := flag.String("mode", "drift", "drift: position-spoof phases; rescue: VoidRescue's glide + rockets climb; timer: extra inputs per tick")
 	use := flag.String("use", "auth", "rescue: send the rocket in PlayerAuthInput (auth) or as an InventoryTransaction (tx)")
 	pitch := flag.Float64("pitch", -80, "rescue: look pitch while boosting (negative = up)")
 	face := flag.Int("face", -1, "rescue: BlockFace of the air click (a real client sends -1)")
 	runs := flag.String("runs", "control,rockets", "rescue: comma-separated runs in order (control, rockets)")
+	rates := flag.String("rates", "1,2,3", "timer: comma-separated inputs per 50 ms, one run each")
+	rocket := flag.Bool("rocket", false, "timer: fire one rocket early in each run")
+	secs := flag.Float64("secs", 3, "timer: wall-clock seconds per run")
+	idle := flag.Float64("idle", 0, "timer: seconds to send no input before each run")
 	flag.Parse()
 
 	src, err := auth.TokenSource("token.json", os.Stdout)
@@ -126,6 +131,10 @@ func main() {
 		fmt.Sprintf("replaceitem entity %q slot.armor.chest 0 elytra", name),
 		fmt.Sprintf("effect %q resistance 9999 255 true", name))
 
+	if *mode == "timer" {
+		runTimer(conn, st, gd.EntityRuntimeID, name, *logPath, timerRates(*rates), *rocket, *secs, *idle)
+		return
+	}
 	if *mode == "rescue" {
 		runRescue(conn, st, gd.EntityRuntimeID, name, *logPath, *use, float32(*pitch), int32(*face), rescueRuns(*runs))
 		return

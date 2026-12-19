@@ -95,6 +95,7 @@ const (
 	slotBorrowSurface
 	slotBorrowVoidRescue
 	slotBorrowAutoShield
+	slotBorrowElytra
 )
 
 type breakOwner uint8
@@ -140,7 +141,10 @@ type Self struct {
 	OnGround  bool   // updated from PlayerAuthInput / MovePlayer; defaults true in NewWorld
 	Eating    bool   // true while AutoEat is temporarily holding food to eat
 	Dead      bool   // set by a death (health 0), cleared on respawn
-	Gliding   bool   // the server's elytra glide flag for the local player (SetActorData); survives a rejoin mid-glide
+	// Corrections counts the server's movement corrections of the player since the session
+	// began: each one snaps the client back, so a fast-rising count is the stutter players call lag.
+	Corrections int
+	Gliding     bool // the server's elytra glide flag for the local player (SetActorData); survives a rejoin mid-glide
 
 	hasOnGround        bool
 	slotBorrows        slotBorrow // modules currently borrowing the hotbar slot temporarily
@@ -625,6 +629,10 @@ func (w *World) ObserveClient(pk packet.Packet) {
 func (w *World) ObserveServer(pk packet.Packet) {
 	w.observeContainerServer(pk)
 	switch p := pk.(type) {
+	case *packet.CorrectPlayerMovePrediction:
+		if p.PredictionType == packet.PredictionTypePlayer {
+			w.Self.Corrections++
+		}
 	case *packet.AddActor:
 		e := &Entity{RuntimeID: p.EntityRuntimeID, UniqueID: p.EntityUniqueID, Type: p.EntityType,
 			Name: metaName(p.EntityMetadata), Pos: p.Position, Yaw: p.Yaw, Pitch: p.Pitch}

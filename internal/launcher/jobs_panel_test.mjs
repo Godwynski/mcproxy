@@ -60,6 +60,13 @@ test("job panels start with the chosen options and the Move panel walks via goTo
   j.click("tunnel-debris-start"); // no direction: it goes to the nearest debris anywhere
   j.get("tunnel-len").value = "";
   j.click("tunnel-start");
+  j.get("t3-dir").value = "ne";
+  j.get("t3-len").value = "64";
+  j.click("tunnel3x3-start");
+  j.get("t3-x").value = "120";
+  j.get("t3-y").value = "70";
+  j.get("t3-z").value = "-40";
+  j.get("t3-to-form").dispatchEvent(Object.assign(new Event("submit"), { preventDefault() {} }));
   j.get("tunnel-len").value = "-5";
   j.click("tunnel-debris-start");
   j.get("surface-y").value = "";
@@ -71,9 +78,66 @@ test("job panels start with the chosen options and the Move panel walks via goTo
   j.get("cut-ms").value = "99999";
   j.click("cut-arm");
   assert.deepEqual(j.commands, [
-    ".autotunnel start debris 24", ".autotunnel start regular east 0", ".autotunnel start debris 0",
+    ".autotunnel start debris 24", ".autotunnel start regular east 0", ".autotunnel start 3x3 ne 64", ".autotunnel to 120 70 -40", ".autotunnel start debris 0",
     ".surface", ".surface 70", ".miner area start side", ".cut 5000",
   ]);
+
+  j.commands.length = 0;
+  for (const fn of j.listeners.modules) {
+    fn({
+      items: [{
+        hack_id: "autotunnel",
+        settings: {
+          direction: "follow",
+          walk_mode: "manual",
+          pace: "sprint_jump",
+          slope: "down",
+          dig_interior: "false",
+          build_floor: true,
+          build_walls: "true",
+          build_ceiling: "false",
+          clear_lava: "true",
+          mend_pick: "true",
+        },
+      }],
+    });
+  }
+  assert.equal(j.get("tunnel-dir").value, "follow");
+  assert.equal(j.get("t3-dir").value, "follow");
+  assert.equal(j.get("t3-walk").value, "manual");
+  assert.equal(j.get("t3-pace").value, "sprint_jump");
+  assert.equal(j.get("t3-slope").value, "down");
+  assert.equal(j.get("t3-dig").checked, false);
+  assert.equal(j.get("t3-floor").checked, true);
+  assert.equal(j.get("t3-walls").checked, true);
+  assert.equal(j.get("t3-ceiling").checked, false);
+  assert.equal(j.get("t3-lava").checked, true);
+  assert.equal(j.get("t3-mend").checked, true);
+
+  j.get("t3-walk").value = "auto";
+  j.get("t3-walk").dispatchEvent(new Event("change"));
+  j.get("t3-pace").value = "sprint";
+  j.get("t3-pace").dispatchEvent(new Event("change"));
+  j.get("t3-slope").value = "up";
+  j.get("t3-slope").dispatchEvent(new Event("change"));
+  j.get("t3-floor").checked = false;
+  j.get("t3-floor").dispatchEvent(new Event("change"));
+  j.get("t3-dig").checked = true;
+  j.get("t3-dig").dispatchEvent(new Event("change"));
+  j.get("t3-mend").checked = false;
+  j.get("t3-mend").dispatchEvent(new Event("change"));
+  assert.deepEqual(j.commands, [
+    ".set autotunnel walk_mode auto",
+    ".set autotunnel pace sprint",
+    ".set autotunnel slope up",
+    ".set autotunnel build_floor off",
+    ".set autotunnel dig_interior on",
+    ".set autotunnel mend_pick off",
+  ]);
+
+  j.ctx.window.setTunnel3x3Target(300.9, "", -12.2);
+  assert.deepEqual([j.get("t3-x").value, j.get("t3-y").value, j.get("t3-z").value], ["300", "", "-13"]);
+  assert.equal(j.stored["ui.job"], "tunnel3x3");
 
   j.click("goto-here");
   assert.deepEqual([j.get("goto-x").value, j.get("goto-y").value, j.get("goto-z").value], ["10", "64", "-4"]);
@@ -120,9 +184,14 @@ test("job logs only receive the messages that belong to them", () => {
     logs[id] ||= new Element();
     return logs[id];
   };
-  for (const fn of j.listeners.feed) fn([{ text: "AutoTunnel: stopped (lava ahead)", time: "2026-12-16T00:00:00Z" }, { text: "Packet cut armed", time: "2026-12-16T00:00:01Z" }]);
-  assert.deepEqual(Object.keys(logs).sort(), ["cut", "tunnel"]);
+  for (const fn of j.listeners.feed) fn([
+    { text: "AutoTunnel: stopped (lava ahead)", time: "2026-12-16T00:00:00Z" },
+    { text: "AutoTunnel (3×3): reached target (10, 20) (15 blocks)", time: "2026-12-16T00:00:00Z" },
+    { text: "Packet cut armed", time: "2026-12-16T00:00:01Z" },
+  ]);
+  assert.deepEqual(Object.keys(logs).sort(), ["cut", "tunnel", "tunnel3x3"]);
   assert.equal(logs.tunnel.children.length, 1);
+  assert.equal(logs.tunnel3x3.children.length, 1);
 });
 
 test("the pin in a job's header puts it on Home, takes it off again, and says which it is", () => {

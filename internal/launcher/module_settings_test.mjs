@@ -146,6 +146,24 @@ test("the tray shows the description, a plain risk note, the settings and only t
   assert.deepEqual(p.opened, ["miner"]);
 });
 
+test("a module with sections lists its settings under one heading per section", () => {
+  const elytra = { id: "hack_elytra", hack_id: "elytra", name: "Elytra", category: "Hacks · Movement", state: "Off", available: true, description: "Helps you fly.",
+    controls: [
+      { id: "hud", name: "Show speed, height, angle and rockets", type: "bool", value: "true", group: "While you glide" },
+      { id: "warn", name: "Warn before walls and hard landings", type: "bool", value: "true", group: "While you glide" },
+      { id: "auto_rocket", name: "Fire a rocket when you slow down", type: "bool", value: "false", group: "Done for you" },
+    ] };
+  const p = load();
+  p.poll([...modules(), elytra]);
+  p.gear("hack_elytra").click();
+  const grid = p.get("mod-sheet-body").querySelector(".settings");
+  const kinds = grid.children.map((n) => (n.className === "settings-h" ? "# " + n.textContent : n.className.split(" ")[0]));
+  assert.deepEqual(kinds, ["# While you glide", "setting", "setting", "# Done for you", "setting"]);
+
+  p.gear("hack_killaura").click();
+  assert.equal(p.get("mod-sheet-body").querySelector(".settings-h"), null, "no headings for a module without sections");
+});
+
 test("pinning from the tray is saved and shown at once", () => {
   const p = load();
   p.gear("hack_breadcrumbs").click();

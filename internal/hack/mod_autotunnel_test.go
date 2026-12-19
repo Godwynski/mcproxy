@@ -511,3 +511,545 @@ func TestAutoTunnelNetherBlockHardnessKnown(t *testing.T) {
 		}
 	}
 }
+
+func TestAutoTunnel3x3SettingsAndDefaults(t *testing.T) {
+	at := NewAutoTunnel()
+	if !strings.Contains(at.Description(), "1×2") || !strings.Contains(at.Description(), "Ancient Debris") || !strings.Contains(at.Description(), "3×3") {
+		t.Fatalf("unexpected description: %q", at.Description())
+	}
+
+	wantModeOpts := []string{"regular", "debris", "3x3"}
+	if len(at.mode.Options) != len(wantModeOpts) {
+		t.Fatalf("mode.Options = %v, want %v", at.mode.Options, wantModeOpts)
+	}
+	for i, opt := range wantModeOpts {
+		if at.mode.Options[i] != opt {
+			t.Fatalf("mode.Options[%d] = %q, want %q", i, at.mode.Options[i], opt)
+		}
+	}
+
+	wantDirOpts := []string{"facing", "facing8", "north", "south", "east", "west", "ne", "nw", "se", "sw", "follow"}
+	if len(at.direction.Options) != len(wantDirOpts) {
+		t.Fatalf("direction.Options = %v, want %v", at.direction.Options, wantDirOpts)
+	}
+	for i, opt := range wantDirOpts {
+		if at.direction.Options[i] != opt {
+			t.Fatalf("direction.Options[%d] = %q, want %q", i, at.direction.Options[i], opt)
+		}
+	}
+
+	// Verify all 14 settings under "3×3 Tunnel & Surroundings" section & their defaults.
+	type settingExpect struct {
+		id  string
+		val string
+	}
+	wants := []settingExpect{
+		{"walk_mode", "auto"},
+		{"pace", "walk"},
+		{"slope", "flat"},
+		{"tunnel_width", "3"},
+		{"tunnel_height", "3"},
+		{"dig_interior", "true"},
+		{"clear_lava", "true"},
+		{"build_floor", "true"},
+		{"build_walls", "true"},
+		{"build_ceiling", "true"},
+		{"build_corners", "true"},
+		{"block_source", "auto"},
+		{"air_place", "false"},
+		{"bore_reach", "5"},
+		{"lookahead", "4"},
+		{"place_per_tick", "8"},
+	}
+	byID := map[string]Setting{}
+	for _, s := range at.Settings() {
+		byID[s.ID()] = s
+	}
+	for _, w := range wants {
+		s, ok := byID[w.id]
+		if !ok {
+			t.Fatalf("missing setting %q", w.id)
+		}
+		if s.String() != w.val {
+			t.Fatalf("setting %q default = %q, want %q", w.id, s.String(), w.val)
+		}
+		if grp := at.settingGroup(w.id); grp != "3×3 Tunnel & Surroundings" {
+			t.Fatalf("setting %q group = %q, want %q", w.id, grp, "3×3 Tunnel & Surroundings")
+		}
+	}
+	if at.tunnelWidth.Min != 1 || at.tunnelWidth.Max != 5 {
+		t.Fatalf("tunnelWidth bounds = [%d,%d], want [1,5]", at.tunnelWidth.Min, at.tunnelWidth.Max)
+	}
+	if at.tunnelHeight.Min != 2 || at.tunnelHeight.Max != 4 {
+		t.Fatalf("tunnelHeight bounds = [%d,%d], want [2,4]", at.tunnelHeight.Min, at.tunnelHeight.Max)
+	}
+	if at.boreReach.Min != 3 || at.boreReach.Max != 7 {
+		t.Fatalf("boreReach bounds = [%d,%d], want [3,7]", at.boreReach.Min, at.boreReach.Max)
+	}
+	if at.lookahead.Min != 1 || at.lookahead.Max != 6 {
+		t.Fatalf("lookahead bounds = [%d,%d], want [1,6]", at.lookahead.Min, at.lookahead.Max)
+	}
+	if at.placePerTick.Min != 1 || at.placePerTick.Max != 16 {
+		t.Fatalf("placePerTick bounds = [%d,%d], want [1,16]", at.placePerTick.Min, at.placePerTick.Max)
+	}
+}
+
+func TestAutoTunnel3x3CommandsAndBlockSelection(t *testing.T) {
+	w, _ := netherTunnelWorld(-4, 4, 60, 70, -4, 4)
+	ctx := &fakeCtx{}
+	at := NewAutoTunnel()
+	m := NewManager(ctx, w, "", []Module{at})
+
+	// Full 3x3 command with walkMode, pace, slope, diagonal direction, and length.
+	if handled, err := m.Command(".autotunnel start 3x3 manual sprint_jump up ne 40"); !handled || err != nil {
+		t.Fatalf("start 3x3: handled=%v err=%v", handled, err)
+	}
+	if !at.Enabled() || !at.boreMode || at.debrisMode {
+		t.Fatalf("expected enabled boreMode=true debrisMode=false; enabled=%v bore=%v debris=%v",
+			at.Enabled(), at.boreMode, at.debrisMode)
+	}
+	if at.mode.Value != "3x3" || at.walkMode.Value != "manual" || at.pace.Value != "sprint_jump" ||
+		at.slope.Value != "up" || at.direction.Value != "ne" || at.length.Value != 40 {
+		t.Fatalf("unexpected settings: mode=%s walk=%s pace=%s slope=%s dir=%s len=%d",
+			at.mode.Value, at.walkMode.Value, at.pace.Value, at.slope.Value, at.direction.Value, at.length.Value)
+	}
+	if at.dir != (miner.Pos{X: 1, Z: -1}) {
+		t.Fatalf("dir = %v, want {1, 0, -1}", at.dir)
+	}
+	st := at.statusLine(w)
+	if !strings.Contains(st, "mode=3x3") || !strings.Contains(st, "walk=manual") || !strings.Contains(st, "pace=sprint_jump") || !strings.Contains(st, "slope=up") {
+		t.Fatalf("statusLine = %q, expected mode=3x3, walk=manual, pace=sprint_jump, slope=up", st)
+	}
+	_ = m.SetEnabled("autotunnel", false)
+
+	// Aliases: highway -> 3x3, run -> sprint, stairs_down -> down, northeast -> ne.
+	if _, err := m.Command(".autotunnel start highway auto run stairs_down northeast 15"); err != nil {
+		t.Fatalf("start highway aliases: %v", err)
+	}
+	if !at.boreMode || at.mode.Value != "3x3" || at.walkMode.Value != "auto" ||
+		at.pace.Value != "sprint" || at.slope.Value != "down" || at.direction.Value != "ne" || at.length.Value != 15 {
+		t.Fatalf("alias mismatch: bore=%v mode=%s walk=%s pace=%s slope=%s dir=%s len=%d",
+			at.boreMode, at.mode.Value, at.walkMode.Value, at.pace.Value, at.slope.Value, at.direction.Value, at.length.Value)
+	}
+	_ = m.SetEnabled("autotunnel", false)
+
+	// Aliases: bore -> 3x3, runjump -> sprint_jump, southwest -> sw.
+	if _, err := m.Command(".autotunnel start bore runjump southwest 0"); err != nil {
+		t.Fatalf("start bore aliases: %v", err)
+	}
+	if !at.boreMode || at.pace.Value != "sprint_jump" || at.direction.Value != "sw" || at.length.Value != 0 {
+		t.Fatalf("alias mismatch 2: bore=%v pace=%s dir=%s len=%d",
+			at.boreMode, at.pace.Value, at.direction.Value, at.length.Value)
+	}
+	_ = m.SetEnabled("autotunnel", false)
+
+	// Floor-only 3x3 in open space without a pickaxe starts cleanly.
+	w.Inventory[0] = protocol.ItemInstance{}
+	_ = m.Set("autotunnel", "dig_interior", "false")
+	if _, err := m.Command(".autotunnel start 3x3 east 10"); err != nil {
+		t.Fatalf("start floor-only without pickaxe: %v", err)
+	}
+	if !at.Enabled() || !at.boreMode {
+		t.Fatalf("expected 3x3 floor-only start without pickaxe, said=%v", ctx.said)
+	}
+	_ = m.SetEnabled("autotunnel", false)
+
+	// Setting mode=3x3 and toggling AutoTunnel on via OnEnable starts boreMode.
+	if err := m.Set("autotunnel", "mode", "3x3"); err != nil {
+		t.Fatalf("set mode=3x3: %v", err)
+	}
+	if err := m.SetEnabled("autotunnel", true); err != nil {
+		t.Fatalf("enable autotunnel in 3x3 mode: %v", err)
+	}
+	if !at.boreMode || at.debrisMode {
+		t.Fatalf("OnEnable with mode=3x3: boreMode=%v debrisMode=%v", at.boreMode, at.debrisMode)
+	}
+	_ = m.SetEnabled("autotunnel", false)
+
+	// .autotunnel block commands.
+	if _, err := m.Command(".autotunnel block blackstone"); err != nil {
+		t.Fatal(err)
+	}
+	if at.customBlock != "minecraft:blackstone" || at.blockSource.Value != "blackstone" {
+		t.Fatalf("after block blackstone: custom=%q source=%q", at.customBlock, at.blockSource.Value)
+	}
+	if _, err := m.Command(".autotunnel block cobbled_deepslate"); err != nil {
+		t.Fatal(err)
+	}
+	if at.customBlock != "minecraft:cobbled_deepslate" || at.blockSource.Value != "auto" {
+		t.Fatalf("after block cobbled_deepslate: custom=%q source=%q", at.customBlock, at.blockSource.Value)
+	}
+	if _, err := m.Command(".autotunnel block held"); err != nil {
+		t.Fatal(err)
+	}
+	if at.customBlock != "" || at.blockSource.Value != "held" {
+		t.Fatalf("after block held: custom=%q source=%q", at.customBlock, at.blockSource.Value)
+	}
+	if _, err := m.Command(".autotunnel block auto"); err != nil {
+		t.Fatal(err)
+	}
+	if at.customBlock != "" || at.blockSource.Value != "auto" {
+		t.Fatalf("after block auto: custom=%q source=%q", at.customBlock, at.blockSource.Value)
+	}
+	_, _ = m.Command(".autotunnel block")
+	if last := ctx.said[len(ctx.said)-1]; !strings.Contains(last, "auto") {
+		t.Fatalf("expected block status to mention auto, got %q", last)
+	}
+}
+
+func TestAutoTunnelResolvedDir8And4WayFallback(t *testing.T) {
+	w, _ := netherTunnelWorld(-2, 2, 60, 70, -2, 2)
+	at := NewAutoTunnel()
+
+	// Explicit 8-way directions.
+	cases := []struct {
+		dir    string
+		dx, dz int32
+	}{
+		{"north", 0, -1},
+		{"south", 0, 1},
+		{"east", 1, 0},
+		{"west", -1, 0},
+		{"ne", 1, -1},
+		{"nw", -1, -1},
+		{"se", 1, 1},
+		{"sw", -1, 1},
+	}
+	for _, tc := range cases {
+		if err := at.direction.Set(tc.dir); err != nil {
+			t.Fatalf("set direction %q: %v", tc.dir, err)
+		}
+		dx, dz := at.resolvedDir8(w)
+		if dx != tc.dx || dz != tc.dz {
+			t.Fatalf("resolvedDir8(%q) = (%d,%d), want (%d,%d)", tc.dir, dx, dz, tc.dx, tc.dz)
+		}
+	}
+
+	// Yaw-based facing8 and follow across all 8 octants.
+	yawCases := []struct {
+		yaw    float32
+		dx, dz int32
+	}{
+		{0, 0, 1},     // South
+		{45, -1, 1},   // SW
+		{90, -1, 0},   // West
+		{135, -1, -1}, // NW
+		{180, 0, -1},  // North
+		{-135, 1, -1}, // NE
+		{-90, 1, 0},   // East
+		{-45, 1, 1},   // SE
+	}
+	for _, modeDir := range []string{"facing8", "follow"} {
+		_ = at.direction.Set(modeDir)
+		for _, yc := range yawCases {
+			w.Self.Yaw = yc.yaw
+			dx, dz := at.resolvedDir8(w)
+			if dx != yc.dx || dz != yc.dz {
+				t.Fatalf("resolvedDir8(%s, yaw=%v) = (%d,%d), want (%d,%d)", modeDir, yc.yaw, dx, dz, yc.dx, yc.dz)
+			}
+		}
+	}
+
+	// Regular 4-way resolvedDir falls back cleanly to cardinalForward when direction is diagonal/facing8/follow.
+	w.Self.Yaw = -90 // East (1, 0)
+	for _, d := range []string{"ne", "sw", "facing8", "follow", "facing"} {
+		_ = at.direction.Set(d)
+		dx, dz := at.resolvedDir(w)
+		if dx != 1 || dz != 0 {
+			t.Fatalf("resolvedDir(%q, yaw=-90) = (%d,%d), want (1,0)", d, dx, dz)
+		}
+	}
+
+	// Backward compatibility: starting regular after 3x3 resets boreMode=false and uses 4-way dir.
+	ctx := &fakeCtx{}
+	m := NewManager(ctx, w, "", []Module{at})
+	_ = at.direction.Set("ne")
+	if _, err := m.Command(".autotunnel start regular 5"); err != nil {
+		t.Fatal(err)
+	}
+	if at.boreMode || at.debrisMode || at.dir != (miner.Pos{X: 1, Z: 0}) {
+		t.Fatalf("regular after diagonal: bore=%v debris=%v dir=%v", at.boreMode, at.debrisMode, at.dir)
+	}
+}
+
+func TestAutoTunnelKeepTwoFillerStacksIn3x3Mode(t *testing.T) {
+	w, _ := netherTunnelWorld(-4, 4, 60, 70, -4, 4)
+	for i := 0; i < 36; i++ {
+		w.Inventory[i] = item(3, 1) // iron pickaxes (non-junk)
+	}
+	// Put 3 netherrack stacks: two in hotbar (1=64, 2=32) and one in main inventory (9=64).
+	w.Inventory[1] = item(4, 64)
+	w.Inventory[2] = item(4, 32)
+	w.Inventory[9] = item(4, 64)
+
+	// Regular/debris keeps only 1 stack (slot 1), dropping slot 9 first.
+	slot1, ok1 := tunnelJunkSlot(w)
+	if !ok1 || slot1 != 9 {
+		t.Fatalf("tunnelJunkSlot = (%d, %v), want (9, true)", slot1, ok1)
+	}
+
+	// 3x3 keeps up to 2 stacks of tunnelPlaceBlocks (slot 1 and slot 9), dropping the smaller slot 2.
+	keep := tunnelKeepBridgeSlots(w, 2)
+	if len(keep) != 2 || !keep[1] || !keep[9] {
+		t.Fatalf("tunnelKeepBridgeSlots(2) = %v, want slots 1 and 9 kept", keep)
+	}
+	slot2, ok2 := tunnelJunkSlotKeep(w, keep)
+	if !ok2 || slot2 != 2 {
+		t.Fatalf("tunnelJunkSlotKeep = (%d, %v), want (2, true)", slot2, ok2)
+	}
+
+	// When only 2 stacks exist total in 3x3 mode, neither is dropped as junk.
+	w.Inventory[2] = item(3, 1)
+	keep2 := tunnelKeepBridgeSlots(w, 2)
+	if slot3, ok3 := tunnelJunkSlotKeep(w, keep2); ok3 {
+		t.Fatalf("expected no junk slot when only 2 filler stacks exist, got (%d, true)", slot3)
+	}
+
+	// .autotunnel drop junk in boreMode also preserves 2 filler stacks while dropping a 3rd.
+	w.Inventory[2] = item(4, 32)
+	w.Inventory[7] = item(7, 16) // cooked_chicken so food reserve check allows starting
+	ctx := &fakeCtx{}
+	at := NewAutoTunnel()
+	m := NewManager(ctx, w, "", []Module{at})
+	_, _ = m.Command(".autotunnel start 3x3 east 10")
+	if !at.boreMode {
+		t.Fatalf("expected boreMode=true after start 3x3, said=%v", ctx.said)
+	}
+	_, _ = m.Command(".autotunnel drop junk")
+	if w.Inventory[1].Stack.Count == 0 || w.Inventory[9].Stack.Count == 0 {
+		t.Fatalf("drop junk in 3x3 mode must keep 2 filler stacks (slot1=%d, slot9=%d)",
+			w.Inventory[1].Stack.Count, w.Inventory[9].Stack.Count)
+	}
+	if w.Inventory[2].Stack.Count != 0 {
+		t.Fatalf("drop junk in 3x3 mode should drop excess 3rd stack (slot2=%d)", w.Inventory[2].Stack.Count)
+	}
+}
+
+func placedPosForFace(sup protocol.BlockPos, face int32) protocol.BlockPos {
+	tp := sup
+	switch face {
+	case 0:
+		tp[1]--
+	case 1:
+		tp[1]++
+	case 2:
+		tp[2]--
+	case 3:
+		tp[2]++
+	case 4:
+		tp[0]--
+	case 5:
+		tp[0]++
+	}
+	return tp
+}
+
+func driveTunnel3x3(m *Manager, ctx *fakeCtx, w *World, blocks map[protocol.BlockPos]string, startTick uint64, steps int) (broken, placed []protocol.BlockPos) {
+	pos := w.Self.Pos
+	yaw := w.Self.Yaw
+	sentIdx := len(ctx.toServer)
+	for i := 0; i < steps; i++ {
+		tick := startTick + uint64(i)
+		m.mu.Lock()
+		for _, mod := range m.modules {
+			if mod.Enabled() {
+				_ = mod.OnTick(m.ctx, w)
+			}
+		}
+		m.mu.Unlock()
+
+		in := authInput(pos, tick)
+		in.Yaw = yaw
+		outPK, drop := m.HandleClient(in)
+		if !drop && outPK != nil {
+			out := outPK.(*packet.PlayerAuthInput)
+			pos = out.Position
+			if acts, ok := out.BlockActions.Value(); ok {
+				for _, a := range acts {
+					if a.Action == protocol.PlayerActionPredictDestroyBlock {
+						blocks[a.BlockPos] = "minecraft:air"
+						broken = append(broken, a.BlockPos)
+					}
+				}
+			}
+		}
+		for ; sentIdx < len(ctx.toServer); sentIdx++ {
+			tx, ok := ctx.toServer[sentIdx].(*packet.InventoryTransaction)
+			if !ok {
+				continue
+			}
+			use, ok := tx.TransactionData.(*protocol.UseItemTransactionData)
+			if !ok || use.ActionType != protocol.UseItemActionClickBlock {
+				continue
+			}
+			tp := placedPosForFace(use.BlockPosition, use.BlockFace)
+			slot := int(use.HotBarSlot)
+			itName := w.ItemName(use.HeldItem)
+			if itName == "" && slot >= 0 && slot < len(w.Inventory) {
+				itName = w.ItemName(w.Inventory[slot])
+			}
+			if itName != "" {
+				blocks[tp] = itName
+				placed = append(placed, tp)
+				if slot >= 0 && slot < len(w.Inventory) && w.Inventory[slot].Stack.Count > 0 {
+					w.Inventory[slot].Stack.Count--
+					if w.Inventory[slot].Stack.Count == 0 {
+						w.Inventory[slot] = protocol.ItemInstance{}
+					}
+				}
+			}
+		}
+
+		m.mu.Lock()
+		at := m.byID["autotunnel"].(*AutoTunnel)
+		done := !at.Enabled() && at.state == tunnelStateHalted
+		m.mu.Unlock()
+		if done && i > 0 {
+			break
+		}
+	}
+	return broken, placed
+}
+
+func TestAutoTunnel3x3EndToEndIntegration(t *testing.T) {
+	t.Run("auto_walk_through_lava_lake_without_false_retreat", func(t *testing.T) {
+		w, blocks := netherTunnelWorld(-3, 8, 60, 70, -4, 4)
+		// Clear standing 3x3 slice x=0 and make x=1..4 a solid lava pool inside the tunnel + surroundings.
+		for y := int32(64); y <= 66; y++ {
+			for z := int32(-1); z <= 1; z++ {
+				blocks[protocol.BlockPos{0, y, z}] = "minecraft:air"
+			}
+		}
+		for x := int32(1); x <= 4; x++ {
+			for y := int32(63); y <= 67; y++ {
+				for z := int32(-2); z <= 2; z++ {
+					blocks[protocol.BlockPos{x, y, z}] = "minecraft:lava"
+				}
+			}
+		}
+		w.Inventory[1] = item(4, 64)
+		w.Inventory[2] = item(4, 64)
+		w.Inventory[3] = item(4, 64)
+		ctx := &fakeCtx{}
+		at := NewAutoTunnel()
+		m := NewManager(ctx, w, "", []Module{at})
+		_ = m.Set("autotunnel", "avoid_mobs", "off")
+		if _, err := m.Command(".autotunnel start 3x3 east 3"); err != nil {
+			t.Fatal(err)
+		}
+		driveTunnel3x3(m, ctx, w, blocks, 1, 220)
+		if at.Enabled() || at.haltReason != "completed 3-block 3x3 tunnel" {
+			t.Fatalf("unexpected end state: enabled=%v reason=%q note=%q", at.Enabled(), at.haltReason, at.statusNote)
+		}
+		// Verify slices 1..3 have air interior and solid enclosed floor/walls/ceiling.
+		for x := int32(1); x <= 3; x++ {
+			for z := int32(-1); z <= 1; z++ {
+				if got := blocks[protocol.BlockPos{x, 63, z}]; got != "minecraft:netherrack" {
+					t.Fatalf("floor (%d,63,%d) = %q, want netherrack", x, z, got)
+				}
+				if got := blocks[protocol.BlockPos{x, 67, z}]; got != "minecraft:netherrack" {
+					t.Fatalf("ceiling (%d,67,%d) = %q, want netherrack", x, z, got)
+				}
+				for y := int32(64); y <= 66; y++ {
+					if got := blocks[protocol.BlockPos{x, y, z}]; got != "minecraft:air" {
+						t.Fatalf("interior (%d,%d,%d) = %q, want air", x, y, z, got)
+					}
+				}
+			}
+			for y := int32(64); y <= 66; y++ {
+				for _, z := range []int32{-2, 2} {
+					if got := blocks[protocol.BlockPos{x, y, z}]; got != "minecraft:netherrack" {
+						t.Fatalf("wall (%d,%d,%d) = %q, want netherrack", x, y, z, got)
+					}
+				}
+			}
+		}
+	})
+
+	t.Run("auto_walk_sprint_jump_and_diagonal_ne", func(t *testing.T) {
+		w, blocks := netherTunnelWorld(-6, 8, 60, 70, -8, 6)
+		// Open air cavern around NE diagonal.
+		for x := int32(-5); x <= 7; x++ {
+			for z := int32(-7); z <= 5; z++ {
+				for y := int32(63); y <= 68; y++ {
+					blocks[protocol.BlockPos{x, y, z}] = "minecraft:air"
+				}
+			}
+		}
+		blocks[protocol.BlockPos{0, 63, 0}] = "minecraft:netherrack"
+		w.Inventory[1] = item(4, 64)
+		w.Inventory[2] = item(4, 64)
+		w.Inventory[3] = item(4, 64)
+		w.Inventory[4] = item(4, 64)
+		ctx := &fakeCtx{}
+		at := NewAutoTunnel()
+		m := NewManager(ctx, w, "", []Module{at})
+		_ = m.Set("autotunnel", "avoid_mobs", "off")
+		_ = m.Set("autotunnel", "place_per_tick", "6")
+		if _, err := m.Command(".autotunnel start 3x3 auto sprint_jump ne 3"); err != nil {
+			t.Fatal(err)
+		}
+		driveTunnel3x3(m, ctx, w, blocks, 1, 220)
+		if at.Enabled() || at.haltReason != "completed 3-block 3x3 tunnel" {
+			t.Fatalf("diagonal 3x3 failed: enabled=%v reason=%q", at.Enabled(), at.haltReason)
+		}
+		// Verify trail recorded 4-connected orthogonal steps for diagonal move.
+		for i := 1; i < len(at.trail); i++ {
+			d := abs32(at.trail[i].X-at.trail[i-1].X) + abs32(at.trail[i].Z-at.trail[i-1].Z)
+			if d != 1 || at.trail[i].Y != at.trail[i-1].Y {
+				t.Fatalf("trail[%d->%d] not 4-connected: %v -> %v", i-1, i, at.trail[i-1], at.trail[i])
+			}
+		}
+	})
+
+	t.Run("manual_walk_never_engages_puppet_or_rewrites_player_pose", func(t *testing.T) {
+		w, blocks := netherTunnelWorld(-3, 8, 60, 70, -4, 4)
+		for x := int32(-2); x <= 6; x++ {
+			for z := int32(-3); z <= 3; z++ {
+				for y := int32(63); y <= 67; y++ {
+					blocks[protocol.BlockPos{x, y, z}] = "minecraft:air"
+				}
+			}
+		}
+		blocks[protocol.BlockPos{0, 63, 0}] = "minecraft:netherrack"
+		w.Inventory[1] = item(4, 64)
+		w.Inventory[2] = item(4, 64)
+		ctx := &fakeCtx{}
+		at := NewAutoTunnel()
+		m := NewManager(ctx, w, "", []Module{at})
+		_ = m.Set("autotunnel", "build_walls", "false")
+		_ = m.Set("autotunnel", "build_ceiling", "false")
+		_ = m.Set("autotunnel", "build_corners", "false")
+		_ = m.Set("autotunnel", "dig_interior", "false")
+		if _, err := m.Command(".autotunnel start 3x3 manual sprint follow 0"); err != nil {
+			t.Fatal(err)
+		}
+		pos := w.Self.Pos
+		for i := 0; i < 15; i++ {
+			in := authInput(pos, uint64(i+1))
+			in.Yaw = -90 // east
+			outPK, drop := m.HandleClient(in)
+			if drop {
+				t.Fatal("manual walk dropped player packet")
+			}
+			out := outPK.(*packet.PlayerAuthInput)
+			if out.Position != pos || out.Yaw != -90 {
+				t.Fatalf("manual walk rewrote pose/yaw: got (%v, %v), want (%v, -90)", out.Position, out.Yaw, pos)
+			}
+			if at.pup != nil && at.pup.engaged {
+				t.Fatal("manual walk must never engage puppet")
+			}
+		}
+		for _, txPK := range ctx.toServer {
+			if tx, ok := txPK.(*packet.InventoryTransaction); ok {
+				if use, ok := tx.TransactionData.(*protocol.UseItemTransactionData); ok && use.ActionType == protocol.UseItemActionClickBlock {
+					tp := placedPosForFace(use.BlockPosition, use.BlockFace)
+					blocks[tp] = "minecraft:netherrack"
+				}
+			}
+		}
+		if blocks[protocol.BlockPos{1, 63, 0}] != "minecraft:netherrack" {
+			t.Fatalf("expected manual follow mode to bridge floor ahead at (1,63,0), got %q", blocks[protocol.BlockPos{1, 63, 0}])
+		}
+	})
+}

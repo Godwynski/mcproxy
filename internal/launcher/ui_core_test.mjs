@@ -327,7 +327,7 @@ test("autotunnel command suggestions, subcommands, and palette validation", () =
   const subSug = core.suggest(".autotunnel ", hacks);
   assert.deepEqual(
     norm(subSug.map((s) => s.label)),
-    [".autotunnel start", ".autotunnel home", ".autotunnel drop", ".autotunnel stop", ".autotunnel status"]
+    [".autotunnel start", ".autotunnel to", ".autotunnel block", ".autotunnel home", ".autotunnel drop", ".autotunnel stop", ".autotunnel status"]
   );
 
   const filteredSub = core.suggest(".autotunnel st", hacks);
@@ -647,6 +647,10 @@ test("unreadCount, gotoCommand and cornerCommand", () => {
   assert.equal(core.cornerCommand("area1", 1, 2, 3), ".miner area pos1 1 2 3");
   assert.equal(core.cornerCommand("place2", -4.5, 70, 9), ".place pos2 -5 70 9");
   assert.equal(core.cornerCommand("build", 1, 2, 3), "", "AutoBuild anchors are set through the form");
+  assert.equal(core.cornerCommand("tunnel3x3", 1, 2, 3), "", "3x3 target coords are filled into the form");
+  assert.equal(core.tunnel3x3ToCommand(10, "", -20), ".autotunnel to 10 -20");
+  assert.equal(core.tunnel3x3ToCommand(10.7, 65.2, -20.1), ".autotunnel to 10 65 -21");
+  assert.equal(core.tunnel3x3ToCommand("", 65, -20), "");
   assert.equal(core.cornerCommand("area1", 1, "", 3), "");
   assert.equal(core.cornerCommand("nope", 1, 2, 3), "");
 });
@@ -710,6 +714,15 @@ test("jobStartCommand repeats each job's last settings", () => {
   assert.equal(core.jobStartCommand("area", hacks), ".miner area start side");
   assert.equal(core.jobStartCommand("place", hacks), ".place start hollow");
   assert.equal(core.jobStartCommand("tunnel", hacks), ".autotunnel start debris 40", "debris mode has no direction");
+  assert.equal(
+    core.jobStartCommand("tunnel3x3", [{ hack_id: "autotunnel", settings: { mode: "3x3", direction: "ne", length: "120" } }]),
+    ".autotunnel start 3x3 ne 120"
+  );
+  assert.equal(
+    core.jobStartCommand("tunnel3x3", [{ hack_id: "autotunnel", settings: { mode: "regular" } }]),
+    ".autotunnel start 3x3 facing 0"
+  );
+  assert.equal(core.jobStartCommand("tunnel", [{ hack_id: "autotunnel", settings: { mode: "3x3" } }]), ".autotunnel start regular facing 0");
   assert.equal(core.jobStartCommand("tunnel", []), ".autotunnel start regular facing 0", "defaults without settings");
   assert.equal(core.jobStartCommand("miner", null), ".miner start");
   assert.equal(core.jobStartCommand("move", hacks), "", "Move has no one-click start");
@@ -722,6 +735,8 @@ test("jobLogMatch routes proxy messages to the right job log", () => {
   assert.ok(!core.jobLogMatch("miner", "Area corner 1: 1 2 3"));
   assert.ok(core.jobLogMatch("place", "Place corner 1: 0 64 0"));
   assert.ok(core.jobLogMatch("tunnel", "AutoTunnel: stopped (pickaxe worn)"));
+  assert.ok(!core.jobLogMatch("tunnel", "AutoTunnel (3×3): reached target (10, 20) (5 blocks)"));
+  assert.ok(core.jobLogMatch("tunnel3x3", "AutoTunnel (3×3): reached target (10, 20) (5 blocks)"));
   assert.ok(core.jobLogMatch("cut", "Packet cut armed"));
   assert.ok(!core.jobLogMatch("cut", "TreeChop: cutting oak"), "word boundary: 'cutting' is not packet cut");
   assert.ok(!core.jobLogMatch("build", "anything"), "AutoBuild keeps its own activity list");
@@ -754,4 +769,32 @@ test("canvasPixels follows the pane, within limits, and ignores a hidden canvas"
   assert.equal(core.canvasPixels(5000), 640);
   assert.equal(core.canvasPixels(0), 0);
   assert.equal(core.canvasPixels(undefined), 0);
+});
+
+test("eflyCommand needs whole X and Z", () => {
+  assert.equal(core.eflyCommand("1200", "-340"), ".efly 1200 -340");
+  assert.equal(core.eflyCommand(10.7, -5.2), ".efly 10 -6");
+  assert.equal(core.eflyCommand("", 3), "", "X is required");
+  assert.equal(core.eflyCommand(3, "abc"), "", "Z must be a number");
+});
+
+test("groupControls keeps the order and starts a group at each new section", () => {
+  const c = (id, group) => ({ id, group });
+  assert.deepEqual(norm(core.groupControls([c("a"), c("b", "Rockets"), c("c", "Rockets"), c("d", "Safety")]).map((g) => [g.group, g.controls.map((x) => x.id)])),
+    [["", ["a"]], ["Rockets", ["b", "c"]], ["Safety", ["d"]]]);
+  assert.deepEqual(norm(core.groupControls([c("x"), c("y")])).map((g) => g.group), [""], "a module without sections is one plain list");
+  assert.deepEqual(norm(core.groupControls(undefined)), []);
+});
+
+test("Elytra is a switch in Modules, and its flights are a job with their own panel and log", () => {
+  assert.equal(core.moduleKind({ hack_id: "elytra" }), "switch", "its settings stay in Modules");
+  const job = core.jobById("elytra");
+  assert.ok(job?.panel && job.stop === ".efly stop" && job.icon === "elytra");
+  assert.equal(core.jobStatus("elytra", { elytra: "Cruising to 600 0, 420 blocks left" }), "Cruising to 600 0, 420 blocks left");
+  assert.equal(core.jobStartCommand("elytra", []), "", "a flight needs a target first");
+  assert.ok(core.jobLogMatch("elytra", "Elytra: landed at 598 0 (1 rocket used)."));
+  assert.ok(core.jobLogMatch("elytra", "> .efly 600 0"));
+  assert.ok(!core.jobLogMatch("elytra", "VoidRescue: falling into the void at Y=-50, opening elytra and boosting up."), "VoidRescue keeps out of the flight log");
+  const nav = core.helpSections(core.COMMANDS).find((s) => s.title === "Navigation");
+  assert.ok(nav.items.some((x) => x.cmd === ".efly"), ".efly is listed in Help under Navigation");
 });

@@ -112,7 +112,9 @@
     line("area-line", s.area, "No area selected. Choose one below.");
     line("place-line", s.placer, "No area selected. Choose one below.");
     line("tunnel-line", s.tunnel, "");
+    line("tunnel3x3-line", s.tunnel3x3, "");
     line("move-line", s.moving, "");
+    line("elytra-line", s.elytra, "");
     line("cut-line", s.cut, "");
   });
 
@@ -131,7 +133,8 @@
   // ---------- Advanced: every module setting lives in its job panel ----------
   function renderSettings() {
     const j = jobById(current);
-    const box = j?.module && document.querySelector(`.job-settings[data-settings-for="${j.module}"]`);
+    const panel = panels.get(current);
+    const box = j?.module && (panel || document).querySelector(`.job-settings[data-settings-for="${j.module}"]`);
     if (!box || !box.closest("details")?.open) return;
     window.renderModuleSettings?.(j.module, box);
   }
@@ -145,7 +148,7 @@
   }
   function syncCheck(id, value) {
     const n = byId(id);
-    if (n && value !== undefined && document.activeElement !== n) n.checked = value === "true";
+    if (n && value !== undefined && document.activeElement !== n) n.checked = value === true || value === "true";
   }
   onModules((data) => {
     const hacks = (data.items || []).filter((m) => m.hack_id);
@@ -160,6 +163,19 @@
     if (t.length !== undefined && document.activeElement !== byId("tunnel-len")) byId("tunnel-len").value = t.length === "0" ? "" : t.length;
     syncCheck("tunnel-quit", t.quit_on_stop);
     syncSelect("tunnel-food", t.food_reserve);
+    syncSelect("t3-dir", t.direction);
+    if (t.length !== undefined && document.activeElement !== byId("t3-len")) byId("t3-len").value = t.length === "0" ? "" : t.length;
+    syncSelect("t3-walk", t.walk_mode);
+    syncSelect("t3-pace", t.pace);
+    syncSelect("t3-slope", t.slope);
+    syncCheck("t3-dig", t.dig_interior);
+    syncCheck("t3-floor", t.build_floor);
+    syncCheck("t3-walls", t.build_walls);
+    syncCheck("t3-ceiling", t.build_ceiling);
+    syncCheck("t3-lava", t.clear_lava);
+    syncCheck("t3-mend", t.mend_pick);
+    syncCheck("t3-quit", t.quit_on_stop);
+    syncSelect("t3-food", t.food_reserve);
     syncSelect("place-mode", set("autoplacer").mode);
   });
 
@@ -179,13 +195,55 @@
   byId("place-start").addEventListener("click", () => runCommand(".place start " + (byId("place-mode").value || "bottom")));
   // One button per job: Ancient Debris goes to the nearest safe debris anywhere (no direction), a
   // regular tunnel digs straight the chosen way. Each start also remembers its mode for the job chip.
-  const tunnelLen = () => Math.max(0, Math.floor(Number(byId("tunnel-len").value) || 0));
+  const tunnelLen = (id = "tunnel-len") => Math.max(0, Math.floor(Number(byId(id).value) || 0));
   byId("tunnel-debris-start").addEventListener("click", () => runCommand(`.autotunnel start debris ${tunnelLen()}`));
   byId("tunnel-start").addEventListener("click", () => runCommand(`.autotunnel start regular ${byId("tunnel-dir").value || "facing"} ${tunnelLen()}`));
   byId("tunnel-dir").addEventListener("change", (e) => runCommand(".set autotunnel direction " + e.target.value));
-  byId("tunnel-quit").addEventListener("change", (e) => runCommand(".set autotunnel quit_on_stop " + (e.target.checked ? "on" : "off")));
+  byId("tunnel-quit").addEventListener("change", (e) => runCommand(`.set autotunnel quit_on_stop ${e.target.checked ? "on" : "off"}`));
   byId("tunnel-food").addEventListener("change", (e) => {
     const v = clampInt("tunnel-food", 0, 64, 0);
+    e.target.value = String(v);
+    runCommand(".set autotunnel food_reserve " + v);
+  });
+
+  byId("tunnel3x3-start").addEventListener("click", () => runCommand(`.autotunnel start 3x3 ${byId("t3-dir").value || "facing"} ${tunnelLen("t3-len")}`));
+  byId("t3-to-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const cmd = tunnel3x3ToCommand(byId("t3-x").value.trim(), byId("t3-y").value.trim(), byId("t3-z").value.trim());
+    if (!cmd) { toast("Enter X and Z target coordinates.", { error: true }); return; }
+    runCommand(cmd);
+  });
+  byId("t3-here").addEventListener("click", () => {
+    const s = window.liveState();
+    if (!s) { toast("Waiting for your position: join a game first.", { error: true }); return; }
+    byId("t3-x").value = Math.floor(s.x);
+    byId("t3-y").value = Math.floor(s.y + 0.001);
+    byId("t3-z").value = Math.floor(s.z);
+  });
+  window.setTunnel3x3Target = (x, y, z) => {
+    byId("t3-x").value = String(Math.floor(Number(x) || 0));
+    byId("t3-y").value = y === "" || y === null || y === undefined ? "" : String(Math.floor(Number(y) || 0));
+    byId("t3-z").value = String(Math.floor(Number(z) || 0));
+    showJob("tunnel3x3");
+    toast("Target set. Press Tunnel to when ready.");
+  };
+  byId("t3-dir").addEventListener("change", (e) => runCommand(".set autotunnel direction " + e.target.value));
+  byId("t3-walk").addEventListener("change", (e) => runCommand(".set autotunnel walk_mode " + e.target.value));
+  byId("t3-pace").addEventListener("change", (e) => runCommand(".set autotunnel pace " + e.target.value));
+  byId("t3-slope").addEventListener("change", (e) => runCommand(".set autotunnel slope " + e.target.value));
+  for (const [id, key] of [
+    ["t3-dig", "dig_interior"],
+    ["t3-floor", "build_floor"],
+    ["t3-walls", "build_walls"],
+    ["t3-ceiling", "build_ceiling"],
+    ["t3-lava", "clear_lava"],
+    ["t3-mend", "mend_pick"],
+    ["t3-quit", "quit_on_stop"],
+  ]) {
+    byId(id).addEventListener("change", (e) => runCommand(`.set autotunnel ${key} ${e.target.checked ? "on" : "off"}`));
+  }
+  byId("t3-food").addEventListener("change", (e) => {
+    const v = clampInt("t3-food", 0, 64, 0);
     e.target.value = String(v);
     runCommand(".set autotunnel food_reserve " + v);
   });
@@ -206,6 +264,11 @@
     byId("goto-y").value = Math.floor(s.y + 0.001);
     byId("goto-z").value = Math.floor(s.z);
   });
+  byId("efly-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    window.flyTo(byId("efly-x").value.trim(), byId("efly-z").value.trim());
+  });
+  byId("efly-settings").addEventListener("click", () => window.focusModule?.("elytra"));
   byId("job-move").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-nudge]");
     if (b) runCommand(`.nudge ${b.dataset.nudge} ${clampInt("nudge-blocks", 1, 64, 1)}`);

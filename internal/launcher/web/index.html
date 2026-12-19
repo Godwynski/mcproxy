@@ -320,6 +320,46 @@
             </details>
             <ol class="feed job-log" data-log="tunnel" aria-label="Ancient Debris / Tunnel log"></ol>
           </section>
+          <section id="job-tunnel3x3" class="job-panel" data-job="tunnel3x3" aria-labelledby="job-tunnel3x3-h" hidden>
+            <header class="job-head"><h2 id="job-tunnel3x3-h">3×3 Tunnel</h2><span id="tunnel3x3-line" class="task-state" role="status"></span></header>
+            <div class="job-go">
+              <button id="tunnel3x3-start" class="btn primary big when-idle" type="button" title="Dig and enclose a 3×3 Nether tunnel (clears lava and builds surroundings in open space)">Dig 3×3 tunnel</button>
+              <button class="btn danger big when-running" type="button" data-cmd=".autotunnel stop">Stop 3×3 tunnel</button>
+            </div>
+            <form id="t3-to-form" class="job-sec" autocomplete="off"><span class="lbl">Target Coords</span>
+              <label class="fl">X <input id="t3-x" class="num sm" type="number" placeholder="0" required></label>
+              <label class="fl">Y <input id="t3-y" class="num sm" type="number" min="-64" max="320" placeholder="flat" title="Optional target Y for automatic 3×3 stairs; leave blank to stay flat"></label>
+              <label class="fl">Z <input id="t3-z" class="num sm" type="number" placeholder="0" required></label>
+              <button class="btn primary" type="submit">Tunnel to</button>
+              <button id="t3-here" class="btn sm" type="button">Here</button>
+            </form>
+            <div class="job-sec"><span class="lbl">Direction</span>
+              <label class="fl">Blocks <input id="t3-len" class="num sm" type="number" min="1" max="10000" placeholder="any" title="Tunnel length when starting by direction. Leave empty for endless."></label>
+              <label class="fl" title="Cardinal, diagonal, or follow-walk 3×3 tunnel heading">Heading <select id="t3-dir" class="sel sm">
+                <option value="facing">Facing</option><option value="facing8">Facing (8-way)</option><option value="north">North</option><option value="south">South</option><option value="east">East</option><option value="west">West</option><option value="ne">Northeast</option><option value="nw">Northwest</option><option value="se">Southeast</option><option value="sw">Southwest</option><option value="follow">Follow walk (manual)</option>
+              </select></label>
+              <label class="fl" title="Auto walk steers for you; Walk myself lets you steer and keeps the 3×3 envelope around you">Walk <select id="t3-walk" class="sel sm"><option value="auto">Auto walk</option><option value="manual">Walk myself</option></select></label>
+              <label class="fl" title="Movement speed when auto-walking a 3×3 tunnel">Pace <select id="t3-pace" class="sel sm"><option value="walk">Walk</option><option value="sprint">Sprint</option><option value="sprint_jump">Sprint + Jump</option></select></label>
+              <label class="fl" title="Flat corridor or 3×3 staircase up/down">Slope <select id="t3-slope" class="sel sm"><option value="flat">Flat</option><option value="up">Stairs up</option><option value="down">Stairs down</option></select></label>
+            </div>
+            <div class="job-sec"><span class="lbl">Build &amp; Repair</span>
+              <label class="fl" title="Dig the 3×3 interior ahead"><input id="t3-dig" type="checkbox" checked> Dig</label>
+              <label class="fl" title="Build the 3×3 floor in open space"><input id="t3-floor" type="checkbox" checked> Floor</label>
+              <label class="fl" title="Build the 3×3 walls in open space"><input id="t3-walls" type="checkbox" checked> Walls</label>
+              <label class="fl" title="Build the 3×3 ceiling in open space"><input id="t3-ceiling" type="checkbox" checked> Ceiling</label>
+              <label class="fl" title="Clear lava inside or bordering the 3×3 tunnel"><input id="t3-lava" type="checkbox" checked> Clear lava</label>
+              <label class="fl" title="Mine adjacent quartz/gold ore in side walls when holding a damaged Mending pickaxe"><input id="t3-mend" type="checkbox" checked> Auto-mend Pick</label>
+            </div>
+            <div class="job-sec"><span class="lbl">Safety</span>
+              <label class="fl" title="Stop and quit when edible food drops to this count (0 disables)">Keep food <input id="t3-food" class="num sm" type="number" min="0" max="64" value="2"></label>
+              <label class="fl" title="Leave the game whenever the 3×3 tunnel stops"><input id="t3-quit" type="checkbox"> Leave the game when it stops</label>
+              <button class="btn sm" type="button" data-cmd=".autotunnel drop junk" title="Throw Nether junk out right now.">Drop junk now</button>
+            </div>
+            <details class="fold job-adv"><summary>All settings</summary>
+              <div class="job-settings" data-settings-for="autotunnel"><p class="muted small">Start proxy.exe to load these settings.</p></div>
+            </details>
+            <ol class="feed job-log" data-log="tunnel3x3" aria-label="3×3 Tunnel log"></ol>
+          </section>
           <section id="job-surface" class="job-panel" data-job="surface" aria-labelledby="job-surface-h" hidden>
             <header class="job-head"><h2 id="job-surface-h">Surface</h2><span id="surface-line" class="task-state" role="status"></span></header>
             <div class="job-sec"><span class="lbl">Height</span>
@@ -563,6 +603,24 @@
             </div>
             <ol class="feed job-log" data-log="move" aria-label="Move log"></ol>
           </section>
+          <section id="job-elytra" class="job-panel" data-job="elytra" aria-labelledby="job-elytra-h" hidden>
+            <header class="job-head"><h2 id="job-elytra-h">Elytra flight</h2><span id="elytra-line" class="task-state" role="status"></span></header>
+            <form id="efly-form" class="job-sec"><span class="lbl"><b>1</b> Where</span>
+              <label class="fl">X <input id="efly-x" class="num sm" type="number" step="1" required></label>
+              <label class="fl">Z <input id="efly-z" class="num sm" type="number" step="1" required></label>
+              <button class="btn sm" type="button" data-pick-map="fly" title="Open the Map, click a spot or a waypoint, then choose Fly here">Pick on map</button>
+            </form>
+            <div class="job-sec job-go"><span class="lbl"><b>2</b> Fly</span>
+              <button class="btn primary big when-idle" type="submit" form="efly-form">Fly there</button>
+              <button class="btn danger big when-running" type="button" data-cmd=".efly stop" title="The autopilot lets go; you keep gliding">Stop</button>
+              <button class="btn when-idle" type="button" data-cmd=".efly up" title="Jump, open the elytra and climb about 20 blocks on rockets, then you steer">Just take off</button>
+            </div>
+            <div class="job-sec"><span class="lbl">Settings</span>
+              <p class="muted small">Needs an elytra (worn or in your inventory) and firework rockets; Overworld and End only. It climbs to the cruise height, keeps speed with rockets, flies over hills and lands by itself. It steers on the server, so your screen jumps a little while it flies.</p>
+              <button id="efly-settings" class="btn sm" type="button" title="Cruise height, rocket limit, and the speed, angle and wall warnings shown while you fly yourself">Elytra settings</button>
+            </div>
+            <ol class="feed job-log" data-log="elytra" aria-label="Elytra flight log"></ol>
+          </section>
           <section id="job-macros" class="job-panel" data-job="macros" aria-labelledby="macros-h" hidden>
             <header class="job-head"><h2 id="macros-h">Macros</h2><span id="macros-line" class="task-state" role="status"></span>
               <button id="reload-btn" class="btn sm" type="button">Reload</button><button id="stop-all-btn" class="btn sm danger when-running" type="button">Stop all</button></header>
@@ -669,6 +727,7 @@
             <span id="place-icon"></span>
             <h3 id="place-name"></h3>
             <button id="place-go" class="btn sm" type="button">Walk there</button>
+            <button id="place-fly" class="btn sm" type="button">Fly there</button>
             <button id="place-close" class="ib ic-x" type="button" aria-label="Close waypoint" title="Close (Esc)"></button>
           </header>
           <div class="tray-body">
@@ -691,6 +750,7 @@
             <span id="spot-icon"></span>
             <h3 id="spot-h">New waypoint</h3>
             <button id="spot-go" class="btn sm" type="button" title="Walk here with packet movement">Walk here</button>
+            <button id="spot-fly" class="btn sm" type="button" title="Fly here with the elytra autopilot">Fly here</button>
             <button id="spot-close" class="ib ic-x" type="button" aria-label="Close new waypoint" title="Close (Esc)"></button>
           </header>
           <form id="spot-form" class="tray-body spot-form">

@@ -7,7 +7,7 @@ Local man-in-the-middle proxy for Minecraft Bedrock Edition 1.26.70 (protocol 22
 | Path | What it holds |
 |---|---|
 | `map/` | **System map** — start at [map/AGENTS.md](map/AGENTS.md) for architecture, object cards, processes, and change-impact |
-| `cmd/` | Executables: `proxy` (main binary), `mumu-relay` (Android UDP relay), plus diagnostic tools (`realms`, `minerbench`, `elytrabench`, `placebench`) |
+| `cmd/` | Executables: `proxy` (main binary), `mumu-relay` (Android UDP relay), plus diagnostic tools (`realms`, `minerbench`, `elytrabench`, `placebench`, `probebench`) |
 | `internal/` | All Go packages (`proxy`, `hack`, `launcher`, `xray`, `miner`, `mcstructure`, `nav`, `worldmap`, `config`, `auth`, `keybind`, `macro`, `social`, `supervise`, `udprelay`, `fsutil`, `logging`, `version`) |
 | `scripts/` | Ops scripts (`start.ps1`, `stop.ps1`, `install-startup.ps1`, `firewall-setup.ps1`), BDS/miner harnesses, `check.py` workspace rules, `emulator/` |
 | `docs/` | [CONVENTIONS.md](docs/CONVENTIONS.md) (workspace rules), `plans/`, `rd/` (research), `archive/` — notes, not the source of truth |

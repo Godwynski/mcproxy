@@ -31,7 +31,7 @@ func (s *StringSetting) Set(v string) error {
 // textSetting adds a StringSetting to Base without modifying module.go.
 func (b *Base) textSetting(id, name, def string) *StringSetting {
 	s := &StringSetting{id: id, name: name, Value: def}
-	b.settings = append(b.settings, s)
+	b.add(s)
 	return s
 }
 

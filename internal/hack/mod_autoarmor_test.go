@@ -164,6 +164,13 @@ func TestAutoArmorKeepsElytra(t *testing.T) {
 		t.Fatalf("elytra must be kept")
 	}
 	m.keepElytra.Value = false
+	w.Self.Gliding = true
+	m.ticks = 0
+	_ = m.OnTick(ctx, w)
+	if len(ctx.toServer) != 0 {
+		t.Fatalf("the elytra must stay on mid-glide even with keepelytra off")
+	}
+	w.Self.Gliding = false
 	m.ticks = 0
 	_ = m.OnTick(ctx, w)
 	if len(sentTo[*packet.ItemStackRequest](ctx.toServer)) != 1 {

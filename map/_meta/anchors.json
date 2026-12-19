@@ -1,6 +1,6 @@
 {
  "objects/modules/autobuilder.md": {
-  "card": "a0541e6e2d98e252",
+  "card": "d7ca0f88498b43de",
   "cites": {
    "internal/hack/mod_autobuilder.go:22-81": "5b7cc8acdacbcdc0",
    "internal/hack/mod_autobuilder.go:262-274": "f425d39dd7021c10",
@@ -11,7 +11,7 @@
    "internal/mcstructure/placement.go:7": "919bfe2cd9aa5b93",
    "internal/mcstructure/upgrade.go:57-112": "331bf989ba7fcc62",
    "internal/proxy/autobuild.go:17-60": "0990f0fd902464ed",
-   "internal/proxy/relay.go:818": "440d883cf36c842b"
+   "internal/proxy/relay.go:819": "440d883cf36c842b"
   },
   "verified_date": "2026-12-14"
  },
@@ -29,27 +29,27 @@
   "verified_date": "2026-12-17"
  },
  "objects/modules/hack-manager.md": {
-  "card": "46ee1d78c98aa5fd",
+  "card": "c7d1f2f44a8fa031",
   "cites": {
    "internal/hack/manager.go:25-45": "8a7699946119b9e3",
    "internal/hack/manager.go:307-465": "d420d826953e0957",
-   "internal/hack/manager.go:530": "3e4a99e01f5719b2",
-   "internal/hack/manager.go:696": "67256f0b75f00c96",
+   "internal/hack/manager.go:534": "97e23716d5b43e77",
+   "internal/hack/manager.go:701": "915b754756477346",
    "internal/hack/manager.go:79-120": "857cc2db43bfdb88",
-   "internal/hack/module.go:18-99": "dad22831f69c90d1",
+   "internal/hack/module.go:18-147": "b488bb6b442666d0",
    "internal/hack/presets.go:201-234": "45a3838303ffe91c",
-   "internal/hack/world.go:155-192": "7199f498eb83a7b3"
+   "internal/hack/world.go:159-196": "7199f498eb83a7b3"
   },
-  "verified_date": "2026-12-16"
+  "verified_date": "2026-12-18"
  },
  "objects/modules/hack-world.md": {
-  "card": "0897843e979c55e6",
+  "card": "4e4337f46b941437",
   "cites": {
    "internal/hack/world.go:17-35": "3f151665d4cd9cf3",
-   "internal/hack/world.go:282": "7723bb68c0ff9972",
-   "internal/hack/world.go:83-144": "54c9ba1517a0c5b3"
+   "internal/hack/world.go:286": "7723bb68c0ff9972",
+   "internal/hack/world.go:84-156": "4b17928c0bf9e331"
   },
-  "verified_date": "2026-12-16"
+  "verified_date": "2026-12-18"
  },
  "objects/modules/input-automation.md": {
   "card": "e23989333a1a9370",
@@ -137,21 +137,22 @@
   "verified_date": "2026-12-06"
  },
  "objects/surfaces/repo-leftovers.md": {
-  "card": "43ba1186ecdca83c",
+  "card": "ec1eddd5ae2798b6",
   "cites": {
-   "cmd/elytrabench/main.go:1-10": "7a9129827d842713",
+   "cmd/elytrabench/main.go:1-10": "b49abf022b257b85",
    "cmd/minerbench/main.go:1-10": "330a16f6ed48babc",
    "cmd/placebench/main.go:1-8": "321a8d9a97969134",
+   "cmd/probebench/main.go:1-15": "15d6f5728edf8449",
    "cmd/realms/main.go:1-33": "b8838f6e2e7ed6d1",
    "internal/launcher/server.go:349-350": "e6beee500aa50529"
   },
-  "verified_date": "2026-12-16"
+  "verified_date": "2026-12-18"
  },
  "objects/surfaces/world-launcher.md": {
-  "card": "d36138d40c33b797",
+  "card": "2cb390b2e48ad348",
   "cites": {
    "cmd/proxy/main.go:210-258": "b1d7e70b03b9468c",
-   "internal/hack/livestate.go:10-40": "39fd1cf611143e8d",
+   "internal/hack/livestate.go:10-42": "5dda50238c2cc28c",
    "internal/launcher/autobuild_api.go:25-31": "2eaace31acf60c67",
    "internal/launcher/health.go:13-53": "9e40830bd6ef3d06",
    "internal/launcher/health.go:28-53": "bdd06d0ada2bd33b",
@@ -160,7 +161,7 @@
    "internal/launcher/server.go:30-73": "bb62a86888bb69bc",
    "internal/launcher/server.go:614-622": "4e2caa76d78ed36b"
   },
-  "verified_date": "2026-12-18"
+  "verified_date": "2026-12-19"
  },
  "objects/world-view/navigation.md": {
   "card": "f76b18fb3941fc97",
@@ -206,7 +207,7 @@
   "verified_date": "2026-12-07"
  },
  "processes/autobuild-workflow.md": {
-  "card": "f3b0124c91dc7368",
+  "card": "a45183a624d02427",
   "cites": {
    "internal/hack/mod_autobuilder.go:22-81": "5b7cc8acdacbcdc0",
    "internal/hack/mod_autobuilder.go:262-274": "f425d39dd7021c10",
@@ -221,7 +222,7 @@
    "internal/proxy/autobuild.go:17-34": "2502f3917362f131",
    "internal/proxy/autobuild.go:36-41": "ccc1e76bc3664311",
    "internal/proxy/autobuild.go:43-60": "63a23d8c7618f756",
-   "internal/proxy/relay.go:818": "440d883cf36c842b"
+   "internal/proxy/relay.go:819": "440d883cf36c842b"
   },
   "verified_date": "2026-12-14"
  },
@@ -274,7 +275,7 @@
   "verified_date": "2026-12-14"
  },
  "processes/session-join-and-relay.md": {
-  "card": "612fd5803697cd88",
+  "card": "d6590f44133b3ed3",
   "cites": {
    "internal/proxy/access.go:59": "7bcd29dd25ce5efc",
    "internal/proxy/autobuild.go:43": "8c8fa6f569240ffd",
@@ -283,7 +284,7 @@
    "internal/proxy/relay.go:620": "521b5a10a409a60c",
    "internal/proxy/relay.go:653": "1a482e807893d114",
    "internal/proxy/relay.go:691": "cda6cd8524dbbb54",
-   "internal/proxy/relay.go:727-737": "1954a8314dd56204",
+   "internal/proxy/relay.go:728-738": "1954a8314dd56204",
    "internal/proxy/relay.go:89-121": "cb5e12b06db0c10c",
    "internal/proxy/session.go:114-163": "ae017032e566ec54",
    "internal/proxy/session.go:261-332": "6f6af9ab31e88401",

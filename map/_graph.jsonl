@@ -150,6 +150,7 @@
 {"edge": ["objects/surfaces/module-catalog.md", "objects/modules/hack-manager.md"]}
 {"edge": ["objects/surfaces/module-catalog.md", "objects/surfaces/world-launcher.md"]}
 {"edge": ["objects/surfaces/module-catalog.md", "objects/relay/config.md"]}
+{"edge": ["objects/surfaces/repo-leftovers.md", "../docs/rd/packet-experiments-2026-12-18.md"]}
 {"edge": ["objects/surfaces/repo-leftovers.md", "objects/modules/diamond-miner.md"]}
 {"edge": ["objects/surfaces/repo-leftovers.md", "objects/modules/autobuilder.md"]}
 {"edge": ["objects/surfaces/world-launcher.md", "objects/relay/proxy.md"]}

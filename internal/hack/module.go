@@ -74,6 +74,8 @@ type Base struct {
 	id, name, category, desc string
 	enabled                  atomic.Bool // read by web handlers without the manager lock
 	settings                 []Setting
+	section                  string            // heading for settings added from now on (Section)
+	groups                   map[string]string // setting id -> its Section heading
 }
 
 // NewBase returns a Base. Add settings with the Bool/Float/Int/Enum helpers.
@@ -99,31 +101,48 @@ func (b *Base) OnServerPacket(_ Ctx, _ *World, pk packet.Packet) (packet.Packet,
 }
 func (b *Base) OnTick(Ctx, *World) error { return nil }
 
+// Section starts a titled group: settings added after it are listed under that heading in the
+// web UI, so a module with many settings reads as a few short lists.
+func (b *Base) Section(title string) { b.section = title }
+
+// settingGroup is the Section heading a setting was added under, or "".
+func (b *Base) settingGroup(id string) string { return b.groups[id] }
+
+func (b *Base) add(s Setting) {
+	b.settings = append(b.settings, s)
+	if b.section != "" {
+		if b.groups == nil {
+			b.groups = map[string]string{}
+		}
+		b.groups[s.ID()] = b.section
+	}
+}
+
 // Bool adds a boolean setting and returns it.
 func (b *Base) Bool(id, name string, def bool) *BoolSetting {
 	s := &BoolSetting{id: id, name: name, Value: def}
-	b.settings = append(b.settings, s)
+	b.add(s)
 	return s
 }
 
 // Float adds a float slider setting and returns it.
 func (b *Base) Float(id, name string, def, min, max, step float64) *FloatSetting {
 	s := &FloatSetting{id: id, name: name, Value: def, Min: min, Max: max, Step: step}
-	b.settings = append(b.settings, s)
+	b.add(s)
 	return s
 }
 
 // Int adds an integer slider setting and returns it.
 func (b *Base) Int(id, name string, def, min, max int) *IntSetting {
 	s := &IntSetting{id: id, name: name, Value: def, Min: min, Max: max}
-	b.settings = append(b.settings, s)
+	b.add(s)
 	return s
 }
 
 // Enum adds a choice setting and returns it. def must be one of options.
 func (b *Base) Enum(id, name, def string, options ...string) *EnumSetting {
 	s := &EnumSetting{id: id, name: name, Value: def, Options: options}
-	b.settings = append(b.settings, s)
+	b.add(s)
 	return s
 }
 

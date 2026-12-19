@@ -238,3 +238,47 @@ func TestKillAuraGuards(t *testing.T) {
 		t.Fatalf("expected no attack while Dead")
 	}
 }
+
+func TestKillAuraLineOfSightFilter(t *testing.T) {
+	w := testWorld()
+	blocks := map[protocol.BlockPos]string{
+		{2, 64, 0}: "minecraft:netherrack",
+		{2, 65, 0}: "minecraft:netherrack",
+	}
+	w.BlockAt = func(x, y, z int32) (string, bool) {
+		if b, ok := blocks[protocol.BlockPos{x, y, z}]; ok {
+			return b, true
+		}
+		return "minecraft:air", true
+	}
+	w.ObserveClient(authInput(mgl32.Vec3{0.5, 65.62, 0.5}, 1))
+	spawnMob(w, 10, "minecraft:zombie", mgl32.Vec3{3.5, 64, 0.5})  // behind solid wall
+	spawnMob(w, 11, "minecraft:zombie", mgl32.Vec3{-2.0, 64, 0.5}) // clear line of sight
+
+	m := NewKillAura()
+	m.setEnabled(true)
+	_ = m.cps.Set("20")
+	_ = m.who.fov.Set("360")
+	_ = m.multi.Set("true")
+
+	// With line_of_sight=true (default), only visible mob 11 is attacked; walled mob 10 is skipped.
+	ctx := &fakeCtx{}
+	if err := m.OnTick(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	txs := sentTo[*packet.InventoryTransaction](ctx.toServer)
+	if len(txs) != 1 || txs[0].TransactionData.(*protocol.UseItemOnEntityTransactionData).TargetEntityRuntimeID != 11 {
+		t.Fatalf("LOS=true: got %d txs (%+v), want only mob 11", len(txs), txs)
+	}
+
+	// With line_of_sight=false, both walled and visible mobs are attacked.
+	_ = m.los.Set("false")
+	ctx2 := &fakeCtx{}
+	if err2 := m.OnTick(ctx2, w); err2 != nil {
+		t.Fatal(err2)
+	}
+	txs2 := sentTo[*packet.InventoryTransaction](ctx2.toServer)
+	if len(txs2) != 2 {
+		t.Fatalf("LOS=false: got %d txs, want 2", len(txs2))
+	}
+}
