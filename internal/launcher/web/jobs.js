@@ -157,6 +157,9 @@
     syncSelect("miner-move", miner.move);
     syncCheck("miner-unsafe", miner.unsafe);
     syncSelect("area-mode", miner.areaMode);
+    syncCheck("area-fill-floor", miner.areaFillFloor);
+    syncCheck("area-plug-fluids", miner.areaPlugFluids);
+    if (miner.lookAtMining !== undefined) syncCheck("area-free-look", !(miner.lookAtMining === true || miner.lookAtMining === "true"));
     syncCheck("area-unsafe", miner.areaUnsafe);
     const t = set("autotunnel");
     syncSelect("tunnel-dir", t.direction);
@@ -184,8 +187,13 @@
   byId("miner-move").addEventListener("change", (e) => runCommand(".set diamondminer move " + e.target.value));
   byId("miner-unsafe").addEventListener("change", (e) => runCommand(".miner unsafe " + (e.target.checked ? "on" : "off")));
   byId("area-mode").addEventListener("change", (e) => runCommand(".miner area mode " + e.target.value));
+  byId("area-fill-floor").addEventListener("change", (e) => runCommand(".set diamondminer areaFillFloor " + (e.target.checked ? "on" : "off")));
+  byId("area-plug-fluids").addEventListener("change", (e) => runCommand(".set diamondminer areaPlugFluids " + (e.target.checked ? "on" : "off")));
+  byId("area-free-look").addEventListener("change", (e) => runCommand(".set diamondminer lookAtMining " + (e.target.checked ? "off" : "on")));
   byId("area-unsafe").addEventListener("change", (e) => runCommand(".miner area unsafe " + (e.target.checked ? "on" : "off")));
   byId("area-start").addEventListener("click", () => runCommand(".miner area start " + (byId("area-mode").value || "top")));
+  byId("area-down-1").addEventListener("click", () => runCommand(".miner area down 1"));
+  byId("area-down-2").addEventListener("click", () => runCommand(".miner area down 2"));
   byId("place-mode").addEventListener("change", (e) => { runCommand(".place mode " + e.target.value); applyRunning(); });
   byId("place-wall-btn").addEventListener("click", () => runCommand(`.place wall ${clampInt("place-wall-len", 1, 500, 16)} ${clampInt("place-wall-h", 1, 256, 4)}`));
   byId("place-floor-btn").addEventListener("click", () => runCommand(`.place floor ${clampInt("place-floor-w", 1, 256, 16)} ${clampInt("place-floor-len", 1, 256, 16)}`));

@@ -327,10 +327,13 @@ type puppet struct {
 	sprinting  bool
 	flags      protocol.InputFlags // input flags last sent to the server
 	// camFollow turns the user's camera toward where the puppet looks (the block being mined).
-	camFollow bool
-	camSet    bool
-	camYaw    float32
-	camPitch  float32
+	camFollow       bool
+	camSet          bool
+	camYaw          float32
+	camPitch        float32
+	hasClientView   bool
+	lastClientYaw   float32
+	lastClientPitch float32
 }
 
 func newPuppet() *puppet { return &puppet{speed: puppetWalkSpeed, sync: "correct"} }
@@ -369,6 +372,7 @@ func (pp *puppet) engage(w *World, clientEye mgl32.Vec3, yaw float32) {
 	pp.corrFence, pp.hasImpulse, pp.graceUntil = 0, false, 0
 	pp.yaw = yaw
 	pp.camSet = false
+	pp.hasClientView = false
 	pp.flags = protocol.NewInputFlags(packet.InputFlagCount)
 	slog.Debug("puppet engage", "feet", pp.body.feet)
 }
@@ -514,6 +518,8 @@ func (pp *puppet) apply(ctx Ctx, w *World, p *packet.PlayerAuthInput, g puppetGo
 	w.Self.InputData = flags
 	w.Self.OnGround = pp.body.onGround
 	pp.lastErr = clientEye.Sub(out.Position).Len()
+	clientTurning := pp.hasClientView && (yawAngleDiff(clientYaw, pp.lastClientYaw) > 0.5 || math.Abs(float64(clientPitch-pp.lastClientPitch)) > 0.5)
+	pp.lastClientYaw, pp.lastClientPitch, pp.hasClientView = clientYaw, clientPitch, true
 	turn := false
 	if pp.camFollow {
 		turn = pp.stepCamera(clientYaw, clientPitch, yaw, pitch)
@@ -523,7 +529,7 @@ func (pp *puppet) apply(ctx Ctx, w *World, p *packet.PlayerAuthInput, g puppetGo
 	}
 	if turn {
 		pp.turnClient(ctx, w, p.Tick)
-	} else {
+	} else if !clientTurning || pp.lastErr >= 0.85 {
 		pp.syncClient(ctx, w, p.Tick, clientYaw, clientPitch)
 	}
 	return &out

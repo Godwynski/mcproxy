@@ -720,3 +720,25 @@ func TestPuppetSprintCorrectionReplay(t *testing.T) {
 		t.Fatalf("offset replay feet=%v, want ≈(%v, %v, %v)", pp.body.feet, want.feet[0]-0.25, want.feet[1], want.feet[2])
 	}
 }
+
+func TestPuppetFreeLookSkipsSyncWhileClientTurnsWithinThreshold(t *testing.T) {
+	blocks := blockSet{}.floor(-1, -5, 20, -2, 2)
+	w := blocks.world()
+	ctx := &fakeCtx{}
+	pp := newPuppet()
+	pp.engage(w, mgl32.Vec3{0.5, EyeHeight, 0.5}, 0)
+
+	// Walk slightly away (drift ~0.2 < 0.85) while the user actively drags yaw each tick.
+	g := puppetGoal{active: true, target: mgl32.Vec2{5.5, 0.5}}
+	pp.apply(ctx, w, &packet.PlayerAuthInput{Position: mgl32.Vec3{0.5, EyeHeight, 0.5}, Yaw: 0, Tick: 1}, g)
+	ctx.toClient = nil
+	pp.apply(ctx, w, &packet.PlayerAuthInput{Position: mgl32.Vec3{0.5, EyeHeight, 0.5}, Yaw: 12, Tick: 2}, g)
+	if n := len(sentTo[*packet.CorrectPlayerMovePrediction](ctx.toClient)); n != 0 {
+		t.Fatalf("expected syncClient skipped during active camera turn (err=%.2f), got %d packets", pp.lastErr, n)
+	}
+	// Once the user stops turning (same yaw), position sync resumes immediately.
+	pp.apply(ctx, w, &packet.PlayerAuthInput{Position: mgl32.Vec3{0.5, EyeHeight, 0.5}, Yaw: 12, Tick: 3}, g)
+	if n := len(sentTo[*packet.CorrectPlayerMovePrediction](ctx.toClient)); n == 0 {
+		t.Fatalf("expected syncClient to resume once camera stops turning (err=%.2f)", pp.lastErr)
+	}
+}

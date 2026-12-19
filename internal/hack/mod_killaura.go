@@ -1,8 +1,13 @@
 package hack
 
 import (
+	"math"
+	"strings"
+
+	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+	"mcproxy/internal/miner"
 )
 
 // attackEntity sends a server-bound attack transaction and optional arm swing for target e.
@@ -110,7 +115,7 @@ func (m *KillAura) OnTick(ctx Ctx, w *World) error {
 		eye := w.Self.Pos
 		filtered := candidates[:0]
 		for _, e := range candidates {
-			if w.DistanceToBox(e) <= 1.2 || minerSees(w, eye, minerMobEye(e)) {
+			if killauraHasLOS(w, eye, e) {
 				filtered = append(filtered, e)
 			}
 		}
@@ -139,4 +144,160 @@ func (m *KillAura) killauraKeep(e *Entity) bool {
 		return false
 	}
 	return m.who.match(e)
+}
+
+// killauraHasLOS checks whether any sample point on entity e's hitbox is reachable
+// from the player's eye without passing through a full solid wall block.
+func killauraHasLOS(w *World, eye mgl32.Vec3, e *Entity) bool {
+	if w.DistanceToBox(e) <= 1.8 {
+		return true
+	}
+	feet := e.Pos
+	if e.IsPlayer {
+		feet = feet.Sub(mgl32.Vec3{0, EyeHeight, 0})
+	}
+	h := killauraEntityHeight(e)
+	midY := h * 0.5
+	topY := h * 0.85
+	if topY > h-0.1 {
+		topY = h - 0.1
+	}
+	lowY := float32(0.35)
+	if lowY > h*0.25 {
+		lowY = h * 0.25
+	}
+
+	mid := feet.Add(mgl32.Vec3{0, midY, 0})
+	if killauraRayClear(w, eye, mid) {
+		return true
+	}
+	if killauraRayClear(w, eye, feet.Add(mgl32.Vec3{0, topY, 0})) {
+		return true
+	}
+	if killauraRayClear(w, eye, feet.Add(mgl32.Vec3{0, lowY, 0})) {
+		return true
+	}
+
+	// Check left/right shoulders at torso height so mobs peeking around a doorway or pillar corner still register.
+	dx := float64(mid.X() - eye.X())
+	dz := float64(mid.Z() - eye.Z())
+	horiz := math.Hypot(dx, dz)
+	if horiz > 0.01 {
+		px := float32(-dz / horiz * 0.25)
+		pz := float32(dx / horiz * 0.25)
+		if killauraRayClear(w, eye, mid.Add(mgl32.Vec3{px, 0, pz})) {
+			return true
+		}
+		if killauraRayClear(w, eye, mid.Add(mgl32.Vec3{-px, 0, -pz})) {
+			return true
+		}
+	}
+	return false
+}
+
+func killauraEntityHeight(e *Entity) float32 {
+	if e.Height > 0 {
+		h := e.Height
+		if e.Scale > 0 {
+			h *= e.Scale
+		}
+		if h < 0.3 {
+			h = 0.3
+		}
+		return h
+	}
+	if e.IsPlayer {
+		return 1.8
+	}
+	switch strings.TrimPrefix(e.Type, "minecraft:") {
+	case "spider", "cave_spider", "silverfish", "endermite", "slime", "magma_cube",
+		"chicken", "rabbit", "cat", "wolf", "pig", "bee", "vex", "bat", "frog", "axolotl", "fox", "turtle", "phantom":
+		return 0.8
+	case "enderman", "iron_golem", "warden", "ravager":
+		return 2.7
+	default:
+		return 1.8
+	}
+}
+
+// killauraRayClear reports whether no full solid wall block lies strictly between from and to.
+// The starting cell (player's eye) and ending cell (target's body) are skipped so standing near
+// a block edge, doorway, or ceiling never self-occludes.
+func killauraRayClear(w *World, from, to mgl32.Vec3) bool {
+	d := to.Sub(from)
+	dist := d.Len()
+	if dist <= 0.01 {
+		return true
+	}
+	startCell := miner.Pos{
+		X: int32(math.Floor(float64(from[0]))),
+		Y: int32(math.Floor(float64(from[1]))),
+		Z: int32(math.Floor(float64(from[2]))),
+	}
+	endCell := miner.Pos{
+		X: int32(math.Floor(float64(to[0]))),
+		Y: int32(math.Floor(float64(to[1]))),
+		Z: int32(math.Floor(float64(to[2]))),
+	}
+	n := int(dist/0.25) + 1
+	last := startCell
+	for i := 1; i < n; i++ {
+		p := from.Add(d.Mul(float32(i) / float32(n)))
+		c := miner.Pos{
+			X: int32(math.Floor(float64(p[0]))),
+			Y: int32(math.Floor(float64(p[1]))),
+			Z: int32(math.Floor(float64(p[2]))),
+		}
+		if c == last || c == startCell || c == endCell {
+			continue
+		}
+		last = c
+		name, ok := w.Block(c.X, c.Y, c.Z)
+		if !ok {
+			continue
+		}
+		if killauraBlocksLOS(name) {
+			return false
+		}
+	}
+	return true
+}
+
+// killauraBlocksLOS reports whether a block is a full solid wall that should block KillAura.
+// Non-full, transparent, climbable, fluid, and decorative blocks do not block KillAura.
+func killauraBlocksLOS(name string) bool {
+	switch miner.Classify(name) {
+	case miner.Air, miner.Passable, miner.Water, miner.Unknown:
+		return false
+	}
+	short := strings.TrimPrefix(name, "minecraft:")
+	if boreIsFluidOrFire(name) || boreIsNonFullBlockName(short) {
+		return false
+	}
+	switch short {
+	case "bed", "bamboo", "bamboo_sapling", "web", "cobweb", "ladder", "scaffolding",
+		"cactus", "cake", "kelp", "seagrass", "azalea", "flowering_azalea",
+		"farmland", "grass_path", "dirt_path", "daylight_detector", "daylight_detector_inverted",
+		"enchanting_table", "lectern", "brewing_stand", "grindstone", "stonecutter",
+		"composter", "pointed_dripstone", "end_portal_frame", "beacon", "conduit",
+		"barrier", "light_block", "lily_pad", "waterlily", "tallgrass", "short_grass",
+		"crimson_roots", "warped_roots", "hanging_roots", "nether_sprouts", "snow_layer":
+		return false
+	}
+	if strings.HasSuffix(short, "_bed") {
+		return false
+	}
+	for _, sub := range []string{
+		"glass", "leaves", "slab", "stairs", "fence", "gate", "wall",
+		"door", "pane", "bars", "carpet", "chest", "sign",
+		"torch", "lantern", "rail", "chain", "rod", "vine",
+		"candle", "pot", "anvil", "hopper", "cauldron", "bell", "skull", "head",
+		"banner", "campfire", "portal", "dripleaf", "amethyst_bud", "amethyst_cluster",
+		"coral_fan", "fungus", "fern", "flower", "sapling", "bush",
+	} {
+		if strings.Contains(short, sub) {
+			return false
+		}
+	}
+	return true
 }

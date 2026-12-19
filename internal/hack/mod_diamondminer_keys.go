@@ -38,7 +38,7 @@ func (m *DiamondMiner) moveKeys() string {
 	}
 	step := m.moveStep
 	want := cardinalYaw(step.Dir.X, step.Dir.Z)
-	if off := keyLateralOffset(m.inputFeet.X(), m.inputFeet.Z(), step); step.Dir != m.lastDir || m.centring {
+	if off := keyLateralOffset(m.inputFeet.X(), m.inputFeet.Z(), step); step.Dir != m.lastDir || m.centring || yawAngleDiff(m.inputYaw, snapCardinalYaw(m.inputYaw)) > 10 {
 		a := off
 		if a < 0 {
 			a = -a

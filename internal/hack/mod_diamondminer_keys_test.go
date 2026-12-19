@@ -103,3 +103,33 @@ func TestDiamondMinerKeyModeWalksWithoutTurning(t *testing.T) {
 		t.Fatalf(".miner stop left keys held: %q", env.walker.Keys())
 	}
 }
+
+func TestDiamondMinerKeyModeFreeLookAllowsCameraRotation(t *testing.T) {
+	env := newMinerTestEnv(t, miner.Pos{X: 0, Y: -58, Z: 0}, true)
+	env.fillBox(-6, -60, -2, 6, -54, 10, "minecraft:deepslate")
+	env.setBlock(miner.Pos{X: 0, Y: -57, Z: 0}, "minecraft:air")
+	env.setBlock(miner.Pos{X: 0, Y: -58, Z: 0}, "minecraft:air")
+	ore := miner.Pos{X: 0, Y: -58, Z: 5}
+	env.setBlock(ore, "minecraft:deepslate_diamond_ore")
+	if handled, err := env.mgr.Command(".miner start"); !handled || err != nil {
+		t.Fatalf(".miner start: handled=%v err=%v", handled, err)
+	}
+	usedKeys := map[string]bool{}
+	for i := 0; i < 600 && env.block(ore) != "minecraft:air"; i++ {
+		// Simulate the user freely looking around in all directions while digging.
+		env.clientYaw = wrapYaw(float32(i * 7))
+		env.step()
+		if k := env.walker.Keys(); k != "" {
+			usedKeys[k] = true
+		}
+	}
+	if env.block(ore) != "minecraft:air" {
+		t.Fatalf("ore not mined during key-mode free look (feet=%+v state=%s keys=%v)", env.feet, env.mod.state, usedKeys)
+	}
+	if n := len(sentTo[*packet.MovePlayer](env.ctx.toClient)); n != 0 {
+		t.Fatalf("key-mode free look sent %d camera-locking MovePlayer packets, want 0", n)
+	}
+	if len(usedKeys) < 4 {
+		t.Fatalf("expected WASD keys to remap across rotating camera yaw, got only %v", usedKeys)
+	}
+}
