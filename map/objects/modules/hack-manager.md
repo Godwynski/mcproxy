@@ -3,7 +3,7 @@ type: object
 cluster: modules
 universe: live
 status: verified
-verified_date: 2026-12-16
+verified_date: 2026-12-18
 entity: internal/hack/manager.go
 description: Cheat/survival module registry, 20 Hz tick loop, packet dispatch, ClickGUI forms, and hacks.json presets
 ---
@@ -20,13 +20,14 @@ Modules self-register via `init()` calling `hack.Register`, so adding a new modu
 
 - `Module` interface: `OnEnable`, `OnDisable`, `OnClientPacket`, `OnServerPacket`, `OnTick` (every `50ms`), plus optional `Commander` for custom dot-commands.
 - Passive hooks for disabled modules: `passiveServerObserver` (read-only server packets) and `passiveClientObserver` (read-only client packets; DiamondMiner's area corner taps).
-- `Base` struct: embeds boilerplate (`ID`, `Name`, `Category`, `Settings` via `Bool`/`Float`/`Int`/`Enum` helpers). Its enabled flag is atomic, because web handlers read `Enabled()` without the manager lock.
+- `Base` struct: embeds boilerplate (`ID`, `Name`, `Category`, `Settings` via `Bool`/`Float`/`Int`/`Enum` helpers). Its enabled flag is atomic, because web handlers read `Enabled()` without the manager lock. `Base.Section(title)` puts the settings added after it under a heading; `infoOf` copies it into `Control.Group`, and the launcher's settings tray draws one heading per group (Elytra uses this).
 - Modules' own item moves go through `w.Inv` (`internal/hack/invscreen.go`): `Send` (or `Expect` after a direct send) routes the server's answer to the module's callback and keeps it from the client, even when the module was turned off meanwhile.
+- A module that overrides the look (pitch/yaw) of the player's own `PlayerAuthInput` while they fly makes the server simulate a path the client never predicted; its `CorrectPlayerMovePrediction`s stutter the game (live BDS with the real client 2026-12-18: about 1.4 a second, against 0 when the player flies, 0 for a server-opened glide and 0-1 for rockets). Elytra overrides the look only for `.efly`; the tick-bank speed boost was removed for the same reason. `World.Self.Corrections` counts them for `/api/live`.
 - `HandleClient` swallows the client's `MobEquipment` echo of a slot switch a module made (`equipHotbarSlot` queues it; `World.isOwnEquipEcho`, oldest first, 1 s TTL). Modules then only see real slot picks, and a late echo can't undo a newer switch on the server.
 - Categories (display order): `Combat`, `Movement`, `Render`, `Player`, `World`, `Other`.
 - Persistence: atomic JSON (`fsutil`) at `%APPDATA%/mcproxy/hacks.json`; offline edits when no session is live go through `internal/hack/offline.go`. A file that fails to parse is moved to `hacks.json.bad`; one that cannot be read or moved sets `keepFile` and is never overwritten.
 
-Citations: `internal/hack/module.go:18-99`, `internal/hack/manager.go:25-45`, `internal/hack/manager.go:79-120`, `internal/hack/manager.go:307-465`, `internal/hack/world.go:155-192`, `internal/hack/manager.go:530`, `internal/hack/manager.go:696`, `internal/hack/presets.go:201-234`.
+Citations: `internal/hack/module.go:18-147`, `internal/hack/manager.go:25-45`, `internal/hack/manager.go:79-120`, `internal/hack/manager.go:307-465`, `internal/hack/world.go:159-196`, `internal/hack/manager.go:534`, `internal/hack/manager.go:701`, `internal/hack/presets.go:201-234`.
 
 ## Connected to
 

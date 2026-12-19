@@ -225,52 +225,9 @@ func (m *VoidRescue) begin(ctx Ctx, w *World) error {
 	return nil
 }
 
-// fetchRockets moves the rocket stack from the main inventory into the hotbar: into an empty
-// slot when there is one, else swapped with the last hotbar slot.
+// fetchRockets moves the rocket stack from the main inventory into the hotbar.
 func (m *VoidRescue) fetchRockets(ctx Ctx, w *World, src int) (int, error) {
-	dst := -1
-	for i := 0; i < 9 && i < len(w.Inventory); i++ {
-		if w.ItemName(w.Inventory[i]) == "" {
-			dst = i
-			break
-		}
-	}
-	swap := dst < 0
-	if swap {
-		dst = 8
-	}
-	from, to := w.Inventory[src], w.Inventory[dst]
-	srcInfo := protocol.StackRequestSlotInfo{Container: protocol.FullContainerName{ContainerID: protocol.ContainerInventory}, Slot: byte(src), StackNetworkID: from.StackNetworkID}
-	dstInfo := protocol.StackRequestSlotInfo{Container: protocol.FullContainerName{ContainerID: protocol.ContainerHotBar}, Slot: byte(dst), StackNetworkID: to.StackNetworkID}
-	var act protocol.StackRequestAction
-	if swap {
-		act = &protocol.SwapStackRequestAction{Source: srcInfo, Destination: dstInfo}
-	} else {
-		place := &protocol.PlaceStackRequestAction{}
-		place.Count, place.Source, place.Destination = byte(from.Stack.Count), srcInfo, dstInfo
-		act = place
-	}
-	restore := func() {
-		w.Inventory[src], w.Inventory[dst] = from, to
-		_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(src), NewItem: from})
-		_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(dst), NewItem: to})
-	}
-	reqID := w.Inv.NextRequestID()
-	done := func(r protocol.ItemStackResponse) {
-		if r.Status != protocol.ItemStackResponseStatusOK {
-			restore()
-			_ = ctx.Say("VoidRescue: the server refused moving rockets to the hotbar.")
-			return
-		}
-		w.applyStackSlots(ctx, r)
-	}
-	if err := w.Inv.Send(ctx, w.Self.RuntimeID, protocol.ItemStackRequest{RequestID: reqID, Actions: []protocol.StackRequestAction{act}}, restore, done); err != nil {
-		return -1, fmt.Errorf("could not move rockets to the hotbar: %v", err)
-	}
-	w.Inventory[src], w.Inventory[dst] = to, from
-	_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(src), NewItem: to})
-	_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(dst), NewItem: from})
-	return dst, nil
+	return w.moveToHotbar(ctx, src, "VoidRescue")
 }
 
 func (m *VoidRescue) OnServerPacket(_ Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {

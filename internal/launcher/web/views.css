@@ -185,6 +185,8 @@ body.map-open .split { grid-template-columns: 1fr; }
 .tray-cmd { margin-left: auto; color: var(--muted); font-size: 14px; }
 .settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 6px 36px; margin-top: 4px; }
 /* Name, control, then one slot that shows the save result or the reset. Only an error takes a line. */
+.settings > .settings-h, .job-settings > .settings-h { grid-column: 1 / -1; margin: 12px 0 0; padding-bottom: 2px; border-bottom: 1px solid var(--seam); font-size: 14px; font-weight: 600; color: var(--deepslate); }
+.settings > .settings-h:first-child, .job-settings > .settings-h:first-child { margin-top: 0; }
 .setting { display: grid; grid-template-columns: minmax(96px, 4fr) minmax(0, 6fr) 50px; gap: 2px 12px; align-items: center; min-height: 34px; }
 .setting .s-name { line-height: 1.2; }
 .setting .s-ctl { display: flex; gap: 8px; align-items: center; min-width: 0; }

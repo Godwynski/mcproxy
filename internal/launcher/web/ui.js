@@ -380,11 +380,21 @@ function goTo(x, y, z) {
 }
 window.goTo = goTo;
 
+// Fly somewhere with the elytra autopilot, and show the target in Jobs → Elytra flight.
+function flyTo(x, z) {
+  const line = eflyCommand(x, z);
+  if (!line) { toast("Enter X and Z as whole numbers.", { error: true }); return; }
+  const [, fx, fz] = line.split(" ");
+  if (byId("efly-x")) { byId("efly-x").value = fx; byId("efly-z").value = fz; }
+  runCommand(line, { toast: `Flying to ${fx} ${fz}` });
+}
+window.flyTo = flyTo;
+
 // "Pick on map": remember what the next map click is for, then open the Map.
 function pickOnMap(target) {
   store.set("ui.cornerTarget", target);
   showView("map");
-  toast(target === "go" ? "Click the map, then choose Walk here." : "Click the map, then choose Set.");
+  toast(target === "go" ? "Click the map, then choose Walk here." : target === "fly" ? "Click the map, then choose Fly here." : "Click the map, then choose Set.");
   window.dispatchEvent(new CustomEvent("launcher:pick", { detail: target }));
 }
 window.pickOnMap = pickOnMap;

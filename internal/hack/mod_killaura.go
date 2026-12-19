@@ -37,6 +37,7 @@ type KillAura struct {
 	who   targetFilter
 	multi *BoolSetting
 	swing *BoolSetting
+	los   *BoolSetting
 
 	acc  int
 	dead map[uint64]bool
@@ -59,6 +60,7 @@ func NewKillAura() *KillAura {
 		who:   who,
 		multi: b.Bool("multi", "Multi", false),
 		swing: b.Bool("swing", "Swing", true),
+		los:   b.Bool("line_of_sight", "Line of sight", true),
 	}
 }
 
@@ -104,6 +106,16 @@ func (m *KillAura) OnTick(ctx Ctx, w *World) error {
 	}
 
 	candidates := m.who.selectTargets(w, m.killauraKeep)
+	if m.los != nil && m.los.Value && (w.BlockAt != nil || w.BlockStateAt != nil) && len(candidates) > 0 {
+		eye := w.Self.Pos
+		filtered := candidates[:0]
+		for _, e := range candidates {
+			if w.DistanceToBox(e) <= 1.2 || minerSees(w, eye, minerMobEye(e)) {
+				filtered = append(filtered, e)
+			}
+		}
+		candidates = filtered
+	}
 	if len(candidates) == 0 {
 		m.acc = 20
 		return nil

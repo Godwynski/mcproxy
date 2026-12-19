@@ -678,6 +678,7 @@ type Control struct {
 	Max     float64  `json:"max,omitempty"`
 	Step    float64  `json:"step,omitempty"`
 	Options []string `json:"options,omitempty"`
+	Group   string   `json:"group,omitempty"` // Section heading it is listed under
 }
 
 // Infos snapshots every module.
@@ -720,6 +721,9 @@ func infoOf(mod Module) Info {
 			c.Type, c.Options = "enum", v.Options
 		case *StringSetting:
 			c.Type = "text"
+		}
+		if g, ok := mod.(interface{ settingGroup(string) string }); ok {
+			c.Group = g.settingGroup(s.ID())
 		}
 		in.Controls = append(in.Controls, c)
 	}

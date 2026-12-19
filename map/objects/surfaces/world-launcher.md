@@ -3,7 +3,7 @@ type: object
 cluster: surfaces
 universe: live
 status: verified
-verified_date: 2026-12-18
+verified_date: 2026-12-19
 entity: internal/launcher/server.go
 description: Local HTTP API and embedded vanilla-JS World Launcher SPA at 127.0.0.1:8787
 ---
@@ -18,7 +18,7 @@ The **World Launcher** (`internal/launcher`) is the loopback-only HTTP server an
 
 ## Shape
 
-- Five views (plan: `docs/plans/2026-12-16-launcher-ux-overhaul.md`): **Home** (`home.js`: Join card or in-game state, one Jobs list of pinned and running jobs from `homeJobs`, Switches, X-ray, Activity), **Modules** (`mods.js`: switches only, icon and hint from `MODULE_LOOK`; job-backed tiles link to Jobs; a gear opens that one module in the tray docked under the tiles, `#mod-sheet`), **Jobs** (`jobs.js`: one panel per task incl. AutoBuild `#job-build` and Macros), **Map** (`map.js`: canvas and the dimension tabs, which follow the player unless one is picked; `places.js`: waypoint list, trays and chest search for the dimension on show; `end-cities.js`), **System** (`system.js`: Chat, Keys, Logs, Settings, generated Help).
+- Five views (plan: `docs/plans/2026-12-16-launcher-ux-overhaul.md`): **Home** (`home.js`: Join card or in-game state, one Jobs list of pinned and running jobs from `homeJobs`, Switches, X-ray, Activity), **Modules** (`mods.js`: switches only, icon and hint from `MODULE_LOOK`; job-backed tiles link to Jobs; a gear opens that one module in the tray docked under the tiles, `#mod-sheet`; settings with a `group` from Go's `Base.Section` are listed under one `h4.settings-h` heading per group via `groupControls`), **Jobs** (`jobs.js`: one panel per task incl. Ancient Debris / Tunnel `#job-tunnel`, 3×3 Tunnel `#job-tunnel3x3` with target coords `.autotunnel to` and map picker `tunnel3x3`, AutoBuild `#job-build`, Elytra flight `#job-elytra` (`.efly`, a job without a `module` field so the Elytra module stays a switch) and Macros), **Map** (`map.js`: canvas and the dimension tabs, which follow the player unless one is picked; `places.js`: waypoint list, trays and chest search for the dimension on show, with Go / Fly there buttons (Fly hidden in the Nether); `end-cities.js`), **System** (`system.js`: Chat, Keys, Logs, Settings, generated Help).
 - Split workspace: `ui.js` moves the `#view-*` sections into 1 to 3 panes. The layout rules (`normalizeLayout`, `placeView`, `openView`, `dragSizes`, `VIEW_ALIASES` migration of old names) live in `internal/launcher/web/core.js` and are tested in `ui_core_test.mjs`. Visibility is checked per view with `isViewVisible(name)`; a Jobs panel with `isJobVisible(id)`. The layout is saved under localStorage `ui.layout`.
 - `ui.js` owns the shared polls: `/api/health` (2 s; `running_jobs`, `feed_seq`, `chat_seq` drive the nav badges and the Home Jobs list), `/api/modules` (2.5 s), `/api/live` (1 s in game while the page is visible, in every view, because the depth rail always shows), and `/api/feed` / `/api/chat` fetched only when their counter moves (`onFeed`, `onChat`, `onLive`).
 - Frame: `strata.js` draws the left depth rail (`STRATA` levels per dimension, `depthFraction`/`heightAt`, tested in `strata_ui_test.mjs`); the bottom deck holds connection, command box, pane picker and Panic.
@@ -28,7 +28,7 @@ The **World Launcher** (`internal/launcher`) is the loopback-only HTTP server an
 - Sub-routers: `autobuild_api.go` (`/api/autobuild/*`), `world_api.go` (`/api/map*`, `/api/world/waypoints*`), `end_cities.go` (End City seed finder).
 - Strict JSON decoding (`decode` at `internal/launcher/server.go:614-622`): requires `application/json`, `DisallowUnknownFields()`, 1 KiB body cap on standard POSTs.
 
-Citations: `internal/launcher/server.go:30-73`, `internal/launcher/server.go:187-233`, `internal/launcher/server.go:614-622`, `internal/launcher/health.go:13-53`, `internal/launcher/autobuild_api.go:25-31`, `internal/hack/livestate.go:10-40`.
+Citations: `internal/launcher/server.go:30-73`, `internal/launcher/server.go:187-233`, `internal/launcher/server.go:614-622`, `internal/launcher/health.go:13-53`, `internal/launcher/autobuild_api.go:25-31`, `internal/hack/livestate.go:10-42`.
 
 ## Connected to
 

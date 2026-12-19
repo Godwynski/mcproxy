@@ -684,14 +684,61 @@ type tunnelDropState struct {
 	aimed  int
 }
 
+// tunnelKeepBridgeSlots picks up to maxKeep inventory slots (0..35) holding tunnelPlaceBlocks,
+// always prioritizing the active hotbar tunnelBridgeSlot first and then the largest remaining stacks.
+func tunnelKeepBridgeSlots(w *World, maxKeep int) map[int]bool {
+	keep := map[int]bool{}
+	if w == nil || maxKeep <= 0 {
+		return keep
+	}
+	if s := tunnelBridgeSlot(w); s >= 0 {
+		keep[s] = true
+	}
+	for len(keep) < maxKeep {
+		best, bestScore := -1, [2]int{}
+		for i := 0; i < min(36, len(w.Inventory)); i++ {
+			if keep[i] {
+				continue
+			}
+			it := w.Inventory[i]
+			if it.Stack.Count == 0 || len(it.Stack.NBTData) > 0 ||
+				!tunnelPlaceBlocks[strings.TrimPrefix(w.ItemName(it), "minecraft:")] {
+				continue
+			}
+			hotbar := 0
+			if i < 9 {
+				hotbar = 1
+			}
+			sc := [2]int{int(it.Stack.Count), hotbar}
+			if best < 0 || minerScoreBetter(sc[:], bestScore[:]) {
+				best, bestScore = i, sc
+			}
+		}
+		if best < 0 {
+			break
+		}
+		keep[best] = true
+	}
+	return keep
+}
+
 // tunnelJunkSlot picks the biggest junk stack to throw away (main inventory first), never the held
 // slot and never the hotbar stack kept for bridging and blocking lava.
 func tunnelJunkSlot(w *World) (int, bool) {
-	keep := tunnelBridgeSlot(w)
+	var keep map[int]bool
+	if s := tunnelBridgeSlot(w); s >= 0 {
+		keep = map[int]bool{s: true}
+	}
+	return tunnelJunkSlotKeep(w, keep)
+}
+
+// tunnelJunkSlotKeep picks the biggest junk stack to throw away (main inventory first), skipping
+// any slot listed in keepSlots.
+func tunnelJunkSlotKeep(w *World, keepSlots map[int]bool) (int, bool) {
 	best, bestScore := -1, [2]int{}
 	for i := 0; i < min(36, len(w.Inventory)); i++ {
 		it := w.Inventory[i]
-		if it.Stack.Count == 0 || i == keep || len(it.Stack.NBTData) > 0 ||
+		if it.Stack.Count == 0 || keepSlots[i] || len(it.Stack.NBTData) > 0 ||
 			!tunnelJunk[strings.TrimPrefix(w.ItemName(it), "minecraft:")] {
 			continue
 		}
@@ -720,7 +767,13 @@ func (m *AutoTunnel) dropLook() mgl32.Vec3 {
 func (m *AutoTunnel) stepDrop(ctx Ctx, w *World) bool {
 	d := &m.drop
 	if !d.active {
-		slot, ok := tunnelJunkSlot(w)
+		var slot int
+		var ok bool
+		if m.boreMode {
+			slot, ok = tunnelJunkSlotKeep(w, tunnelKeepBridgeSlots(w, 2))
+		} else {
+			slot, ok = tunnelJunkSlot(w)
+		}
 		if !ok || ctx == nil {
 			return false
 		}
@@ -774,13 +827,17 @@ func (m *AutoTunnel) dropItems(ctx Ctx, w *World, targets []string) error {
 	}
 	wantSlots := map[int]bool{}
 	wantNames := map[string]bool{}
-	keepSlot := -1
+	keepSlots := map[int]bool{}
 	for _, t := range targets {
 		if strings.EqualFold(t, "junk") {
 			for k := range tunnelJunk {
 				wantNames[k] = true
 			}
-			keepSlot = tunnelBridgeSlot(w)
+			if m.boreMode {
+				keepSlots = tunnelKeepBridgeSlots(w, 2)
+			} else if s := tunnelBridgeSlot(w); s >= 0 {
+				keepSlots[s] = true
+			}
 		} else if idx, err := strconv.Atoi(t); err == nil && idx >= 0 && idx < 36 {
 			wantSlots[idx] = true
 		} else {
@@ -793,7 +850,7 @@ func (m *AutoTunnel) dropItems(ctx Ctx, w *World, targets []string) error {
 		if it.Stack.Count == 0 {
 			continue
 		}
-		if slot == keepSlot && !wantSlots[slot] {
+		if keepSlots[slot] && !wantSlots[slot] {
 			continue
 		}
 		name := strings.TrimPrefix(strings.ToLower(w.ItemName(it)), "minecraft:")

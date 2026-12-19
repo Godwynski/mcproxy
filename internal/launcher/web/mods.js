@@ -111,6 +111,15 @@
   });
 
   // ---------- settings ----------
+  // A module's controls, under a heading per section (Go's Base.Section) when it has sections.
+  function settingRows(m) {
+    const rows = [];
+    for (const { group, controls } of groupControls(m.controls)) {
+      if (group) rows.push(el("h4", "settings-h", group));
+      rows.push(...controls.map((c) => settingControl(m, c)));
+    }
+    return rows;
+  }
   function settingControl(m, c) {
     const live = isLive();
     const def = data.defaults?.[m.hack_id]?.[c.id];
@@ -277,7 +286,7 @@
     if (moduleKind(m) === "job") parts.push(el("p", "muted", "Its settings are in Jobs, under " + jobById(jobForModule(m.hack_id)).label + "."));
     else if ((m.controls || []).length) {
       const grid = el("div", "settings");
-      grid.append(...m.controls.map((c) => settingControl(m, c)));
+      grid.append(...settingRows(m));
       parts.push(grid);
     }
     sheetBody.replaceChildren(...parts);
@@ -456,7 +465,7 @@
       return;
     }
     if (box.contains(document.activeElement) || settingWrites) return;
-    box.replaceChildren(...m.controls.map((c) => settingControl(m, c)));
+    box.replaceChildren(...settingRows(m));
   };
   window.focusModule = (id) => {
     filter = "all"; search.value = ""; showView("modules");

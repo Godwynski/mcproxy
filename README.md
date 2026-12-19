@@ -108,7 +108,11 @@ See [`config.example.json`](config.example.json) for a full multi-target example
 
 ### CLI & Logging Flags
 
-Logs are written to both `stderr` and a size-rotating file (default `logs/proxy.log`, 10 MiB per file, 5 files kept):
+Logs are written to both `stderr` and a size-rotating file (default `logs/proxy.log`, 10 MiB per file, 5 files kept).
+
+On each join the log gets one `server settings` line: the world seed, the rewind ticks, whether block breaking is server-authoritative, and the resource packs the server sends. This shows what a Realm allows without testing anything on it (see `docs/rd/packet-experiments-2026-12-18.md`).
+
+Flags:
 
 - `-config <path>` — path to `config.json` (default `config.json`)
 - `-target <name>` — named target from `targets` in `config.json`
@@ -125,6 +129,15 @@ Logs are written to both `stderr` and a size-rotating file (default `logs/proxy.
 - **Shared targeting settings:** `range`, `fov`, `priority` (`closest`, `lowest_health`, `crosshair`), `ignore_friends`, and `blacklist` across `killaura`, `triggerbot`, `esp`, `tracers`, `nametags`, and `radar`.
 - **Macros:** Define deterministic step macros in `macros.json` (see [`macros.example.json`](macros.example.json)) with triggers (`manual`, `on_join`, `on_health_below`, `interval`, `on_chat_match`), conditions (`health_below`, `hunger_below`, `has_item`, `module_on`, `module_off`, `within_radius`), and steps (`toggle`, `enable`, `disable`, `cmd`, `chat`, `wait`, `repeat`, `if`).
 
+### Recorder (`recorder`)
+
+Turn on **Recorder** (Modules → Other, or `.t recorder`) and play normally. Each session writes one file to `%APPDATA%\mcproxy\recordings\<date>_<time>.jsonl` (the chat line says where). It records:
+
+- **What you did:** inputs that act on the world (glide, jump, use, block actions, item requests), attacks and other transactions, container closes, equipment changes.
+- **What the server answered:** each movement correction (the snap-back you feel as lag) with your last 8 inputs before it, teleports, knockback, hurt and death events, containers opened and closed, item request results, and your health, food and absorption.
+
+Chunks, mob movement and plain walking are left out and a background thread does the writing, so it does not slow the game; a file stops growing at 64 MB. It only listens: nothing is sent to the server. Files are for studying what a Realm allows and where lag comes from (see `docs/rd/packet-experiments-2026-12-18.md`).
+
 ### Void rescue (`voidrescue`)
 
 Turn on **VoidRescue** (Modules → Movement, or `.t voidrescue`) and keep an elytra on and firework rockets anywhere in your inventory. When you fall with nothing solid below you, it opens the elytra, takes the rockets in hand (moving a stack to the hotbar if needed), looks up and fires rockets until your feet reach **Climb to Y** (`safe_y`, default 100). Then it hands control back while you glide: steer to land.
@@ -133,6 +146,16 @@ Turn on **VoidRescue** (Modules → Movement, or `.t voidrescue`) and keep an el
 - **Any other time:** it triggers once you fall within **Void margin** (`margin`, default 24) blocks above the world floor (Y 0 in the End and Nether, Y -64 in the Overworld). Falls onto known ground are ignored.
 - `.rescue` starts a rescue right away; `.rescue stop` ends one. **Max rockets** (`max_rockets`, default 16) caps one rescue.
 - It uses only real inputs (the glide flag and normal rocket use), which server-side movement accepts: on a local 1.26.71 server it climbed about 180 blocks in 6 seconds on 6 rockets (`go run ./cmd/elytrabench -mode rescue`). If you rejoin while already gliding, it skips opening the elytra, because that would close it. Not yet tried on a Realm.
+
+### Elytra (`elytra`)
+
+Turn on **Elytra** (Modules → Movement, or `.t elytra`). While you fly yourself it never changes where you look: a Realm re-simulates your movement from your inputs, so a changed look makes the server fly you somewhere your screen did not predict, and its corrections make the game stutter. `/api/live` counts those corrections (`corrections`); a fast-rising count is that stutter. Its settings, grouped the same way in the settings sheet:
+
+- **While you glide:** the actionbar shows speed, height, where your nose points (green at 0-6° down, the angle that glides furthest: about 10 blocks forward per block down at roughly 30 blocks/s), rockets left and elytra durability (`hud`). **Warn before walls and hard landings** (`warn`) puts a red warning and a sound up when your path hits a wall within a second at speed, or the ground while you sink fast; a shallow touchdown says nothing.
+- **Done for you (off by default):** **Open the elytra when you fall** (`open_on_fall`, after **After falling**, `fall_blocks`, default 8) asks once per fall, and not at all once you pressed jump yourself, because a second open closes the glide. **Fire a rocket when you slow down** (`auto_rocket`) fires when you glide slower than **Slow means under** (`min_speed`, default 20 blocks/s) and are not diving, taking rockets from the hotbar or inventory and switching back to your item (`keep_hand`). Neither changes where you look, so both stay smooth: in a live test with the real client a glide the server opened and two rockets drew 0-1 corrections, against about 11 in 8 s when the look was changed.
+- **Elytra swap:** **Wear a chestplate when not flying** (`swap_chest`) keeps your best chestplate on until you fly. To take off, hold firework rockets and jump: the elytra goes on as you jump, so pressing jump again in the air opens it as usual. Without rockets in hand, plain jumps keep the chestplate on; pressing jump in the air while falling (off a cliff, say) puts the elytra on and opens it once the server has the swap, and a fall of **After falling** blocks puts it on too. One second after you land, the chestplate goes back on. `.efly` puts the elytra on by itself. **Swap in a spare elytra** (`spare`) changes a nearly broken elytra (under 10 uses left) for a fresher one from your inventory. AutoArmor never takes an elytra off while you are gliding.
+
+**Fly to a place:** `.efly <x> <z>` (or **Jobs → Elytra flight**, or **Fly there** / **Fly here** on the Map) takes off, climbs to **Cruise height** (`cruise_y`, default 160, raised over high ground ahead), flies to the spot using rockets (at most `max_rockets` per flight), glides down and lands. It steers on the server, so your screen jumps a little while it flies; let go of the controls until it lands. You need an elytra (worn or in your inventory) and firework rockets. `.efly up` only takes off and climbs, then hands the glide back to you; `.efly stop` ends a flight. Flights do not run in the Nether (except `.efly up`), and they give way to VoidRescue and other movement jobs.
 
 ### Covered Ancient Debris mining (`autotunnel`)
 
@@ -148,6 +171,10 @@ Use `.autotunnel start debris` or **Mine Ancient Debris** in the Ancient Debris 
 - **Unattended run with shutdown:** `.\scripts\debris-watch.ps1` waits until you press Mine Ancient Debris, then keeps it going: it restarts it after small stops (agy judges each stop), rejoins the Realm if the game drops, and when the pickaxe gets low it waits for the walk home, stops the proxy and shuts the PC down. Any serious stop (low health, mob, death, 6 restarts in 30 min) also shuts down. `-NoShutdown` only stops the proxy. Log: `logs\debris-watch.log`.
 - **Way out:** the tunnel path is saved to `%APPDATA%\mcproxy\autotunnel_trail_<world>.json` every 16 steps and on every stop, so it survives quitting, a proxy restart or a crash. Stand anywhere in that tunnel and run `.autotunnel home` to walk back to its start, up and down its steps; it digs out only a block that fell into the way (never next to lava or water) and stops at anything else.
 - **Pickaxe Reserve** (`pick_reserve`, default 30): when the pickaxe wears down to it, a debris run stops mining and walks home through its own tunnel by itself, spending the reserve only on blocks in the way (never below 2 durability); with **Quit When Stopped** it leaves the game once home. Starting a new run inside the saved tunnel continues it; starting elsewhere begins a new one.
+
+**3×3 enclosed Nether tunneling:** use `.autotunnel start 3x3 [auto|manual] [walk|sprint|sprint_jump] [flat|up|down] [dir] [len]` or **Dig 3×3 tunnel** in **Jobs → Ancient Debris / Tunnel** to carve and enclose a 3×3 corridor or staircase (cardinals or 45° diagonals `ne`/`nw`/`se`/`sw` and `facing8`).
+- **Open space & lava:** clears lava inside or bordering the 3×3 profile, breaks vine/fungus obstructions on the shell, and chains floor, walls, and ceiling fast across open caves or lava lakes using your filler block (up to `bore_reach` blocks ahead, `place_per_tick` blocks/tick; set block via `.autotunnel block <auto|held|item>`, or toggle `dig_interior`, `build_floor`, `build_walls`, `build_ceiling`, `clear_lava`, and `slope` (`flat`, `up`, `down`) individually).
+- **Walk mode & pace:** `walk_mode` chooses `auto` (proxy walks for you at `pace`: `walk`, `sprint`, or `sprint_jump`) or `manual` (you walk/sprint yourself—pair with direction `follow` to build the 3×3 tunnel wherever you go).
 
 ### Autonomous Diamond Miner (`diamondminer`)
 
@@ -253,6 +280,7 @@ All `.` commands are intercepted locally and never sent to the server or Realm c
 | `.death` | Show last death coordinates |
 | `.find <item>` | Fuzzy-search indexed chests with total match count |
 | `.vein` / `.tunnel <n>` / `.chop stop` | Vein miner, tunneller, and treechop controls |
+| `.efly <x> <z>\|up\|stop` | Elytra: fly to a place and land, just take off, or stop a flight |
 | `.miner start [force]\|stop\|status\|home\|sethome\|y <n>\|probe` | Autonomous diamond miner controls and live self-test |
 | `.miner area select\|pos1 [x y z]\|pos2 [x y z]\|chunk [depth\|y1 y2]\|mode <top\|side\|nearest\|bottom\|perimeter>\|start [mode]\|stop\|clear` | Select a box or chunk and mine it with your chosen pattern |
 | `.place select\|pos1 [x y z]\|pos2 [x y z]\|wall <len> <h>\|floor <w> <len>\|chunk [y]\|mode <bottom\|side\|nearest\|top\|hollow\|brush>\|block [name\|held]\|start [mode]\|stop\|clear` | Auto-place walls, floors, hollow rooms, chunks, or a live floor brush |

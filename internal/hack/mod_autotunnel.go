@@ -84,9 +84,9 @@ var tunnelPlaceBlocks = func() map[string]bool {
 	return m
 }()
 
-// AutoTunnel safely digs a 1x2 forward tunnel (designed for the Nether) using packet movement
-// and server-authoritative block breaking, detouring around lava, fire, magma, falling gravel,
-// and bridging safe floor gaps.
+// AutoTunnel safely digs a 1x2 forward tunnel, mines Ancient Debris, or builds a 3x3 enclosed
+// Nether tunnel using packet movement and server-authoritative block breaking/placing, detouring
+// around lava, fire, magma, falling gravel, and bridging safe floor gaps.
 type AutoTunnel struct {
 	*Base
 
@@ -99,12 +99,37 @@ type AutoTunnel struct {
 	bridgeGaps   *BoolSetting
 	sealLava     *BoolSetting
 	stopOnDebris *BoolSetting
-	debrisMode   bool
+	debrisMode     bool
+	boreMode       bool
+	customBlock    string
+	bore           boreEngine
+	prevBorePos    mgl32.Vec3
+	hasPrevBorePos bool
 	avoidMobs    *BoolSetting
 	minHealth    *IntSetting
 	pickReserve  *IntSetting
 	foodReserve  *IntSetting
 	quitOnStop   *BoolSetting
+
+	// 3x3 Tunnel & Surroundings settings.
+	walkMode     *EnumSetting
+	pace         *EnumSetting
+	slope        *EnumSetting
+	tunnelWidth  *IntSetting
+	tunnelHeight *IntSetting
+	digInterior  *BoolSetting
+	clearLava    *BoolSetting
+	buildFloor   *BoolSetting
+	buildWalls   *BoolSetting
+	buildCeiling *BoolSetting
+	buildCorners *BoolSetting
+	blockSource  *EnumSetting
+	airPlace     *BoolSetting
+	boreReach        *IntSetting
+	lookahead        *IntSetting
+	placePerTick     *IntSetting
+	boreStopOnDebris *BoolSetting
+	mendPick         *BoolSetting
 
 	mgr            *Manager
 	pup            *puppet
@@ -179,11 +204,11 @@ func init() { Register(func() Module { return NewAutoTunnel() }) }
 // NewAutoTunnel returns a disabled, transient AutoTunnel module.
 func NewAutoTunnel() *AutoTunnel {
 	b := NewBase("autotunnel", "AutoTunnel", CatWorld,
-		"Safe 1x2 Nether auto-tunneler that avoids/detours around lava, fire, and gravel, bridges gaps, and spots Ancient Debris.")
-	return &AutoTunnel{
+		"Safe 1×2, Ancient Debris, and 3×3 enclosed Nether tunnels: avoids/detours around lava, fire, and gravel, bridges gaps, and spots Ancient Debris.")
+	m := &AutoTunnel{
 		Base:            b,
-		mode:            b.Enum("mode", "Mode", "regular", "regular", "debris"),
-		direction:       b.Enum("direction", "Direction", "facing", "facing", "north", "south", "east", "west"),
+		mode:            b.Enum("mode", "Mode", "regular", "regular", "debris", "3x3"),
+		direction:       b.Enum("direction", "Direction", "facing", "facing", "facing8", "north", "south", "east", "west", "ne", "nw", "se", "sw", "follow"),
 		length:          b.Int("length", "Length (0=endless)", 0, 0, 2000),
 		lavaMargin:      b.Int("lava_margin", "Lava Margin", 2, 1, 4),
 		detour:          b.Bool("detour", "Detour Around Lava", true),
@@ -199,6 +224,26 @@ func NewAutoTunnel() *AutoTunnel {
 		debrisSeen:      make(map[miner.Pos]bool),
 		borrowedRestore: -1,
 	}
+	b.Section("3×3 Tunnel & Surroundings")
+	m.walkMode = b.Enum("walk_mode", "Walk Mode", "auto", "auto", "manual")
+	m.pace = b.Enum("pace", "Pace", "walk", "walk", "sprint", "sprint_jump")
+	m.slope = b.Enum("slope", "Slope", "flat", "flat", "up", "down")
+	m.tunnelWidth = b.Int("tunnel_width", "Tunnel Width", 3, 1, 5)
+	m.tunnelHeight = b.Int("tunnel_height", "Tunnel Height", 3, 2, 4)
+	m.digInterior = b.Bool("dig_interior", "Dig Interior", true)
+	m.clearLava = b.Bool("clear_lava", "Clear Lava (Place & Dig)", true)
+	m.buildFloor = b.Bool("build_floor", "Build Floor", true)
+	m.buildWalls = b.Bool("build_walls", "Build Walls", true)
+	m.buildCeiling = b.Bool("build_ceiling", "Build Ceiling", true)
+	m.buildCorners = b.Bool("build_corners", "Build Shell Corners", true)
+	m.blockSource = b.Enum("block_source", "Filler Block", "auto", "auto", "held", "netherrack", "blackstone", "basalt", "cobblestone")
+	m.airPlace = b.Bool("air_place", "Air Place Fallback", false)
+	m.boreReach = b.Int("bore_reach", "Place Reach (blocks)", 5, 3, 7)
+	m.lookahead = b.Int("lookahead", "Lookahead Slices", 4, 1, 6)
+	m.placePerTick = b.Int("place_per_tick", "Blocks Placed / Tick", 8, 1, 16)
+	m.boreStopOnDebris = b.Bool("bore_stop_on_debris", "3×3 Stop on Debris", false)
+	m.mendPick = b.Bool("mend_pick", "Auto-mend Pickaxe (Quartz XP)", true)
+	return m
 }
 
 // Transient prevents AutoTunnel from auto-starting on join.
@@ -233,7 +278,10 @@ func (m *AutoTunnel) movementConflict() string {
 	return ""
 }
 
-func (m *AutoTunnel) resetRun(w *World, debrisMode bool) error {
+func (m *AutoTunnel) resetRun(w *World, mode string) error {
+	debrisMode := mode == "debris"
+	boreMode := mode == "3x3"
+
 	if c := m.movementConflict(); c != "" {
 		return fmt.Errorf("stop %s before starting AutoTunnel", c)
 	}
@@ -252,11 +300,16 @@ func (m *AutoTunnel) resetRun(w *World, debrisMode bool) error {
 		}
 	}
 
-	dx, dz := m.resolvedDir(w)
-	if debrisMode && w != nil {
-		// Debris mode goes to the nearest safe debris in any direction; facing only sets where it
-		// explores while none is in range.
-		dx, dz = cardinalForward(w.Self.Yaw)
+	var dx, dz int32
+	if boreMode {
+		dx, dz = m.resolvedDir8(w)
+	} else {
+		dx, dz = m.resolvedDir(w)
+		if debrisMode && w != nil {
+			// Debris mode goes to the nearest safe debris in any direction; facing only sets where it
+			// explores while none is in range.
+			dx, dz = cardinalForward(w.Self.Yaw)
+		}
 	}
 	origin := miner.Pos{}
 	yaw := float32(0)
@@ -299,9 +352,15 @@ func (m *AutoTunnel) resetRun(w *World, debrisMode bool) error {
 
 	m.state = tunnelStateActive
 	m.debrisMode = debrisMode
+	m.boreMode = boreMode
 	m.autoHome = false
 	m.origin = origin
 	m.dir = dir
+	if boreMode {
+		m.resetBore(w, origin, dir, yaw)
+	} else {
+		m.clearBore()
+	}
 	m.targetY = origin.Y
 	m.lastDir = m.dir
 	m.route = nil
@@ -373,8 +432,75 @@ func (m *AutoTunnel) resolvedDir(w *World) (int32, int32) {
 	return 0, 1
 }
 
+// resolvedDir8 returns the 8-way heading used in 3x3 bore mode (supporting diagonals, facing8, and follow).
+func (m *AutoTunnel) resolvedDir8(w *World) (int32, int32) {
+	if m.direction != nil {
+		switch strings.ToLower(m.direction.Value) {
+		case "north":
+			return 0, -1
+		case "south":
+			return 0, 1
+		case "east":
+			return 1, 0
+		case "west":
+			return -1, 0
+		case "ne":
+			return 1, -1
+		case "nw":
+			return -1, -1
+		case "se":
+			return 1, 1
+		case "sw":
+			return -1, 1
+		case "facing8", "follow":
+			if w != nil {
+				return octantForward(w.Self.Yaw)
+			}
+			return 0, 1
+		}
+	}
+	if w != nil {
+		return cardinalForward(w.Self.Yaw)
+	}
+	return 0, 1
+}
+
+func octantForward(yaw float32) (int32, int32) {
+	// Normalize yaw to [0, 360). Minecraft yaw: 0=+Z (South), 90=-X (West), 180=-Z (North), 270=+X (East).
+	y := math.Mod(float64(yaw), 360)
+	if y < 0 {
+		y += 360
+	}
+	switch {
+	case y >= 22.5 && y < 67.5:
+		return -1, 1
+	case y >= 67.5 && y < 112.5:
+		return -1, 0
+	case y >= 112.5 && y < 157.5:
+		return -1, -1
+	case y >= 157.5 && y < 202.5:
+		return 0, -1
+	case y >= 202.5 && y < 247.5:
+		return 1, -1
+	case y >= 247.5 && y < 292.5:
+		return 1, 0
+	case y >= 292.5 && y < 337.5:
+		return 1, 1
+	default:
+		return 0, 1
+	}
+}
+
 func dirLabel(dx, dz int32) string {
 	switch {
+	case dx > 0 && dz < 0:
+		return "ne"
+	case dx < 0 && dz < 0:
+		return "nw"
+	case dx > 0 && dz > 0:
+		return "se"
+	case dx < 0 && dz > 0:
+		return "sw"
 	case dx > 0:
 		return "east"
 	case dx < 0:
@@ -395,15 +521,21 @@ func (m *AutoTunnel) syncWorldState(w *World) {
 	active := m.active()
 	w.Self.setBreaking(breakOwnerAutoTunnel, active && m.breaker.active)
 	w.Self.setToolJob(toolJobAutoTunnel, active)
-	borrowing := active && ((m.bridge.active && m.bridge.restore >= 0) || m.borrowedRestore >= 0)
+	borrowing := active && ((m.bridge.active && m.bridge.restore >= 0) || m.borrowedRestore >= 0 ||
+		(m.boreMode && (m.bore.swapSettle > 0 || len(m.bore.inFlight) > 0)))
 	w.Self.setSlotBorrow(slotBorrowAutoTunnel, borrowing)
 }
 
 func (m *AutoTunnel) OnEnable(_ Ctx, w *World) error {
-	return m.resetRun(w, m.mode != nil && m.mode.Value == "debris")
+	mode := "regular"
+	if m.mode != nil && m.mode.Value != "" {
+		mode = m.mode.Value
+	}
+	return m.resetRun(w, mode)
 }
 
 func (m *AutoTunnel) OnDisable(ctx Ctx, w *World) error {
+	m.clearBore()
 	m.breaker.abort()
 	m.route = nil
 	m.walking = false
@@ -434,6 +566,7 @@ func (m *AutoTunnel) OnDisable(ctx Ctx, w *World) error {
 func (m *AutoTunnel) halt(ctx Ctx, w *World, reason string, warn bool) {
 	wasHalted := m.state == tunnelStateHalted
 	wasHome := m.state == tunnelStateHome
+	m.clearBore()
 	m.breaker.abort()
 	m.route = nil
 	m.walking = false
@@ -462,9 +595,13 @@ func (m *AutoTunnel) halt(ctx Ctx, w *World, reason string, warn bool) {
 	}
 	m.setEnabled(false)
 	if !wasHalted && reason != "" && ctx != nil {
-		prefix := "§eAutoTunnel:§r "
+		name := "AutoTunnel"
+		if m.boreMode {
+			name = "AutoTunnel (3×3)"
+		}
+		prefix := "§e" + name + ":§r "
 		if warn {
-			prefix = "§cAutoTunnel:§r "
+			prefix = "§c" + name + ":§r "
 		}
 		_ = ctx.Say(prefix + reason)
 		if warn && w != nil {
@@ -491,7 +628,7 @@ func (m *AutoTunnel) releasePuppet(ctx Ctx, w *World) {
 }
 
 func (m *AutoTunnel) HandleCommand(ctx Ctx, w *World, _ string, args []string) error {
-	const usage = "Usage: .autotunnel start [regular|debris] [facing|north|south|east|west (regular only)] [length] | home | drop <junk|item|slot>... | stop | status"
+	const usage = "Usage: .autotunnel start [regular|debris|3x3] [auto|manual] [walk|sprint|sprint_jump] [flat|up|down] [facing|facing8|north|south|east|west|ne|nw|se|sw|follow] [length] | to <x> [y] <z> | block <auto|held|item> | home | drop <junk|item|slot>... | stop | status"
 	if len(args) == 0 {
 		if m.Enabled() {
 			return ctx.Say(m.statusLine(w))
@@ -509,20 +646,116 @@ func (m *AutoTunnel) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 		return m.startHome(ctx, w)
 	case "drop":
 		return m.dropItems(ctx, w, args[1:])
+	case "block":
+		if len(args) == 1 {
+			cur := m.blockSource.Value
+			if m.customBlock != "" {
+				return ctx.Say(fmt.Sprintf("AutoTunnel: filler block = %s (block_source=%s).", m.customBlock, cur))
+			}
+			return ctx.Say(fmt.Sprintf("AutoTunnel: filler block = %s.", cur))
+		}
+		if len(args) > 2 {
+			return ctx.Say(usage)
+		}
+		low := strings.ToLower(args[1])
+		switch low {
+		case "auto", "held":
+			if err := m.blockSource.Set(low); err != nil {
+				return ctx.Say("AutoTunnel: " + err.Error())
+			}
+			m.customBlock = ""
+			return ctx.Say(fmt.Sprintf("AutoTunnel: filler block set to %s.", m.blockSource.Value))
+		default:
+			shortName := strings.TrimPrefix(low, "minecraft:")
+			if shortName == "" {
+				return ctx.Say(usage)
+			}
+			m.customBlock = "minecraft:" + shortName
+			if slices.Contains(m.blockSource.Options, shortName) {
+				_ = m.blockSource.Set(shortName)
+			} else {
+				_ = m.blockSource.Set("auto")
+			}
+			return ctx.Say(fmt.Sprintf("AutoTunnel: filler block set to %s.", m.customBlock))
+		}
 	case "start":
-		debrisMode := len(args) == 1 && m.mode != nil && m.mode.Value == "debris"
+		mode := "regular"
+		if len(args) == 1 && m.mode != nil && m.mode.Value != "" {
+			mode = m.mode.Value
+		}
 		sawMode := false
 		for _, a := range args[1:] {
 			low := strings.ToLower(a)
 			switch low {
 			case "debris":
-				debrisMode = true
+				mode = "debris"
 				sawMode = true
 			case "regular":
-				debrisMode = false
+				mode = "regular"
 				sawMode = true
-			case "facing", "north", "south", "east", "west":
+			case "3x3", "highway", "bore":
+				mode = "3x3"
+				sawMode = true
+			case "auto", "manual":
+				if m.walkMode != nil {
+					if err := m.walkMode.Set(low); err != nil {
+						return ctx.Say("AutoTunnel: " + err.Error())
+					}
+				}
+			case "walk", "sprint", "sprint_jump":
+				if m.pace != nil {
+					if err := m.pace.Set(low); err != nil {
+						return ctx.Say("AutoTunnel: " + err.Error())
+					}
+				}
+			case "run":
+				if m.pace != nil {
+					if err := m.pace.Set("sprint"); err != nil {
+						return ctx.Say("AutoTunnel: " + err.Error())
+					}
+				}
+			case "sprintjump", "runjump", "jump":
+				if m.pace != nil {
+					if err := m.pace.Set("sprint_jump"); err != nil {
+						return ctx.Say("AutoTunnel: " + err.Error())
+					}
+				}
+			case "flat", "up", "down":
+				if m.slope != nil {
+					if err := m.slope.Set(low); err != nil {
+						return ctx.Say("AutoTunnel: " + err.Error())
+					}
+				}
+			case "stairs_up", "stairup":
+				if m.slope != nil {
+					if err := m.slope.Set("up"); err != nil {
+						return ctx.Say("AutoTunnel: " + err.Error())
+					}
+				}
+			case "stairs_down", "stairdown":
+				if m.slope != nil {
+					if err := m.slope.Set("down"); err != nil {
+						return ctx.Say("AutoTunnel: " + err.Error())
+					}
+				}
+			case "facing", "facing8", "north", "south", "east", "west", "ne", "nw", "se", "sw", "follow":
 				if err := m.direction.Set(low); err != nil {
+					return ctx.Say("AutoTunnel: " + err.Error())
+				}
+			case "northeast":
+				if err := m.direction.Set("ne"); err != nil {
+					return ctx.Say("AutoTunnel: " + err.Error())
+				}
+			case "northwest":
+				if err := m.direction.Set("nw"); err != nil {
+					return ctx.Say("AutoTunnel: " + err.Error())
+				}
+			case "southeast":
+				if err := m.direction.Set("se"); err != nil {
+					return ctx.Say("AutoTunnel: " + err.Error())
+				}
+			case "southwest":
+				if err := m.direction.Set("sw"); err != nil {
 					return ctx.Say("AutoTunnel: " + err.Error())
 				}
 			default:
@@ -535,15 +768,11 @@ func (m *AutoTunnel) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 				}
 			}
 		}
-		if err := m.resetRun(w, debrisMode); err != nil {
+		if err := m.resetRun(w, mode); err != nil {
 			return ctx.Say("AutoTunnel: " + err.Error())
 		}
 		if sawMode && m.mode != nil {
-			if debrisMode {
-				_ = m.mode.Set("debris")
-			} else {
-				_ = m.mode.Set("regular")
-			}
+			_ = m.mode.Set(mode)
 		}
 		m.setEnabled(true)
 		m.syncWorldState(w)
@@ -551,15 +780,102 @@ func (m *AutoTunnel) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 		if m.length.Value > 0 {
 			lenText = fmt.Sprintf("%d blocks", m.length.Value)
 		}
-		mode := ""
+		modeNote := ""
 		if m.debrisMode {
-			mode = " · covered Ancient Debris, nearest first (explores the way you face while none is in range)"
+			modeNote = " · covered Ancient Debris, nearest first (explores the way you face while none is in range)"
 			if m.origin.Y < 8 || m.origin.Y > 22 {
-				mode += fmt.Sprintf(" · §eY %d: most debris is at Y 8-22 (best 15)§r", m.origin.Y)
+				modeNote += fmt.Sprintf(" · §eY %d: most debris is at Y 8-22 (best 15)§r", m.origin.Y)
 			}
+		} else if m.boreMode {
+			walk := "auto"
+			if m.walkMode != nil {
+				walk = m.walkMode.Value
+			}
+			pace := "walk"
+			if m.pace != nil {
+				pace = m.pace.Value
+			}
+			slope := "flat"
+			if m.slope != nil {
+				slope = m.slope.Value
+			}
+			wVal, hVal := 3, 3
+			if m.tunnelWidth != nil {
+				wVal = m.tunnelWidth.Value
+			}
+			if m.tunnelHeight != nil {
+				hVal = m.tunnelHeight.Value
+			}
+			modeNote = fmt.Sprintf(" · %dx%d tunnel (walk=%s, pace=%s, slope=%s)", wVal, hVal, walk, pace, slope)
 		}
-		return ctx.Say(fmt.Sprintf("AutoTunnel started (%s, %s, lava_margin=%d)%s.",
-			dirLabel(m.dir.X, m.dir.Z), lenText, m.lavaMargin.Value, mode))
+		startedLabel := "AutoTunnel started"
+		if m.boreMode {
+			startedLabel = "AutoTunnel (3×3) started"
+		}
+		return ctx.Say(fmt.Sprintf("%s (%s, %s, lava_margin=%d)%s.",
+			startedLabel, dirLabel(m.dir.X, m.dir.Z), lenText, m.lavaMargin.Value, modeNote))
+	case "to":
+		if w == nil || w.Self.Dead {
+			return ctx.Say("AutoTunnel (3×3): join a world first.")
+		}
+		if len(args) != 3 && len(args) != 4 {
+			return ctx.Say("Usage: .autotunnel to <x> [y] <z>")
+		}
+		xVal, errX := strconv.Atoi(args[1])
+		var yVal, zVal int
+		var hasY bool
+		var errY, errZ error
+		if len(args) == 3 {
+			zVal, errZ = strconv.Atoi(args[2])
+		} else {
+			yVal, errY = strconv.Atoi(args[2])
+			zVal, errZ = strconv.Atoi(args[3])
+			hasY = true
+		}
+		if errX != nil || errY != nil || errZ != nil {
+			return ctx.Say("Usage: .autotunnel to <x> [y] <z>")
+		}
+		from := selfFeetPos(w)
+		target := miner.Pos{X: int32(xVal), Y: int32(yVal), Z: int32(zVal)}
+		if !hasY {
+			target.Y = from.Y
+		}
+		legs, slopeMode, err := borePlanLegs(from, target, hasY)
+		if err != nil {
+			return ctx.Say("AutoTunnel (3×3): " + err.Error())
+		}
+		if len(legs) == 0 {
+			return ctx.Say(fmt.Sprintf("AutoTunnel (3×3): already at target (%d, %d, %d).", target.X, target.Y, target.Z))
+		}
+		if m.walkMode != nil {
+			_ = m.walkMode.Set("auto")
+		}
+		if m.slope != nil {
+			_ = m.slope.Set(slopeMode)
+		}
+		if err := m.resetRun(w, "3x3"); err != nil {
+			return ctx.Say("AutoTunnel (3×3): " + err.Error())
+		}
+		if m.mode != nil {
+			_ = m.mode.Set("3x3")
+		}
+		m.bore.setTarget(legs, target, hasY)
+		m.dir = m.bore.dir
+		totalLen := 0
+		for _, leg := range legs {
+			totalLen += leg.length
+		}
+		if m.length != nil {
+			_ = m.length.Set(strconv.Itoa(totalLen))
+		}
+		m.setEnabled(true)
+		m.syncWorldState(w)
+		if hasY {
+			return ctx.Say(fmt.Sprintf("AutoTunnel (3×3) started toward (%d, %d, %d) · %d leg(s), %d blocks (%s).",
+				target.X, target.Y, target.Z, len(legs), totalLen, slopeMode))
+		}
+		return ctx.Say(fmt.Sprintf("AutoTunnel (3×3) started toward (%d, %d) · %d leg(s), %d blocks.",
+			target.X, target.Z, len(legs), totalLen))
 	default:
 		return ctx.Say(usage)
 	}
@@ -568,7 +884,12 @@ func (m *AutoTunnel) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 func (m *AutoTunnel) statusLine(w *World) string {
 	dir := dirLabel(m.dir.X, m.dir.Z)
 	if m.dir == (miner.Pos{}) && w != nil {
-		dx, dz := m.resolvedDir(w)
+		var dx, dz int32
+		if m.boreMode || (m.mode != nil && m.mode.Value == "3x3") {
+			dx, dz = m.resolvedDir8(w)
+		} else {
+			dx, dz = m.resolvedDir(w)
+		}
 		dir = dirLabel(dx, dz)
 	}
 	target := "endless"
@@ -584,6 +905,21 @@ func (m *AutoTunnel) statusLine(w *World) string {
 	if m.debrisMode {
 		line += fmt.Sprintf(" debris=%d", m.debrisMined)
 	}
+	if m.boreMode {
+		walk := "auto"
+		if m.walkMode != nil {
+			walk = m.walkMode.Value
+		}
+		pace := "walk"
+		if m.pace != nil {
+			pace = m.pace.Value
+		}
+		slope := "flat"
+		if m.slope != nil {
+			slope = m.slope.Value
+		}
+		line += fmt.Sprintf(" mode=3x3 walk=%s pace=%s slope=%s %s", walk, pace, slope, m.bore.statusSummary())
+	}
 	if m.statusNote != "" {
 		line += " (" + m.statusNote + ")"
 	}
@@ -593,6 +929,20 @@ func (m *AutoTunnel) statusLine(w *World) string {
 func (m *AutoTunnel) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
 	if m.pup != nil && m.pup.onServer(w, pk) {
 		return nil, true
+	}
+	if m.boreMode {
+		switch p := pk.(type) {
+		case *packet.UpdateBlock:
+			if p.Layer == 0 {
+				m.bore.onBlockUpdate(w, p.Position, p.NewBlockRuntimeID)
+			}
+		case *packet.UpdateSubChunkBlocks:
+			for _, ch := range p.Blocks {
+				m.bore.onBlockUpdate(w, ch.BlockPos, ch.BlockRuntimeID)
+			}
+		case *packet.InventoryContent, *packet.InventorySlot, *packet.InventoryTransaction:
+			m.bore.uses.observe(w)
+		}
 	}
 	switch p := pk.(type) {
 	case *packet.Respawn:
@@ -621,6 +971,9 @@ func (m *AutoTunnel) OnTick(ctx Ctx, w *World) error {
 	}
 	if m.state == tunnelStateHalted {
 		m.syncWorldState(w)
+		return nil
+	}
+	if m.boreOnTick(ctx, w) {
 		return nil
 	}
 	// Check vitals/health/damage & mobs/fluids even before PlayerAuthInput arrives.
@@ -755,6 +1108,9 @@ func (m *AutoTunnel) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet
 		m.syncWorldState(w)
 		return p, false
 	}
+	if res, drop, handled := m.boreOnClientPacket(ctx, w, p); handled {
+		return res, drop
+	}
 	if m.pup == nil {
 		m.pup = newPuppet()
 	}
@@ -783,6 +1139,9 @@ func (m *AutoTunnel) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet
 }
 
 func (m *AutoTunnel) buildPuppetGoal(w *World) puppetGoal {
+	if m.boreMode {
+		return m.borePuppetGoal(w)
+	}
 	var g puppetGoal
 	if pg, ok := m.debrisPickupGoal(w); ok {
 		g = pg
@@ -1889,8 +2248,16 @@ func (m *AutoTunnel) canBridgeFrom(w *World, from, targetFloor miner.Pos) bool {
 }
 
 func (m *AutoTunnel) scanDebris(ctx Ctx, w *World, feet miner.Pos) bool {
+	return m.scanDebrisOpt(ctx, w, feet, m.stopOnDebris.Value)
+}
+
+func (m *AutoTunnel) scanDebrisOpt(ctx Ctx, w *World, feet miner.Pos, stop bool) bool {
 	if w == nil {
 		return false
+	}
+	label := "AutoTunnel"
+	if m.boreMode {
+		label = "AutoTunnel (3×3)"
 	}
 	for dx := int32(-tunnelDebrisRadius); dx <= tunnelDebrisRadius; dx++ {
 		for dy := int32(-1); dy <= 3; dy++ {
@@ -1905,7 +2272,7 @@ func (m *AutoTunnel) scanDebris(ctx Ctx, w *World, feet miner.Pos) bool {
 				}
 				m.debrisSeen[p] = true
 				if ctx != nil {
-					_ = ctx.Say(fmt.Sprintf("§dAutoTunnel:§r Ancient Debris spotted at (%d, %d, %d)!", p.X, p.Y, p.Z))
+					_ = ctx.Say(fmt.Sprintf("§d%s:§r Ancient Debris spotted at (%d, %d, %d)!", label, p.X, p.Y, p.Z))
 					_ = ctx.SendToClient(&packet.SetTitle{
 						ActionType:      packet.TitleActionSetActionBar,
 						Text:            fmt.Sprintf("§d✦ Ancient Debris at (%d, %d, %d)", p.X, p.Y, p.Z),
@@ -1921,7 +2288,7 @@ func (m *AutoTunnel) scanDebris(ctx Ctx, w *World, feet miner.Pos) bool {
 						BypassListenerRangeCheck: true,
 					})
 				}
-				if m.stopOnDebris.Value {
+				if stop {
 					m.halt(ctx, w, fmt.Sprintf("Ancient Debris found at (%d, %d, %d)", p.X, p.Y, p.Z), false)
 					return true
 				}
@@ -2077,12 +2444,41 @@ func tunnelToolFor(w *World, blockName string, pickReserve int) (slot int, failR
 		}
 		return -1, fmt.Sprintf("no usable pickaxe for %s", b)
 	}
-	// Shovel/axe/hoe/shears preferred: hand/any item still harvests dirt/soul_sand/glowstone/wart safely.
-	slot = w.Self.HeldSlot
-	if slot < 0 || slot >= 9 {
-		slot = 0
+	// Shovel/axe/hoe/shears preferred: never sacrifice pickaxe durability on non-pick blocks
+	// if an empty or non-durability hotbar slot is available.
+	cur := w.Self.HeldSlot
+	if cur < 0 || cur >= 9 {
+		cur = 0
 	}
-	return slot, ""
+	nonToolSlot := func(it protocol.ItemInstance) bool {
+		if it.Stack.NetworkID == 0 || it.Stack.Count == 0 {
+			return true
+		}
+		name := w.ItemName(it)
+		if _, _, hasDur := itemDurabilityLeft(w, it); hasDur {
+			return false
+		}
+		for _, k := range []string{"pickaxe", "shovel", "axe", "hoe", "sword", "shears"} {
+			if toolRank(name, k) > 0 {
+				return false
+			}
+		}
+		return true
+	}
+	if nonToolSlot(w.Inventory[cur]) {
+		return cur, ""
+	}
+	for s := 0; s < 9; s++ {
+		if w.Inventory[s].Stack.NetworkID == 0 || w.Inventory[s].Stack.Count == 0 {
+			return s, ""
+		}
+	}
+	for s := 0; s < 9; s++ {
+		if nonToolSlot(w.Inventory[s]) {
+			return s, ""
+		}
+	}
+	return cur, ""
 }
 
 func tunnelAdd(a, b miner.Pos) miner.Pos          { return miner.Pos{X: a.X + b.X, Y: a.Y + b.Y, Z: a.Z + b.Z} }

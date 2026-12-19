@@ -467,3 +467,256 @@ func TestSignedYawDiffWrapsShortestWay(t *testing.T) {
 		}
 	}
 }
+
+func TestPuppetSprintSpeedAndFlags(t *testing.T) {
+	blocks := blockSet{}.floor(-1, -5, 80, -2, 2)
+	w := blocks.world()
+	pp := newPuppet()
+	pp.engage(w, mgl32.Vec3{0.5, EyeHeight, 0.5}, 0)
+
+	g := puppetGoal{active: true, target: mgl32.Vec2{70.5, 0.5}, sprint: true}
+	var lastDisp float32
+	for tick := uint64(1); tick <= 40; tick++ {
+		prevX := pp.body.feet[0]
+		out := pp.apply(nil, w, &packet.PlayerAuthInput{Tick: tick}, g)
+		lastDisp = pp.body.feet[0] - prevX
+
+		switch tick {
+		case 1:
+			if !out.InputData.Load(packet.InputFlagStartSprinting) ||
+				!out.InputData.Load(packet.InputFlagSprinting) ||
+				!out.InputData.Load(packet.InputFlagSprintDown) ||
+				out.InputData.Load(packet.InputFlagStopSprinting) {
+				t.Fatalf("tick 1 sprint flags wrong: start=%v sprinting=%v down=%v stop=%v",
+					out.InputData.Load(packet.InputFlagStartSprinting),
+					out.InputData.Load(packet.InputFlagSprinting),
+					out.InputData.Load(packet.InputFlagSprintDown),
+					out.InputData.Load(packet.InputFlagStopSprinting))
+			}
+		default:
+			if out.InputData.Load(packet.InputFlagStartSprinting) ||
+				!out.InputData.Load(packet.InputFlagSprinting) ||
+				!out.InputData.Load(packet.InputFlagSprintDown) ||
+				out.InputData.Load(packet.InputFlagStopSprinting) {
+				t.Fatalf("tick %d sprint flags wrong: start=%v sprinting=%v down=%v stop=%v", tick,
+					out.InputData.Load(packet.InputFlagStartSprinting),
+					out.InputData.Load(packet.InputFlagSprinting),
+					out.InputData.Load(packet.InputFlagSprintDown),
+					out.InputData.Load(packet.InputFlagStopSprinting))
+			}
+		}
+		if !near(out.MoveVector[1], 1, 0.05) {
+			t.Fatalf("tick %d move vector = %v, want forward ≈1", tick, out.MoveVector)
+		}
+	}
+	// Sprint cruise displacement is 1.3 * 0.2203 ≈ 0.2864 blocks/tick.
+	if !near(lastDisp, 0.2864, 0.002) {
+		t.Fatalf("sprint cruise displacement %.4f/tick, want ≈0.2864", lastDisp)
+	}
+
+	// Stopping clears sprint and emits StopSprinting once.
+	stopOut := pp.apply(nil, w, &packet.PlayerAuthInput{Tick: 41}, puppetGoal{active: false})
+	if !stopOut.InputData.Load(packet.InputFlagStopSprinting) ||
+		stopOut.InputData.Load(packet.InputFlagSprinting) ||
+		stopOut.InputData.Load(packet.InputFlagSprintDown) ||
+		pp.sprinting {
+		t.Fatalf("stop tick flags wrong: stop=%v sprinting=%v down=%v state=%v",
+			stopOut.InputData.Load(packet.InputFlagStopSprinting),
+			stopOut.InputData.Load(packet.InputFlagSprinting),
+			stopOut.InputData.Load(packet.InputFlagSprintDown),
+			pp.sprinting)
+	}
+	idleOut := pp.apply(nil, w, &packet.PlayerAuthInput{Tick: 42}, puppetGoal{active: false})
+	if idleOut.InputData.Load(packet.InputFlagStopSprinting) || idleOut.InputData.Load(packet.InputFlagSprinting) {
+		t.Fatalf("idle tick should not emit sprint flags: stop=%v sprinting=%v",
+			idleOut.InputData.Load(packet.InputFlagStopSprinting),
+			idleOut.InputData.Load(packet.InputFlagSprinting))
+	}
+}
+
+func TestPuppetSprintJumpAndCeilingBonk(t *testing.T) {
+	// Verify exact +0.2 horizontal impulse on a sprint-jump tick.
+	flat := blockSet{}.floor(-1, -5, 100, -2, 2)
+	bJump := puppetBody{feet: mgl32.Vec3{0.5, 0, 0.5}, onGround: true}
+	_, jumped := bJump.step(puppetInput{accel: mgl32.Vec2{0, 0}, jump: true, sprint: true, sprintYaw: -90}, puppetWalkSpeed, flat.solid)
+	if !jumped {
+		t.Fatalf("expected jump from ground")
+	}
+	wantX := float32(0.5) + float32(puppetSprintJumpBoost)*float32(puppetAirFric)
+	if !near(bJump.feet[0], 0.5+puppetSprintJumpBoost, 1e-4) || !near(bJump.vel[0], float32(puppetSprintJumpBoost)*float32(puppetAirFric), 1e-4) {
+		t.Fatalf("sprint-jump impulse mismatch: feet.x=%.4f (want %.4f) vel.x=%.4f (want %.4f)",
+			bJump.feet[0], 0.5+puppetSprintJumpBoost, bJump.vel[0], wantX-0.5)
+	}
+
+	// Compare sprint-jump vs ground sprint distance over 40 ticks under a 3-tall ceiling (y=3 solid).
+	ceiling := blockSet{}.floor(-1, -5, 100, -2, 2).floor(3, -5, 100, -2, 2)
+	w := ceiling.world()
+
+	groundPP := newPuppet()
+	groundPP.engage(w, mgl32.Vec3{0.5, EyeHeight, 0.5}, -90)
+	jumpPP := newPuppet()
+	jumpPP.engage(w, mgl32.Vec3{0.5, EyeHeight, 0.5}, -90)
+
+	groundGoal := puppetGoal{active: true, target: mgl32.Vec2{90.5, 0.5}, sprint: true}
+	jumpGoal := puppetGoal{active: true, target: mgl32.Vec2{90.5, 0.5}, sprint: true, sprintJump: true}
+
+	maxY := float32(0)
+	bonked := false
+	landedAfterBonk := false
+	jumpCount := 0
+	for tick := uint64(1); tick <= 40; tick++ {
+		groundPP.apply(nil, w, &packet.PlayerAuthInput{Tick: tick}, groundGoal)
+		out := jumpPP.apply(nil, w, &packet.PlayerAuthInput{Tick: tick}, jumpGoal)
+		if out.InputData.Load(packet.InputFlagStartJumping) {
+			jumpCount++
+		}
+		if jumpPP.body.feet[1] > maxY {
+			maxY = jumpPP.body.feet[1]
+		}
+		if near(jumpPP.body.feet[1], 3-puppetHeight, 1e-4) && near(jumpPP.body.vel[1], -puppetGravity*puppetDrag, 1e-4) {
+			bonked = true
+		}
+		if bonked && jumpPP.body.onGround {
+			landedAfterBonk = true
+		}
+		if jumpPP.body.feet[1]+puppetHeight > 3+1e-4 {
+			t.Fatalf("tick %d clipped into y=3 ceiling: feet.y=%.4f", tick, jumpPP.body.feet[1])
+		}
+	}
+	if jumpPP.body.feet[0] <= groundPP.body.feet[0] {
+		t.Fatalf("sprint-jump x=%.3f did not outpace ground sprint x=%.3f", jumpPP.body.feet[0], groundPP.body.feet[0])
+	}
+	if !bonked || !landedAfterBonk || jumpCount < 2 || maxY > 3-puppetHeight+1e-4 {
+		t.Fatalf("3-tall ceiling bonk failed: bonked=%v landed=%v jumps=%d maxY=%.4f", bonked, landedAfterBonk, jumpCount, maxY)
+	}
+}
+
+func TestPuppetSprintHungerGate(t *testing.T) {
+	blocks := blockSet{}.floor(-1, -5, 60, -2, 2)
+	w := blocks.world()
+	w.Self.Hunger = 6 // at or below 6 blocks sprinting
+	pp := newPuppet()
+	pp.engage(w, mgl32.Vec3{0.5, EyeHeight, 0.5}, -90)
+
+	g := puppetGoal{active: true, target: mgl32.Vec2{50.5, 0.5}, sprint: true, sprintJump: true}
+	var lastDisp float32
+	for tick := uint64(1); tick <= 40; tick++ {
+		prevX := pp.body.feet[0]
+		out := pp.apply(nil, w, &packet.PlayerAuthInput{Tick: tick}, g)
+		lastDisp = pp.body.feet[0] - prevX
+		if out.InputData.Load(packet.InputFlagStartSprinting) ||
+			out.InputData.Load(packet.InputFlagSprinting) ||
+			out.InputData.Load(packet.InputFlagSprintDown) ||
+			out.InputData.Load(packet.InputFlagStartJumping) {
+			t.Fatalf("tick %d emitted sprint/sprintJump flags at hunger 6", tick)
+		}
+	}
+	if !near(lastDisp, 0.2203, 0.002) {
+		t.Fatalf("hunger=6 cruise %.4f/tick, want walk speed ≈0.2203", lastDisp)
+	}
+
+	// Rising above 6 enables sprinting; dropping back to 6 emits StopSprinting.
+	w.Self.Hunger = 7
+	startOut := pp.apply(nil, w, &packet.PlayerAuthInput{Tick: 41}, g)
+	if !startOut.InputData.Load(packet.InputFlagStartSprinting) || !startOut.InputData.Load(packet.InputFlagSprinting) {
+		t.Fatalf("hunger=7 should start sprinting")
+	}
+	w.Self.Hunger = 6
+	stopOut := pp.apply(nil, w, &packet.PlayerAuthInput{Tick: 42}, g)
+	if !stopOut.InputData.Load(packet.InputFlagStopSprinting) || stopOut.InputData.Load(packet.InputFlagSprinting) {
+		t.Fatalf("hunger drop to 6 should emit StopSprinting")
+	}
+}
+
+func TestPuppetSprintLookGate(t *testing.T) {
+	blocks := blockSet{}.floor(-1, -5, 60, -5, 5)
+	w := blocks.world()
+	pp := newPuppet()
+	pp.engage(w, mgl32.Vec3{0.5, EyeHeight, 0.5}, -90)
+
+	// Looking 90 degrees away (+Z, yaw 0 while moving +X, yaw -90) must suppress sprint.
+	sideLook := puppetGoal{
+		active:     true,
+		target:     mgl32.Vec2{50.5, 0.5},
+		sprint:     true,
+		sprintJump: true,
+		look:       protocol.Option(mgl32.Vec3{0.5, EyeHeight, 10.5}),
+	}
+	out := pp.apply(nil, w, &packet.PlayerAuthInput{Tick: 1}, sideLook)
+	if out.InputData.Load(packet.InputFlagStartSprinting) || out.InputData.Load(packet.InputFlagSprinting) || out.InputData.Load(packet.InputFlagStartJumping) {
+		t.Fatalf("looking 90° off movement must suppress sprint and sprint-jump")
+	}
+
+	// Looking within 45 degrees (~26.6° off) allows sprinting.
+	nearLook := sideLook
+	nearLook.look = protocol.Option(mgl32.Vec3{20.5, EyeHeight, 10.5})
+	out = pp.apply(nil, w, &packet.PlayerAuthInput{Tick: 2}, nearLook)
+	if !out.InputData.Load(packet.InputFlagStartSprinting) || !out.InputData.Load(packet.InputFlagSprinting) {
+		t.Fatalf("looking within 45° must allow sprint")
+	}
+}
+
+func TestPuppetSprintDiagonal45(t *testing.T) {
+	blocks := blockSet{}.floor(-1, -2, 40, -2, 40)
+	w := blocks.world()
+	pp := newPuppet()
+	pp.engage(w, mgl32.Vec3{0.5, EyeHeight, 0.5}, -45)
+
+	g := puppetGoal{active: true, target: mgl32.Vec2{30.5, 30.5}, sprint: true, sprintJump: true}
+	jumps := 0
+	for tick := uint64(1); tick <= 45; tick++ {
+		out := pp.apply(nil, w, &packet.PlayerAuthInput{Tick: tick}, g)
+		if yawAngleDiff(out.Yaw, -45) > 1.0 {
+			t.Fatalf("tick %d yaw=%.2f deviated from -45° diagonal", tick, out.Yaw)
+		}
+		if out.MoveVector[1] <= 0.1 {
+			t.Fatalf("tick %d moveVector=%v, want forward > 0.1 without braking oscillation", tick, out.MoveVector)
+		}
+		if !out.InputData.Load(packet.InputFlagUp) || out.InputData.Load(packet.InputFlagDown) {
+			t.Fatalf("tick %d Up=%v Down=%v, want forward only", tick,
+				out.InputData.Load(packet.InputFlagUp), out.InputData.Load(packet.InputFlagDown))
+		}
+		if out.InputData.Load(packet.InputFlagStartJumping) {
+			jumps++
+		}
+	}
+	if jumps < 3 {
+		t.Fatalf("expected multiple diagonal sprint-jumps, got %d", jumps)
+	}
+	if !near(pp.body.feet[0], pp.body.feet[2], 0.05) || pp.body.feet[0] < 10 {
+		t.Fatalf("diagonal drift or low speed: feet=%v", pp.body.feet)
+	}
+}
+
+func TestPuppetSprintCorrectionReplay(t *testing.T) {
+	blocks := blockSet{}.floor(-1, -5, 60, -5, 60)
+	w := blocks.world()
+	pp := newPuppet()
+	pp.engage(w, mgl32.Vec3{0.5, EyeHeight, 0.5}, -45)
+
+	g := puppetGoal{active: true, target: mgl32.Vec2{40.5, 40.5}, sprint: true, sprintJump: true}
+	var at5 puppetBody
+	for tick := uint64(1); tick <= 15; tick++ {
+		pp.apply(nil, w, &packet.PlayerAuthInput{Tick: tick}, g)
+		if tick == 5 {
+			at5 = pp.body
+		}
+	}
+	want := pp.body
+
+	// Rewind to tick 5 exact state and replay ticks 6..15 (including airborne and jump commands).
+	pp.correct(w, at5.feet.Add(mgl32.Vec3{0, EyeHeight, 0}), at5.vel, at5.onGround, 5)
+	if d := pp.body.feet.Sub(want.feet).Len(); d > 1e-5 {
+		t.Fatalf("sprint replay feet=%v, want %v (diff %.6f)", pp.body.feet, want.feet, d)
+	}
+	if d := pp.body.vel.Sub(want.vel).Len(); d > 1e-5 {
+		t.Fatalf("sprint replay vel=%v, want %v (diff %.6f)", pp.body.vel, want.vel, d)
+	}
+
+	// Rewind with a 0.25-block server offset at tick 5: replayed sprint-jump commands keep that offset.
+	shifted := at5.feet.Sub(mgl32.Vec3{0.25, 0, 0})
+	pp.correct(w, shifted.Add(mgl32.Vec3{0, EyeHeight, 0}), at5.vel, at5.onGround, 5)
+	if !near(pp.body.feet[0], want.feet[0]-0.25, 0.01) || !near(pp.body.feet[2], want.feet[2], 0.01) {
+		t.Fatalf("offset replay feet=%v, want ≈(%v, %v, %v)", pp.body.feet, want.feet[0]-0.25, want.feet[1], want.feet[2])
+	}
+}

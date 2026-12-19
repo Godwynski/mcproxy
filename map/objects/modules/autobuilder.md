@@ -24,7 +24,7 @@ Three layers stay strictly separated: `internal/mcstructure` parses/validates `.
 - Realm-safe timing: the relay calls `SetRealmTarget(target.IsRealm)` on session start; a Realm target forces the `realm_safe` setting on, widening the in-flight placement timeout from 12 to 30 ticks (`builderRealmInFlightTimeoutTicks`).
 - `internal/proxy/autobuild.go` + `internal/launcher/autobuild_api.go`: exposes `GET /api/autobuild`, `GET /api/autobuild/structures`, `GET /api/autobuild/preview`, `POST /api/autobuild/import`, `POST /api/autobuild/action`.
 
-Citations: `internal/mcstructure/parse.go:21-80`, `internal/mcstructure/upgrade.go:57-112`, `internal/mcstructure/library.go:23`, `internal/mcstructure/placement.go:7`, `internal/hack/mod_autobuilder.go:22-81`, `internal/hack/mod_autobuilder_batch.go:13-333`, `internal/hack/mod_autobuilder.go:262-274`, `internal/proxy/relay.go:818`, `internal/proxy/autobuild.go:17-60`, `internal/launcher/autobuild_api.go:17-31`.
+Citations: `internal/mcstructure/parse.go:21-80`, `internal/mcstructure/upgrade.go:57-112`, `internal/mcstructure/library.go:23`, `internal/mcstructure/placement.go:7`, `internal/hack/mod_autobuilder.go:22-81`, `internal/hack/mod_autobuilder_batch.go:13-333`, `internal/hack/mod_autobuilder.go:262-274`, `internal/proxy/relay.go:819`, `internal/proxy/autobuild.go:17-60`, `internal/launcher/autobuild_api.go:17-31`.
 
 ## Connected to
 

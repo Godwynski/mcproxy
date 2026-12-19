@@ -1,6 +1,9 @@
 package hack
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
@@ -280,4 +283,62 @@ func (w *World) observeStackResponseServer(p *packet.ItemStackResponse) {
 			}
 		}
 	}
+}
+
+// moveToHotbar moves the stack in main-inventory slot src into the hotbar: into an empty slot when
+// there is one, else swapped with the last hotbar slot. It updates the local copy and the client
+// right away and rolls both back if the server refuses; who names the module in that message.
+// It returns the hotbar slot the stack goes to.
+func (w *World) moveToHotbar(ctx Ctx, src int, who string) (int, error) {
+	if src < 9 || src >= len(w.Inventory) {
+		return -1, fmt.Errorf("slot %d is not in the main inventory", src)
+	}
+	dst := -1
+	for i := 0; i < 9 && i < len(w.Inventory); i++ {
+		if w.ItemName(w.Inventory[i]) == "" {
+			dst = i
+			break
+		}
+	}
+	swap := dst < 0
+	if swap {
+		dst = 8
+	}
+	from, to := w.Inventory[src], w.Inventory[dst]
+	srcInfo := protocol.StackRequestSlotInfo{Container: protocol.FullContainerName{ContainerID: protocol.ContainerInventory}, Slot: byte(src), StackNetworkID: from.StackNetworkID}
+	dstInfo := protocol.StackRequestSlotInfo{Container: protocol.FullContainerName{ContainerID: protocol.ContainerHotBar}, Slot: byte(dst), StackNetworkID: to.StackNetworkID}
+	var act protocol.StackRequestAction
+	if swap {
+		act = &protocol.SwapStackRequestAction{Source: srcInfo, Destination: dstInfo}
+	} else {
+		place := &protocol.PlaceStackRequestAction{}
+		place.Count, place.Source, place.Destination = byte(from.Stack.Count), srcInfo, dstInfo
+		act = place
+	}
+	restore := func() {
+		w.Inventory[src], w.Inventory[dst] = from, to
+		_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(src), NewItem: from})
+		_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(dst), NewItem: to})
+	}
+	reqID := w.Inv.NextRequestID()
+	done := func(r protocol.ItemStackResponse) {
+		if r.Status != protocol.ItemStackResponseStatusOK {
+			restore()
+			_ = ctx.Say(who + ": the server refused moving " + itemLabelOf(w, from) + " to the hotbar.")
+			return
+		}
+		w.applyStackSlots(ctx, r)
+	}
+	if err := w.Inv.Send(ctx, w.Self.RuntimeID, protocol.ItemStackRequest{RequestID: reqID, Actions: []protocol.StackRequestAction{act}}, restore, done); err != nil {
+		return -1, fmt.Errorf("could not move %s to the hotbar: %v", itemLabelOf(w, from), err)
+	}
+	w.Inventory[src], w.Inventory[dst] = to, from
+	_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(src), NewItem: to})
+	_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(dst), NewItem: from})
+	return dst, nil
+}
+
+// itemLabelOf is an item's plain name for chat ("firework rocket").
+func itemLabelOf(w *World, it protocol.ItemInstance) string {
+	return strings.ReplaceAll(strings.TrimPrefix(w.ItemName(it), "minecraft:"), "_", " ")
 }

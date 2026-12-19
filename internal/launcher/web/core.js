@@ -7,7 +7,7 @@ const RISK = {
     "autoweapon", "autoarmor", "autofish", "autoleave", "antiblind",
     "dangeralert", "itemesp", "durability", "replenish", "breadcrumbs",
     "autotool", "safewalk", "cheststealer", "chestindex", "autopotion",
-    "autofarm", "veinminer", "autotorch", "autoshield", "projectileguard",
+    "autofarm", "veinminer", "autotorch", "autoshield", "projectileguard", "elytra",
   ]),
   rubberBand: new Set(["fly", "nofall", "velocity", "safewalk"]),
   liveVerified: new Set(["esp", "tracers", "nametags", "fullbright", "radar"]),
@@ -58,6 +58,7 @@ const MODULE_LOOK = {
   packetmove: ["move", "Walks to a position"],
   safewalk: ["boot", "Sneaks at edges"],
   voidrescue: ["rocket", "Escapes the void"],
+  elytra: ["elytra", "Glides and lands"],
   antiblind: ["eye", "No blindness"],
   blockesp: ["cube", "Outlines blocks"],
   breadcrumbs: ["trail", "Shows your trail"],
@@ -93,6 +94,7 @@ const MODULE_LOOK = {
   treechop: ["axe", "Chops whole trees"],
   veinminer: ["pickaxe", "Mines the whole vein"],
   chatlog: ["chat", "Saves chat each day"],
+  recorder: ["script", "Records your play"],
   chestindex: ["search", "Remembers chests"],
   dangeralert: ["bell", "Warns of creepers"],
   friends: ["star", "Never attacked"],
@@ -221,6 +223,7 @@ const COMMANDS = [
   { cmd: ".blockesp", args: "<add|remove|clear|list|lava|chests|ores|spawners>", hint: "Highlight custom blocks through walls" },
   { cmd: ".goto", args: "<x> <y> <z>|stop", hint: "Walk to coordinates via packet movement" },
   { cmd: ".nudge", args: "<forward|back|left|right|north|south|east|west> [blocks]", hint: "Nudge a few blocks in a direction" },
+  { cmd: ".efly", args: "<x> <z>|up|stop", hint: "Elytra: fly to a place, take off, or stop" },
   { cmd: ".vein", args: "[stop]", hint: "Mine connected vein of last-broken block" },
   { cmd: ".tunnel", args: "<1-32|stop>", hint: "Short 1×2 VeinMiner tunnel" },
   { cmd: ".chop", args: "[stop]", hint: "TreeChop status or stop" },
@@ -233,7 +236,7 @@ const COMMANDS = [
   { cmd: ".panic", args: "", hint: "Turn everything off & undo local changes" },
   { cmd: ".cut", args: "[0-5000|now|idle|off]", hint: "Arm packet cut / disconnect" },
   { cmd: ".dropcut", args: "", hint: "Drop-cut helper" },
-  { cmd: ".autotunnel", args: "<start|home|drop|stop|status> [regular|debris] [dir] [len]", hint: "Nether tunneling and covered Ancient Debris mining" },
+  { cmd: ".autotunnel", args: "<start|to|block|home|drop|stop|status> [regular|debris|3x3] [dir|x y z] [len]", hint: "Nether tunneling (1×2, 3×3 enclosed) and covered Ancient Debris mining" },
   { cmd: ".miner", args: "<start|area|stop|status|home|sethome|y|unsafe>", hint: "Autonomous diamond and area mining" },
   { cmd: ".place", args: "<select|pos1|pos2|wall|floor|chunk|mode|block|start|stop|clear>", hint: "Auto-place walls, floors, boxes, or floor brush" },
   { cmd: ".surface", args: "[targetY|stop|status]", hint: "Mine straight up to the surface (alias .mineup)" },
@@ -299,7 +302,9 @@ const SUBCOMMANDS = {
     { sub: "list", hint: "List friends" },
   ],
   ".autotunnel": [
-    { sub: "start", hint: "Start tunneling ([regular|debris] [facing|north|south|east|west, regular only] [length])" },
+    { sub: "start", hint: "Start tunneling ([regular|debris|3x3] [auto|manual] [walk|sprint|sprint_jump] [flat|up|down] [dir] [length])" },
+    { sub: "to", hint: "Tunnel 3×3 to target coordinates (<x> [y] <z>)" },
+    { sub: "block", hint: "Set 3×3 filler block (auto|held|<item>)" },
     { sub: "home", hint: "Walk back to the start of the saved tunnel (digs out only fallen blocks)" },
     { sub: "drop", hint: "Drop junk or specific items/slots (junk|<item>|<slot>)" },
     { sub: "stop", hint: "Stop auto-tunneling" },
@@ -313,6 +318,10 @@ const SUBCOMMANDS = {
     { sub: "home", hint: "Return to saved home" },
     { sub: "sethome", hint: "Set home at current position" },
     { sub: "unsafe", hint: "Toggle hazard checks for diamond mining (on|off)" },
+  ],
+  ".efly": [
+    { sub: "up", hint: "Take off and climb about 20 blocks, then you steer" },
+    { sub: "stop", hint: "Stop flying there; you keep gliding" },
   ],
   ".place": [
     { sub: "select", hint: "Tap two opposite corner blocks" },
@@ -1040,7 +1049,7 @@ function quickChips(hacks, pinIds) {
 }
 
 // What a running job says it is doing right now, from /api/live; "" when it does not report.
-const JOB_LIVE_FIELD = { miner: "miner", area: "area", place: "placer", tunnel: "tunnel", move: "moving", cut: "cut" };
+const JOB_LIVE_FIELD = { miner: "miner", area: "area", place: "placer", tunnel: "tunnel", tunnel3x3: "tunnel3x3", move: "moving", elytra: "elytra", cut: "cut" };
 function jobStatus(id, live) {
   return String(live?.[JOB_LIVE_FIELD[id]] || "").trim();
 }
@@ -1057,9 +1066,11 @@ const JOBS = [
   { id: "area", icon: "area", label: "Area Mine", stop: ".miner area stop", panel: true },
   { id: "place", icon: "wall", label: "Auto Place", stop: ".place stop", module: "autoplacer", panel: true },
   { id: "tunnel", icon: "tunnel", label: "Ancient Debris / Tunnel", stop: ".autotunnel stop", module: "autotunnel", panel: true },
+  { id: "tunnel3x3", icon: "cube", label: "3×3 Tunnel", stop: ".autotunnel stop", module: "autotunnel", panel: true },
   { id: "surface", icon: "up", label: "Surface", stop: ".surface stop", module: "surface", panel: true },
   { id: "build", icon: "house", label: "AutoBuild", stop: ".build stop", module: "autobuilder", panel: true },
   { id: "move", icon: "move", label: "Move", stop: ".goto stop", panel: true },
+  { id: "elytra", icon: "elytra", label: "Elytra flight", stop: ".efly stop", panel: true },
   { id: "macros", icon: "script", label: "Macros", stop: ".macro stop", panel: true },
   { id: "cut", icon: "cut", label: "Packet Cut", stop: ".cut off", panel: true },
   { id: "vein", icon: "pickaxe", label: "VeinMiner", stop: ".vein stop" },
@@ -1112,7 +1123,13 @@ function jobStartCommand(id, hacks) {
     case "tunnel": {
       const t = set("autotunnel");
       const len = Math.max(0, Math.floor(Number(t.length) || 0));
-      return t.mode === "debris" ? `.autotunnel start debris ${len}` : `.autotunnel start regular ${t.direction || "facing"} ${len}`;
+      if (t.mode === "debris") return `.autotunnel start debris ${len}`;
+      return `.autotunnel start regular ${t.direction || "facing"} ${len}`;
+    }
+    case "tunnel3x3": {
+      const t = set("autotunnel");
+      const len = Math.max(0, Math.floor(Number(t.length) || 0));
+      return `.autotunnel start 3x3 ${t.direction || "facing"} ${len}`;
     }
     case "surface": return ".surface";
     case "build": return ".build start";
@@ -1125,9 +1142,11 @@ const JOB_LOG_PATTERNS = {
   miner: /diamond ?miner|\bminer\b(?! area)/i,
   area: /\barea\b/i,
   place: /\bplace[rd]?\b|auto ?placer/i,
-  tunnel: /tunnel/i,
+  tunnel: /^(?!.*3[×x]3).*tunnel/i,
+  tunnel3x3: /3[×x]3|\btunnel3x3\b/i,
   surface: /surface|mineup/i,
   move: /\bgoto\b|\bnudge|packet ?move|walking/i,
+  elytra: /(^|\s)Elytra:|\.efly\b/,
   macros: /macro/i,
   cut: /\bcut\b|dropcut/i,
 };
@@ -1188,12 +1207,42 @@ function gotoCommand(x, y, z, fallbackY) {
   return `.goto ${gx} ${intOr(y, intOr(fallbackY, 64))} ${gz}`;
 }
 
+// Fly somewhere with the elytra autopilot; "" until X and Z are whole numbers.
+function eflyCommand(x, z) {
+  const fx = intOr(x, null);
+  const fz = intOr(z, null);
+  if (fx === null || fz === null) return "";
+  return `.efly ${fx} ${fz}`;
+}
+
+// Dig a 3x3 tunnel toward target coordinates (Y optional); "" until X and Z are whole numbers.
+function tunnel3x3ToCommand(x, y, z) {
+  const tx = intOr(x, null);
+  const tz = intOr(z, null);
+  if (tx === null || tz === null) return "";
+  const ty = intOr(y, null);
+  return ty === null ? `.autotunnel to ${tx} ${tz}` : `.autotunnel to ${tx} ${ty} ${tz}`;
+}
+
+// Module settings in their sections (Go's Base.Section), in order: [{ group, controls }]. Settings
+// added before any section form a first group with an empty title.
+function groupControls(controls) {
+  const out = [];
+  for (const c of Array.isArray(controls) ? controls : []) {
+    const g = String(c?.group || "");
+    if (!out.length || out[out.length - 1].group !== g) out.push({ group: g, controls: [] });
+    out[out.length - 1].controls.push(c);
+  }
+  return out;
+}
+
 // Corner targets a map click can fill. Returns the command for a target, or "".
 const CORNER_TARGETS = [
   { id: "area1", label: "Area Mine corner 1", job: "area", cmd: ".miner area pos1" },
   { id: "area2", label: "Area Mine corner 2", job: "area", cmd: ".miner area pos2" },
   { id: "place1", label: "Auto Place corner 1", job: "place", cmd: ".place pos1" },
   { id: "place2", label: "Auto Place corner 2", job: "place", cmd: ".place pos2" },
+  { id: "tunnel3x3", label: "3×3 Tunnel target", job: "tunnel3x3", cmd: "" },
   { id: "build", label: "AutoBuild anchor", job: "build", cmd: "" },
 ];
 function cornerCommand(targetId, x, y, z) {
@@ -1208,7 +1257,7 @@ const HELP_GROUPS = [
   ["Menus", [".gui", ".mods", ".hacks", ".help"]],
   ["Modules", [".t", ".info", ".set", ".preset", ".friend"]],
   ["Render", [".xray", ".daylight", ".weather", ".nightvision", ".coords", ".hud", ".profile", ".blockesp"]],
-  ["Navigation", [".pos", ".ping", ".death", ".wp", ".find", ".goto", ".nudge"]],
+  ["Navigation", [".pos", ".ping", ".death", ".wp", ".find", ".goto", ".nudge", ".efly"]],
   ["Jobs", [".miner", ".place", ".autotunnel", ".surface", ".vein", ".tunnel", ".chop", ".build", ".macro"]],
   ["Social", [".players", ".seen", ".mute", ".unmute"]],
   ["Emergency", [".panic", ".cut", ".dropcut", ".rescue"]],
@@ -1336,6 +1385,9 @@ if (typeof globalThis !== "undefined") {
     onCount,
     unreadCount,
     gotoCommand,
+    eflyCommand,
+    tunnel3x3ToCommand,
+    groupControls,
     CORNER_TARGETS,
     cornerCommand,
     HELP_GROUPS,

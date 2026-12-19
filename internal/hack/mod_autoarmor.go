@@ -83,7 +83,8 @@ func (m *AutoArmor) OnTick(ctx Ctx, w *World) error {
 
 	for slot := range 4 {
 		curName := w.ItemName(w.Armour[slot])
-		if slot == 1 && m.keepElytra.Value && strings.TrimPrefix(curName, "minecraft:") == "elytra" {
+		// Never take the elytra off mid-glide, whatever the setting says.
+		if slot == 1 && (m.keepElytra.Value || w.Self.Gliding) && strings.TrimPrefix(curName, "minecraft:") == "elytra" {
 			continue
 		}
 		best, bestScore := -1, autoarmorScore(curName, slot)

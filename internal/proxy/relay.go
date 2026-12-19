@@ -690,6 +690,7 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 
 	allowed, reason := evaluatePrivateAccess(p.src != nil, conn.IdentityData(), server.IdentityData(), target)
 	gd := server.GameData()
+	log.Info("server settings", serverSettingsAttrs(gd, server.ResourcePacks())...)
 
 	wm := worldmap.New(worldmap.Config{DataDir: dataDir, TargetID: target.ID})
 	defer wm.Close()
