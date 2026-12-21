@@ -327,6 +327,13 @@ func (s *Self) clearModuleClaims() {
 // Feet returns the feet position.
 func (s *Self) Feet() mgl32.Vec3 { return s.Pos.Sub(mgl32.Vec3{0, EyeHeight, 0}) }
 
+func abs32(v int32) int32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
 // BlockHit is one block returned by World.ScanBlocksNear.
 type BlockHit struct {
 	X, Y, Z int32
@@ -336,9 +343,10 @@ type BlockHit struct {
 // World is the tracked game state. The Manager updates it before calling module hooks, and
 // only module hooks/ticks run while it is being read, so modules need no extra locking.
 type World struct {
-	Inv     InvScreen
-	Self    Self
-	DayTime int32
+	Inv       InvScreen
+	Self      Self
+	actionbar actionbarState
+	DayTime   int32
 	// PickedUp counts items this player picked up this session (from TakeItemActor), by item name.
 	PickedUp map[string]int
 	// Entities keyed by runtime ID.

@@ -2,8 +2,8 @@
 type: object
 cluster: surfaces
 universe: live
-status: verified
-verified_date: 2026-12-06
+status: current
+verified_date: 2026-12-21
 entity: internal/proxy/access.go
 description: Unified ModuleInfo catalog for .mods and /mods, plus private-module access gating
 ---
@@ -18,12 +18,13 @@ Players interact with both built-in proxy features (X-ray, HUD, Waypoints, Cut) 
 
 ## Shape
 
-- `ModuleInfo`: `ID`, `Name`, `Category`, `Description`, `State`, `Available`, `Reason`, `Favorite`, `ProxyControlled`, `Command`, `Settings`, `HackID`, `Transient`, `Controls`.
-- `hackModuleInfos`: converts `hack.Info` snapshots into `ModuleInfo` (`Category: "Hacks · " + h.Category`, `Command: ".t " + h.ID`, `State: "Join to use"` when neither live session nor `hacks.json` is configurable).
+- `ModuleInfo`: `ID`, `Name`, `Category`, `Description`, `State`, `Available`, `Reason`, `Favorite`, `ProxyControlled`, `Command`, `Settings`, `HackID`, `Transient`, `Service`, `Controls`.
+- Built-in Render tools (`xray`, `daylight`, `clear_weather`, `coordinates`, `hud`) are exposed alongside hack modules; `xray` publishes its preset, search, and per-ore controls (`xrayControls`) so `Modules → X-ray` configures every ore and `/api/hack/set` + Presets handle built-in tools uniformly. Redundant `night_vision`, `waypoints`, and hardcoded `addon_*` entries were removed.
+- `hackModuleInfos`: converts `hack.Info` snapshots into `ModuleInfo` (`Category: "Hacks · " + h.Category`, `Command: ".t " + h.ID`, `Service: h.Service`, `State: "Join to use"` when neither live session nor `hacks.json` is configurable).
 - `DefaultModuleCatalog` / `moduleCatalogWithHacks`: builds the catalog offline or live.
 - `evaluatePrivateAccess`: verifies `authenticated`, `clientID`/`serverID` (`login.IdentityData`), and non-empty `target.ID`.
 
-Citations: `internal/proxy/access.go:16-60`, `internal/proxy/access.go:101-105`, `internal/launcher/server.go:348-394`.
+Citations: `internal/proxy/access.go:16-60`, `internal/proxy/access.go:102-106`, `internal/launcher/server.go:350-396`.
 
 ## Connected to
 

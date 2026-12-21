@@ -98,6 +98,7 @@ func sortedKeys(m map[string]savedFile) []string {
 type PresetSummary struct {
 	Name     string                       `json:"name"`
 	Enabled  []string                     `json:"enabled"`
+	World    map[string]bool              `json:"world,omitempty"`
 	Settings map[string]map[string]string `json:"settings,omitempty"`
 }
 
@@ -123,10 +124,18 @@ func summariesFromMap(presets map[string]savedFile) []PresetSummary {
 				settings[id] = cp
 			}
 		}
+		var world map[string]bool
+		if len(sf.World) > 0 {
+			world = make(map[string]bool, len(sf.World))
+			for k, v := range sf.World {
+				world[k] = v
+			}
+		}
 		sort.Strings(enabled)
 		out = append(out, PresetSummary{
 			Name:     name,
 			Enabled:  enabled,
+			World:    world,
 			Settings: settings,
 		})
 	}
@@ -199,6 +208,11 @@ func (m *Manager) snapshotLocked() savedFile {
 
 // SavePreset stores a named snapshot of every module's enabled state and settings.
 func (m *Manager) SavePreset(name string) error {
+	return m.SavePresetWithWorld(name, nil)
+}
+
+// SavePresetWithWorld stores a named snapshot of every module plus built-in world tool states.
+func (m *Manager) SavePresetWithWorld(name string, world map[string]bool) error {
 	if err := ValidatePresetName(name); err != nil {
 		return err
 	}
@@ -208,6 +222,12 @@ func (m *Manager) SavePreset(name string) error {
 		return errStopped
 	}
 	snap := m.snapshotLocked()
+	if len(world) > 0 {
+		snap.World = make(map[string]bool, len(world))
+		for k, v := range world {
+			snap.World[k] = v
+		}
+	}
 	path := PresetsPath(m.path)
 	if path == "" {
 		if m.presets == nil {
@@ -232,13 +252,19 @@ func (m *Manager) SavePreset(name string) error {
 // LoadPreset restores a named snapshot. Unknown modules, unknown settings, and invalid
 // setting values are ignored and returned as warnings.
 func (m *Manager) LoadPreset(name string) ([]string, error) {
+	warnings, _, err := m.LoadPresetWithWorld(name)
+	return warnings, err
+}
+
+// LoadPresetWithWorld restores a named snapshot and returns any saved built-in world tool states.
+func (m *Manager) LoadPresetWithWorld(name string) ([]string, map[string]bool, error) {
 	if err := ValidatePresetName(name); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	m.mu.Lock()
 	if m.stopped {
 		m.mu.Unlock()
-		return nil, errStopped
+		return nil, nil, errStopped
 	}
 	path := PresetsPath(m.path)
 	var snap savedFile
@@ -247,7 +273,7 @@ func (m *Manager) LoadPreset(name string) ([]string, error) {
 		snap, ok = m.presets[name]
 		if !ok {
 			m.mu.Unlock()
-			return nil, fmt.Errorf("%w: %q", ErrPresetNotFound, name)
+			return nil, nil, fmt.Errorf("%w: %q", ErrPresetNotFound, name)
 		}
 	} else {
 		m.mu.Unlock()
@@ -255,16 +281,16 @@ func (m *Manager) LoadPreset(name string) ([]string, error) {
 		pf, err := readPresetsFile(path)
 		presetFileMu.Unlock()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		snap, ok = pf.Presets[name]
 		if !ok {
-			return nil, fmt.Errorf("%w: %q", ErrPresetNotFound, name)
+			return nil, nil, fmt.Errorf("%w: %q", ErrPresetNotFound, name)
 		}
 		m.mu.Lock()
 		if m.stopped {
 			m.mu.Unlock()
-			return nil, errStopped
+			return nil, nil, errStopped
 		}
 	}
 	defer m.mu.Unlock()
@@ -292,13 +318,23 @@ func (m *Manager) LoadPreset(name string) ([]string, error) {
 		}
 	}
 	for _, mod := range m.modules {
+		if _, svc := mod.(Service); svc {
+			continue
+		}
 		sm, inPreset := snap.Modules[mod.ID()]
 		wantOn := inPreset && sm.Enabled
 		m.setEnabledLocked(mod, wantOn, false)
 	}
 	m.saveLocked()
 	sort.Strings(warnings)
-	return warnings, nil
+	var world map[string]bool
+	if len(snap.World) > 0 {
+		world = make(map[string]bool, len(snap.World))
+		for k, v := range snap.World {
+			world[k] = v
+		}
+	}
+	return warnings, world, nil
 }
 
 // ListPresets returns sorted names of all saved presets.

@@ -61,7 +61,7 @@ test("job panels start with the chosen options and the Move panel walks via goTo
   j.get("tunnel-len").value = "";
   j.click("tunnel-start");
   j.get("t3-dir").value = "ne";
-  j.get("t3-len").value = "64";
+  j.get("tunnel-len").value = "64";
   j.click("tunnel3x3-start");
   j.get("t3-x").value = "120";
   j.get("t3-y").value = "70";
@@ -163,7 +163,8 @@ test("job panels start with the chosen options and the Move panel walks via goTo
 
   j.ctx.window.setTunnel3x3Target(300.9, "", -12.2);
   assert.deepEqual([j.get("t3-x").value, j.get("t3-y").value, j.get("t3-z").value], ["300", "", "-13"]);
-  assert.equal(j.stored["ui.job"], "tunnel3x3");
+  assert.equal(j.stored["ui.job"], "tunnel");
+  assert.equal(j.stored["ui.tunnelMode"], "3x3");
 
   j.click("goto-here");
   assert.deepEqual([j.get("goto-x").value, j.get("goto-y").value, j.get("goto-z").value], ["10", "64", "-4"]);
@@ -183,8 +184,8 @@ test("running jobs mark their panel and Start buttons explain why they are disab
   assert.ok(j.get("job-tunnel").classes.has("running"));
   assert.ok(!j.get("job-miner").classes.has("running"));
   assert.equal(j.get("surface-line").textContent, "Digging up");
-  const tabs = j.get("job-strip").children;
-  assert.deepEqual(tabs.filter((b) => b.className.includes(" on")).map((b) => b.children[1].textContent), ["Ancient Debris / Tunnel", "Surface"]);
+  const tabs = j.get("job-strip").children.filter((b) => String(b.className || "").includes("job-tab"));
+  assert.deepEqual(tabs.filter((b) => b.className.includes(" on")).map((b) => b.children[1].textContent), ["Tunnel", "Surface"]);
   assert.equal(tabs[0].children[0].children[0].className, "ic ic-gem", "each job tab carries its icon");
   assert.equal(tabs[0].getAttribute("aria-pressed"), "true");
   assert.equal(j.get("jobs-note").hidden, true);
@@ -215,9 +216,8 @@ test("job logs only receive the messages that belong to them", () => {
     { text: "AutoTunnel (3×3): reached target (10, 20) (15 blocks)", time: "2026-12-16T00:00:00Z" },
     { text: "Packet cut armed", time: "2026-12-16T00:00:01Z" },
   ]);
-  assert.deepEqual(Object.keys(logs).sort(), ["cut", "tunnel", "tunnel3x3"]);
-  assert.equal(logs.tunnel.children.length, 1);
-  assert.equal(logs.tunnel3x3.children.length, 1);
+  assert.deepEqual(Object.keys(logs).sort(), ["cut", "tunnel"]);
+  assert.equal(logs.tunnel.children.length, 2);
 });
 
 test("the pin in a job's header puts it on Home, takes it off again, and says which it is", () => {

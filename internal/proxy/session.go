@@ -307,11 +307,13 @@ func (s *session) runHUDLoop() {
 				err = s.syncBeaconsLocked()
 			}
 			if err == nil && s.hudEnabled && s.privateAllowed && s.client != nil {
-				text := s.formatHUDLocked()
-				err = s.client.WritePacket(&packet.SetTitle{
-					ActionType: packet.TitleActionSetActionBar,
-					Text:       text,
-				})
+				if s.hacks == nil || !s.hacks.World().ActionbarBusy(hack.ActionbarHUD) {
+					text := s.formatHUDLocked()
+					err = s.client.WritePacket(&packet.SetTitle{
+						ActionType: packet.TitleActionSetActionBar,
+						Text:       text,
+					})
+				}
 			}
 			s.mu.Unlock()
 			if err != nil {
@@ -591,7 +593,7 @@ func (s *session) setXrayStyleLocked(style string) error {
 			return err
 		}
 	}
-	return s.say("X-ray style set to §e" + xrayStyleLabel(norm) + "§r.")
+	return s.say("X-ray style set to §eOutlines§r.")
 }
 
 func (s *session) toggleXrayLocked() error {
@@ -606,7 +608,7 @@ func (s *session) toggleXrayLocked() error {
 		if err := s.syncOutlinesLocked(true); err != nil {
 			return err
 		}
-		return s.say(presetLabel(s.currentFilter().Config().Preset) + " · " + xrayStyleLabel(s.currentXrayStyleLocked()) + " · X-ray §aON")
+		return s.say(presetLabel(s.currentFilter().Config().Preset) + " · X-ray §aON")
 	}
 	if err := s.clearOutlinesLocked(); err != nil {
 		return err

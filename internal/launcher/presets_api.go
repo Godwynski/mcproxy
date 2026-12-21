@@ -137,3 +137,73 @@ func (h *handler) listTargets(w http.ResponseWriter, _ *http.Request) {
 		"items":  items,
 	})
 }
+
+type configSettingsController interface {
+	Aliases() map[string]string
+	SetAliases(map[string]string)
+	AutoPresets() map[string]string
+	SetAutoPresets(map[string]string)
+}
+
+func (h *handler) getConfigSettings(w http.ResponseWriter, _ *http.Request) {
+	aliases := map[string]string{}
+	autoPresets := map[string]string{}
+	if cc, ok := h.runtime.(configSettingsController); ok {
+		if a := cc.Aliases(); a != nil {
+			aliases = a
+		}
+		if ap := cc.AutoPresets(); ap != nil {
+			autoPresets = ap
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"aliases":      aliases,
+		"auto_presets": autoPresets,
+	})
+}
+
+func (h *handler) postConfigSettings(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Aliases     map[string]string `json:"aliases"`
+		AutoPresets map[string]string `json:"auto_presets"`
+	}
+	if !decode(w, r, &input) {
+		fail(w, http.StatusBadRequest, "Invalid settings payload.")
+		return
+	}
+	cc, ok := h.runtime.(configSettingsController)
+	if !ok {
+		fail(w, http.StatusServiceUnavailable, "Settings require the running proxy.")
+		return
+	}
+	if input.Aliases != nil {
+		clean := make(map[string]string, len(input.Aliases))
+		for k, v := range input.Aliases {
+			k = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(k), "."))
+			v = strings.TrimSpace(v)
+			if k == "" || !strings.HasPrefix(v, ".") {
+				fail(w, http.StatusBadRequest, "Each alias needs a name and a .command value.")
+				return
+			}
+			clean[k] = v
+		}
+		cc.SetAliases(clean)
+	}
+	if input.AutoPresets != nil {
+		clean := make(map[string]string, len(input.AutoPresets))
+		for k, v := range input.AutoPresets {
+			k = strings.TrimSpace(k)
+			v = strings.TrimSpace(v)
+			if k == "" || v == "" {
+				continue
+			}
+			if err := hack.ValidatePresetName(v); err != nil {
+				fail(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			clean[k] = v
+		}
+		cc.SetAutoPresets(clean)
+	}
+	h.getConfigSettings(w, r)
+}

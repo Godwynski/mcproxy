@@ -55,10 +55,11 @@ const (
 // nearby tracked entities, attaching directly to entity unique IDs for smooth 60 FPS tracking.
 type ESP struct {
 	*Base
-	rangeS *FloatSetting
-	who    targetFilter
-	items  *BoolSetting
-	walls  *BoolSetting
+	rangeS     *FloatSetting
+	who        targetFilter
+	items      *BoolSetting
+	itemFilter *StringSetting
+	walls      *BoolSetting
 
 	tick  uint64
 	drawn map[uint64]espDrawn
@@ -75,12 +76,13 @@ func NewESP() *ESP {
 		ignoreFriends: false,
 	})
 	return &ESP{
-		Base:   b,
-		rangeS: who.rng,
-		who:    who,
-		items:  b.Bool("items", "Items", false),
-		walls:  b.Bool("walls", "Through Walls", true),
-		drawn:  map[uint64]espDrawn{},
+		Base:       b,
+		rangeS:     who.rng,
+		who:        who,
+		items:      b.Bool("items", "Items", false),
+		itemFilter: b.textSetting("item_filter", "Item Filter", ""),
+		walls:      b.Bool("walls", "Through Walls", true),
+		drawn:      map[uint64]espDrawn{},
 	}
 }
 
@@ -187,9 +189,31 @@ func (m *ESP) OnTick(ctx Ctx, w *World) error {
 
 func (m *ESP) espKeep(e *Entity) bool {
 	if e.IsItem() {
-		return m.items.Value
+		if !m.items.Value {
+			return false
+		}
+		return espMatchesItemFilter(e, m.itemFilter.Value)
 	}
 	return m.who.match(e)
+}
+
+func espMatchesItemFilter(e *Entity, raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return true
+	}
+	name := strings.ToLower(e.Name)
+	item := strings.ToLower(e.ItemName)
+	for _, tok := range strings.Split(raw, ",") {
+		tok = strings.ToLower(strings.TrimSpace(tok))
+		if tok == "" {
+			continue
+		}
+		if strings.Contains(name, tok) || strings.Contains(item, tok) {
+			return true
+		}
+	}
+	return false
 }
 
 // espWallID maps a box shape ID to the ID of its through-wall frame.

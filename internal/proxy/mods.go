@@ -112,45 +112,48 @@ func (s *session) openModsLocked(retries int) error {
 	}
 	if !s.privateAllowed {
 		content += "\nPrivate modules disabled: " + s.privateReason
-		add("Realm Add-on · Survival Info", func() error { return s.openAddonMenuLocked(0) })
-		add("Panic · Restore Local Overrides", s.panicLocked)
+		add("Panic · Turn Everything Off", s.panicLocked)
 		return s.sendMenuLocked("World Mods", content, buttons, actions, s.openModsLocked, retries)
 	}
 
-	// Quick favorite toggles on root menu if configured.
-	for _, fav := range s.favorites {
-		switch fav {
-		case "xray":
-			if s.hashed {
-				add("★ X-ray · "+onOffLabel(s.xray)+" ("+presetLabel(s.currentFilter().Config().Preset)+")", s.toggleXrayLocked)
-			}
-		case "hud":
-			add("★ HUD · "+onOffLabel(s.hudEnabled), func() error { return s.setHUDLocked(!s.hudEnabled) })
-		case "daylight":
-			if s.visuals != nil {
-				add("★ Daylight · "+onOffLabel(s.visuals.Daylight()), s.toggleDaylightLocked)
-			}
-		case "clear_weather":
-			if s.visuals != nil {
-				add("★ Clear Weather · "+onOffLabel(s.visuals.ClearWeather()), s.toggleClearWeatherLocked)
-			}
-		}
-	}
-
 	if s.hacks != nil {
-		add("Hacks · ClickGUI", func() error { return s.hacks.OpenGUI(0) })
+		add("Modules · Combat, Movement, Render, World", func() error { return s.hacks.OpenGUI(0) })
 	}
-	add("Visibility · X-ray, Daylight, Weather", func() error { return s.openVisibilityMenuLocked(0) })
+	add("Render & X-ray · Ores, Daylight, Weather", func() error { return s.openVisibilityMenuLocked(0) })
 	add("Navigation & HUD · Coords, Waypoints", func() error { return s.openNavigationMenuLocked(0) })
-	add("Profiles · Per-World Preferences", func() error { return s.openProfilesMenuLocked(0) })
-	add("Realm Add-on · Survival Abilities", func() error { return s.openAddonMenuLocked(0) })
-	add("Panic · Restore Local Overrides", s.panicLocked)
+	if s.hacks != nil {
+		add("Presets · Save / Load Module Sets", func() error { return s.openPresetsMenuLocked(0) })
+	}
+	add("Panic · Turn Everything Off", s.panicLocked)
 
 	return s.sendMenuLocked("World Mods", content, buttons, actions, s.openModsLocked, retries)
 }
 
-func xrayStyleLabel(style string) string {
-	return "Wireframe Outlines"
+func (s *session) openPresetsMenuLocked(retries int) error {
+	var buttons []formButton
+	var actions []func() error
+	add := func(label string, fn func() error) {
+		buttons = append(buttons, formButton{Text: label})
+		actions = append(actions, fn)
+	}
+	names, _ := s.hacks.ListPresets()
+	content := "Load a saved preset (includes modules and world render tools)."
+	if len(names) == 0 {
+		content = "No presets saved yet. Use .preset save <name> or Modules → Presets in the web UI."
+	}
+	for _, n := range names {
+		presetName := n
+		add("Load · "+presetName, func() error {
+			_, world, err := s.hacks.LoadPresetWithWorld(presetName)
+			if err != nil {
+				return s.say("Preset error: " + err.Error())
+			}
+			_ = s.applyWorldPresetStateLocked(world)
+			return s.say("Loaded preset " + presetName + ".")
+		})
+	}
+	add("← Back", func() error { return s.openModsLocked(0) })
+	return s.sendMenuLocked("mcproxy · Presets", content, buttons, actions, s.openPresetsMenuLocked, retries)
 }
 
 func (s *session) openVisibilityMenuLocked(retries int) error {
@@ -173,11 +176,6 @@ func (s *session) openVisibilityMenuLocked(retries int) error {
 	if s.visuals != nil {
 		add("Local Daylight · "+onOffLabel(s.visuals.Daylight()), s.toggleDaylightLocked)
 		add("Clear Weather · "+onOffLabel(s.visuals.ClearWeather()), s.toggleClearWeatherLocked)
-		nvLabel := onOffLabel(s.visuals.NightVision())
-		if s.visuals.HasGenuineNightVision() {
-			nvLabel += " (Potion active)"
-		}
-		add("Night Vision (Exp) · "+nvLabel, s.toggleNightVisionLocked)
 	}
 	add("← Back", func() error { return s.openModsLocked(0) })
 
@@ -455,8 +453,17 @@ func (s *session) handleNightVisionCommandLocked(args []string) error {
 	if !s.privateAllowed {
 		return s.say("Private modules disabled: " + s.privateReason)
 	}
+	if s.hacks != nil {
+		if mod, ok := s.hacks.Module("fullbright"); ok {
+			next, valid := parseOnOffArg(args, mod.Enabled())
+			if !valid {
+				return s.say("Usage: .nightvision [on|off] (alias for Fullbright)")
+			}
+			return s.hacks.SetEnabled("fullbright", next)
+		}
+	}
 	if s.visuals == nil {
-		return s.say("Night Vision unavailable.")
+		return s.say("Fullbright unavailable.")
 	}
 	next, ok := parseOnOffArg(args, s.visuals.NightVision())
 	if !ok {
@@ -634,11 +641,10 @@ func (s *session) moduleCatalog() []ModuleInfo {
 	if s.privateAllowed && !s.hashed {
 		xrayReason = "Server does not use block network ID hashes."
 	}
-	daylightOn, weatherOn, nvOn := false, false, false
+	daylightOn, weatherOn := false, false
 	if s.visuals != nil {
 		daylightOn = s.visuals.Daylight()
 		weatherOn = s.visuals.ClearWeather()
-		nvOn = s.visuals.NightVision()
 	}
 	xrayFilter := s.currentFilter()
 	xrayCfg := xrayFilter.Config()
@@ -649,9 +655,10 @@ func (s *session) moduleCatalog() []ModuleInfo {
 	items := []ModuleInfo{
 		{
 			ID: "xray", Name: "X-ray", Category: "Render",
-			Description: "Draws color-coded 3D wireframe outlines + through-wall vein labels around ores, chests, or any searched block.",
-			State:       onOffLabel(s.xray) + " (" + xrayLabel + ", " + xrayStyleLabel(s.currentXrayStyleLocked()) + ")",
+			Description: "Draws color-coded 3D outlines + through-wall vein labels around ores, chests, or any searched block.",
+			State:       onOffLabel(s.xray) + " (" + xrayLabel + ")",
 			Available:   xrayAvail, Reason: xrayReason, Favorite: fav("xray"), ProxyControlled: true, Command: ".xray",
+			Controls: xrayControls(xrayFilter),
 		},
 		{
 			ID: "daylight", Name: "Local Daylight", Category: "Render",
@@ -664,11 +671,6 @@ func (s *session) moduleCatalog() []ModuleInfo {
 			State:       onOffLabel(weatherOn), Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("clear_weather"), ProxyControlled: true, Command: ".weather",
 		},
 		{
-			ID: "night_vision", Name: "Night Vision (Experimental)", Category: "Render",
-			Description: "Reversible client-only Night Vision that coexists with genuine potion effects.",
-			State:       onOffLabel(nvOn), Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("night_vision"), ProxyControlled: true, Command: ".nightvision",
-		},
-		{
 			ID: "coordinates", Name: "Coordinates", Category: "Render",
 			Description: "Shows your coordinates on screen. World default goes back to the setting of the world.",
 			State:       coordState, Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("coordinates"), ProxyControlled: true, Command: ".coords",
@@ -678,37 +680,157 @@ func (s *session) moduleCatalog() []ModuleInfo {
 			Description: "Shows XYZ, heading, dimension, speed, measured latency, and active waypoint guidance.",
 			State:       onOffLabel(s.hudEnabled), Available: s.privateAllowed, Reason: s.privateReason, Favorite: fav("hud"), ProxyControlled: true, Command: ".hud",
 		},
-		{
-			ID: "waypoints", Name: "Waypoints & Death Log", Category: "Render",
-			Description: "Per-world saved waypoints with bearing/distance and ephemeral last-death tracking.",
-			State: func() string {
-				if s.selectedWP != nil {
-					return "Active: " + s.selectedWP.Name
-				}
-				return "Ready"
-			}(),
-			Available: s.privateAllowed && s.waypoints != nil, Reason: s.privateReason, Favorite: fav("waypoints"), ProxyControlled: true, Command: ".wp",
-		},
-		{
-			ID: "addon_nofall", Name: "NoFall (Survival Add-on)", Category: "Realm Add-on",
-			Description: "Opt-in fall-only immunity managed by the Example Survival behavior pack.",
-			State:       "Pack controlled", Available: false, Reason: "Managed inside the world via /example:menu and /example:reset.", ProxyControlled: false, Command: "/example:menu",
-		},
-		{
-			ID: "addon_killaura", Name: "Hostile Aura (Survival Add-on)", Category: "Realm Add-on",
-			Description: "Opt-in hostile-mob-only aura managed by the Example Survival behavior pack.",
-			State:       "Pack controlled", Available: false, Reason: "Managed inside the world via /example:menu and /example:reset.", ProxyControlled: false, Command: "/example:menu",
-		},
-		{
-			ID: "addon_glide", Name: "Bounded Glide (Survival Add-on)", Category: "Realm Add-on",
-			Description: "Opt-in Survival flight alternative (16b AGL cap, Sneak cancel). Native Survival hover is unsupported on retail Realms.",
-			State:       "Pack controlled", Available: false, Reason: "Managed inside the world via /example:menu and /example:reset.", ProxyControlled: false, Command: "/example:menu",
-		},
 	}
 	if s.hacks != nil {
 		items = append(items, hackModuleInfos(s.hacks.Infos(), true)...)
 	}
 	return items
+}
+
+func isWorldModuleID(id string) bool {
+	switch strings.ToLower(strings.TrimSpace(id)) {
+	case "xray", "daylight", "clear_weather", "coordinates", "hud":
+		return true
+	}
+	return false
+}
+
+func (s *session) setWorldModuleEnabled(id string, on bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.privateAllowed {
+		return fmt.Errorf("private modules disabled: %s", s.privateReason)
+	}
+	switch strings.ToLower(strings.TrimSpace(id)) {
+	case "xray":
+		if s.xray == on {
+			return nil
+		}
+		return s.toggleXrayLocked()
+	case "daylight":
+		if s.visuals == nil {
+			return fmt.Errorf("Local Daylight unavailable")
+		}
+		for _, pk := range s.visuals.SetDaylight(on) {
+			if err := s.client.WritePacket(pk); err != nil {
+				return err
+			}
+		}
+		return nil
+	case "clear_weather":
+		if s.visuals == nil {
+			return fmt.Errorf("Clear Weather unavailable")
+		}
+		for _, pk := range s.visuals.SetClearWeather(on) {
+			if err := s.client.WritePacket(pk); err != nil {
+				return err
+			}
+		}
+		return nil
+	case "coordinates":
+		v := on
+		return s.setCoordinatesLocked(&v)
+	case "hud":
+		return s.setHUDLocked(on)
+	default:
+		return fmt.Errorf("unknown world module %q", id)
+	}
+}
+
+func (s *session) setWorldModuleSetting(id, setting, value string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.privateAllowed {
+		return fmt.Errorf("private modules disabled: %s", s.privateReason)
+	}
+	if !strings.EqualFold(strings.TrimSpace(id), "xray") {
+		return fmt.Errorf("%s has no setting %q", id, setting)
+	}
+	if !s.hashed {
+		return fmt.Errorf("X-ray requires hashed block network IDs")
+	}
+	key := strings.ToLower(strings.TrimSpace(setting))
+	val := strings.TrimSpace(value)
+	switch {
+	case key == "preset":
+		if strings.EqualFold(val, "storage") {
+			return s.handleXrayCommandLocked([]string{"storage"})
+		}
+		return s.setXrayPresetLocked(strings.ToLower(val))
+	case key == "search":
+		if val == "" {
+			return s.handleXrayCommandLocked([]string{"search"})
+		}
+		return s.handleXrayCommandLocked([]string{"search", val})
+	case strings.HasPrefix(key, "ore_"):
+		oreID := strings.TrimPrefix(key, "ore_")
+		on := strings.EqualFold(val, "true") || val == "1" || strings.EqualFold(val, "on")
+		next := s.currentFilter().SelectedOres()
+		next[oreID] = on
+		f, err := xray.NewFilter(xray.Config{Preset: xray.PresetCustom, SelectedOres: next})
+		if err != nil {
+			return err
+		}
+		s.xrayFilter = f
+		if s.xray {
+			return s.syncOutlinesLocked(true)
+		}
+		return nil
+	default:
+		return fmt.Errorf("X-ray has no setting %q", setting)
+	}
+}
+
+func (s *session) worldPresetState() map[string]bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := map[string]bool{
+		"xray": s.xray,
+		"hud":  s.hudEnabled,
+	}
+	if s.visuals != nil {
+		m["daylight"] = s.visuals.Daylight()
+		m["clear_weather"] = s.visuals.ClearWeather()
+	}
+	if s.mods.coordinates != nil {
+		m["coordinates"] = *s.mods.coordinates
+	}
+	return m
+}
+
+func (s *session) applyWorldPresetStateLocked(world map[string]bool) error {
+	if len(world) == 0 || !s.privateAllowed {
+		return nil
+	}
+	if on, ok := world["xray"]; ok && s.hashed && s.xray != on {
+		_ = s.toggleXrayLocked()
+	}
+	if s.visuals != nil {
+		if on, ok := world["daylight"]; ok && s.visuals.Daylight() != on {
+			for _, pk := range s.visuals.SetDaylight(on) {
+				_ = s.client.WritePacket(pk)
+			}
+		}
+		if on, ok := world["clear_weather"]; ok && s.visuals.ClearWeather() != on {
+			for _, pk := range s.visuals.SetClearWeather(on) {
+				_ = s.client.WritePacket(pk)
+			}
+		}
+	}
+	if on, ok := world["coordinates"]; ok {
+		v := on
+		_ = s.setCoordinatesLocked(&v)
+	}
+	if on, ok := world["hud"]; ok && s.hudEnabled != on {
+		_ = s.setHUDLocked(on)
+	}
+	return nil
+}
+
+func (s *session) applyWorldPresetState(world map[string]bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.applyWorldPresetStateLocked(world)
 }
 
 func (s *session) formResponse(p *packet.ModalFormResponse) error {

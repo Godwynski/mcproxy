@@ -46,11 +46,11 @@ func (m *VitalsHUD) OnEnable(Ctx, *World) error {
 	return nil
 }
 
-func (m *VitalsHUD) OnDisable(ctx Ctx, _ *World) error {
+func (m *VitalsHUD) OnDisable(ctx Ctx, w *World) error {
 	wasActive := m.active
 	m.reset()
 	if wasActive {
-		return ctx.SendToClient(&packet.SetTitle{ActionType: packet.TitleActionClear})
+		return w.ClearActionbar(ctx, ActionbarWarn)
 	}
 	return nil
 }
@@ -101,7 +101,7 @@ func (m *VitalsHUD) OnTick(ctx Ctx, w *World) error {
 	if w.Self.Dead {
 		if m.active {
 			m.reset()
-			return ctx.SendToClient(&packet.SetTitle{ActionType: packet.TitleActionClear})
+			return w.ClearActionbar(ctx, ActionbarWarn)
 		}
 		return nil
 	}
@@ -110,7 +110,7 @@ func (m *VitalsHUD) OnTick(ctx Ctx, w *World) error {
 	if text == "" {
 		if m.active {
 			m.reset()
-			return ctx.SendToClient(&packet.SetTitle{ActionType: packet.TitleActionClear})
+			return w.ClearActionbar(ctx, ActionbarWarn)
 		}
 		return nil
 	}
@@ -126,13 +126,7 @@ func (m *VitalsHUD) OnTick(ctx Ctx, w *World) error {
 	m.lastText = text
 	m.refreshTicks = 0
 
-	if err := ctx.SendToClient(&packet.SetTitle{
-		ActionType:      packet.TitleActionSetActionBar,
-		Text:            text,
-		FadeInDuration:  0,
-		RemainDuration:  30,
-		FadeOutDuration: 5,
-	}); err != nil {
+	if err := w.ShowActionbar(ctx, ActionbarWarn, text, 30, 5); err != nil {
 		return err
 	}
 

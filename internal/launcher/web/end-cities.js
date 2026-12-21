@@ -1,5 +1,5 @@
 // Predicted End Cities: pins on the map, a nearest-first list, and a tray for the one you pick.
-function createEndCityLayer({ document, storage, load, redraw, focus, opened, closed, waypoint, go, reportError }) {
+function createEndCityLayer({ document, storage, load, redraw, focus, opened, closed, waypoint, go, fly, reportError }) {
   const get = (id) => document.getElementById(id);
   const panel = get("end-cities");
   if (!panel) return null;
@@ -162,6 +162,9 @@ function createEndCityLayer({ document, storage, load, redraw, focus, opened, cl
   get("end-city-close").addEventListener("click", () => close());
   get("end-city-go").addEventListener("click", () => {
     if (selected) go(selected);
+  });
+  get("end-city-fly")?.addEventListener("click", () => {
+    if (selected && fly) fly(selected);
   });
   doneButton.addEventListener("click", () => {
     if (!selected) return;

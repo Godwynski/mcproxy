@@ -29,6 +29,7 @@ type ModuleInfo struct {
 	// HackID and Controls let the launcher toggle and tune hack modules directly.
 	HackID    string         `json:"hack_id,omitempty"`
 	Transient bool           `json:"transient,omitempty"`
+	Service   bool           `json:"service,omitempty"`
 	Controls  []hack.Control `json:"controls,omitempty"`
 }
 
@@ -47,7 +48,7 @@ func hackModuleInfos(infos []hack.Info, configurable bool) []ModuleInfo {
 		items = append(items, ModuleInfo{
 			ID: "hack_" + h.ID, Name: h.Name, Category: "Hacks · " + h.Category, Description: h.Description,
 			State: state, Available: true, ProxyControlled: true, Command: ".t " + h.ID, Settings: h.Settings,
-			HackID: h.ID, Transient: h.Transient, Controls: h.Controls,
+			HackID: h.ID, Transient: h.Transient, Service: h.Service, Controls: h.Controls,
 		})
 	}
 	return items
@@ -127,18 +128,20 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 	if !hasTarget {
 		targetReason = "Select a Realm or server target first."
 	}
+	xrayFilter, _ := xray.NewFilter(xray.Config{Preset: preset, SelectedOres: profile.XrayOres})
 	return append([]ModuleInfo{
 		{
 			ID:              "xray",
 			Name:            "X-ray",
 			Category:        "Render",
-			Description:     "Draws color-coded 3D wireframe outlines around ores, chests, or any searched block.",
-			State:           "Off (Preset: " + presetLabel(preset) + ")",
+			Description:     "Draws color-coded 3D outlines around ores, chests, or any searched block.",
+			State:           "Off (" + presetLabel(preset) + ")",
 			Available:       hasTarget,
 			Reason:          targetReason,
 			Favorite:        fav("xray"),
 			ProxyControlled: true,
 			Command:         ".xray",
+			Controls:        xrayControls(xrayFilter),
 		},
 		{
 			ID:              "daylight",
@@ -165,18 +168,6 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 			Command:         ".weather",
 		},
 		{
-			ID:              "night_vision",
-			Name:            "Night Vision (Experimental)",
-			Category:        "Render",
-			Description:     "Reversible client-only Night Vision that coexists with genuine potion effects.",
-			State:           onOff(profile.NightVision),
-			Available:       hasTarget,
-			Reason:          targetReason,
-			Favorite:        fav("night_vision"),
-			ProxyControlled: true,
-			Command:         ".nightvision",
-		},
-		{
 			ID:              "coordinates",
 			Name:            "Coordinates",
 			Category:        "Render",
@@ -200,55 +191,49 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 			ProxyControlled: true,
 			Command:         ".hud",
 		},
-		{
-			ID:              "waypoints",
-			Name:            "Waypoints & Death Log",
-			Category:        "Render",
-			Description:     "Per-world saved waypoints with bearing/distance and ephemeral last-death tracking.",
-			State:           "Ready",
-			Available:       hasTarget,
-			Reason:          targetReason,
-			Favorite:        fav("waypoints"),
-			ProxyControlled: true,
-			Command:         ".wp",
-		},
-		{
-			ID:              "addon_nofall",
-			Name:            "NoFall (Survival Add-on)",
-			Category:        "Realm Add-on",
-			Description:     "Opt-in fall-only immunity managed by the Example Survival behavior pack.",
-			State:           "Pack controlled",
-			Available:       false,
-			Reason:          "Managed inside the world via the Survival behavior pack (/example:menu or /example:reset).",
-			Favorite:        false,
-			ProxyControlled: false,
-			Command:         "/example:menu",
-		},
-		{
-			ID:              "addon_killaura",
-			Name:            "Hostile Aura (Survival Add-on)",
-			Category:        "Realm Add-on",
-			Description:     "Opt-in hostile-mob-only aura managed by the Example Survival behavior pack.",
-			State:           "Pack controlled",
-			Available:       false,
-			Reason:          "Managed inside the world via the Survival behavior pack (/example:menu or /example:reset).",
-			Favorite:        false,
-			ProxyControlled: false,
-			Command:         "/example:menu",
-		},
-		{
-			ID:              "addon_glide",
-			Name:            "Bounded Glide (Survival Add-on)",
-			Category:        "Realm Add-on",
-			Description:     "Opt-in Survival flight alternative (16b AGL cap, Sneak cancel). Native Survival hover is unsupported on retail Realms.",
-			State:           "Pack controlled",
-			Available:       false,
-			Reason:          "Managed inside the world via the Survival behavior pack (/example:menu or /example:reset).",
-			Favorite:        false,
-			ProxyControlled: false,
-			Command:         "/example:menu",
-		},
 	}, hacks...)
+}
+
+func xrayControls(filter *xray.Filter) []hack.Control {
+	preset := xray.PresetAll
+	search := ""
+	var selected map[string]bool
+	if filter != nil {
+		cfg := filter.Config()
+		preset = cfg.Preset
+		search = filter.SearchBlock()
+		selected = filter.SelectedOres()
+		if preset == xray.PresetCustom && search == "" {
+			anyOre := false
+			for _, on := range selected {
+				if on {
+					anyOre = true
+					break
+				}
+			}
+			if !anyOre {
+				preset = "storage"
+			}
+		}
+	}
+	controls := []hack.Control{
+		{ID: "preset", Name: "Preset", Type: "enum", Value: preset, Options: []string{xray.PresetAll, xray.PresetOverworld, xray.PresetNether, "storage", xray.PresetCustom}},
+		{ID: "search", Name: "Search Block", Type: "text", Value: search},
+	}
+	for _, g := range xray.Catalog() {
+		val := "false"
+		if selected[g.ID] {
+			val = "true"
+		}
+		controls = append(controls, hack.Control{
+			ID:    "ore_" + g.ID,
+			Name:  g.Label,
+			Type:  "bool",
+			Value: val,
+			Group: "Ores",
+		})
+	}
+	return controls
 }
 
 func presetLabel(id string) string {

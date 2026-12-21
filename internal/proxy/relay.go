@@ -405,6 +405,12 @@ func (p *Proxy) hacksConfigPath() string {
 // HackSetEnabled turns a hack module on or off in the live session, or updates hacks.json
 // when offline so the toggle takes effect automatically on next join.
 func (p *Proxy) HackSetEnabled(id string, on bool) error {
+	if isWorldModuleID(id) {
+		if s := p.activeSession(); s != nil {
+			return s.setWorldModuleEnabled(id, on)
+		}
+		return ErrNotInGame
+	}
 	if m, err := p.activeHacks(); err == nil {
 		return m.SetEnabled(id, on)
 	}
@@ -417,6 +423,12 @@ func (p *Proxy) HackSetEnabled(id string, on bool) error {
 // HackSet changes one hack module setting in the live session, or updates hacks.json
 // when offline so the setting takes effect automatically on next join.
 func (p *Proxy) HackSet(id, setting, value string) error {
+	if isWorldModuleID(id) {
+		if s := p.activeSession(); s != nil {
+			return s.setWorldModuleSetting(id, setting, value)
+		}
+		return ErrNotInGame
+	}
 	if m, err := p.activeHacks(); err == nil {
 		return m.Set(id, setting, value)
 	}

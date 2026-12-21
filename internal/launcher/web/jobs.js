@@ -5,10 +5,34 @@
   const strip = byId("job-strip");
   const panels = new Map(JOB_PANELS.map((id) => [id, byId("job-" + id)]));
   let current = JOB_PANELS.includes(store.get("ui.job")) ? store.get("ui.job") : "miner";
+  let tunnelMode = ["debris", "regular", "3x3"].includes(store.get("ui.tunnelMode")) ? store.get("ui.tunnelMode") : "debris";
   let health = null;
   let inGame = false;
   let running = [];
   let live = null;
+
+  // Settings already promoted to the main job panel so "More settings" never duplicates them.
+  const JOB_SETTINGS_FILTER = {
+    miner: { hide: ["move", "unsafe", "areaMode", "areaFillFloor", "areaPlugFluids", "areaUnsafe"] },
+    area: { only: ["move", "minHealth", "minHunger", "pickReserve", "allowStepUp", "retreatOnMob", "plugLava"] },
+    place: { hide: ["mode"] },
+    tunnel: { hide: ["mode", "direction", "length", "walk_mode", "pace", "slope", "dig_interior", "build_floor", "build_walls", "build_ceiling", "clear_lava", "mend_pick", "quit_on_stop", "food_reserve"] },
+  };
+
+  function setTunnelMode(mode) {
+    if (!["debris", "regular", "3x3"].includes(mode)) mode = "debris";
+    tunnelMode = mode;
+    store.set("ui.tunnelMode", mode);
+    for (const b of document.querySelectorAll("[data-tunnel-mode]")) {
+      b.setAttribute("aria-pressed", String(b.dataset.tunnelMode === mode));
+    }
+    for (const node of document.querySelectorAll("#job-tunnel [data-tmode]")) {
+      node.hidden = node.dataset.tmode !== mode;
+    }
+  }
+  for (const b of document.querySelectorAll("[data-tunnel-mode]")) {
+    b.addEventListener("click", () => setTunnelMode(b.dataset.tunnelMode));
+  }
 
   function jobPins() {
     const saved = store.get("launcher.jobPins", null);
@@ -34,14 +58,20 @@
     pinButtons.set(id, pin);
   }
 
-  // ---------- pill strip ----------
+  // ---------- grouped pill strip ----------
   function renderStrip() {
     const pins = jobPins();
     const sig = JSON.stringify([current, running, pins]);
     if (strip.dataset.sig === sig) return;
     strip.dataset.sig = sig;
-    strip.replaceChildren(...JOB_PANELS.map((id) => {
+    const nodes = [];
+    let lastGroup = "";
+    for (const id of JOB_PANELS) {
       const j = jobById(id);
+      if (j.group && j.group !== lastGroup) {
+        lastGroup = j.group;
+        nodes.push(el("span", "job-group-h muted small", j.group));
+      }
       const on = running.includes(id);
       const b = el("button", "job-tab" + (on ? " on" : ""));
       b.type = "button";
@@ -49,8 +79,9 @@
       b.append(iconWell(j.icon), el("span", "job-tab-name", j.label));
       if (on) b.append(el("span", "sr-only", ", running"));
       b.addEventListener("click", () => showJob(id));
-      return b;
-    }));
+      nodes.push(b);
+    }
+    strip.replaceChildren(...nodes);
     for (const [id, pin] of pinButtons) {
       pin.setAttribute("aria-pressed", String(pins.includes(id)));
       pin.textContent = pins.includes(id) ? "Pinned to Home" : "Pin to Home";
@@ -58,6 +89,7 @@
   }
 
   function showJob(id) {
+    if (id === "tunnel3x3") { setTunnelMode("3x3"); id = "tunnel"; }
     if (!JOB_PANELS.includes(id)) return;
     current = id;
     store.set("ui.job", id);
@@ -93,7 +125,7 @@
     health = h;
     inGame = inGameFromHealth(h);
     if (!inGame) live = null;
-    running = Array.isArray(h?.running_jobs) ? h.running_jobs : [];
+    running = (Array.isArray(h?.running_jobs) ? h.running_jobs : []).map((id) => (id === "tunnel3x3" ? "tunnel" : id));
     renderStrip();
     applyRunning();
     byId("surface-line").textContent = running.includes("surface") ? "Digging up" : "";
@@ -111,8 +143,7 @@
     line("miner-line", s.miner, "");
     line("area-line", s.area, "No area selected. Choose one below.");
     line("place-line", s.placer, "No area selected. Choose one below.");
-    line("tunnel-line", s.tunnel, "");
-    line("tunnel3x3-line", s.tunnel3x3, "");
+    line("tunnel-line", s.tunnel || s.tunnel3x3, "");
     line("move-line", s.moving, "");
     line("elytra-line", s.elytra, "");
     line("cut-line", s.cut, "");
@@ -130,13 +161,13 @@
     }
   });
 
-  // ---------- Advanced: every module setting lives in its job panel ----------
+  // ---------- Advanced: extra module settings not already promoted above ----------
   function renderSettings() {
     const j = jobById(current);
     const panel = panels.get(current);
     const box = j?.module && (panel || document).querySelector(`.job-settings[data-settings-for="${j.module}"]`);
     if (!box || !box.closest("details")?.open) return;
-    window.renderModuleSettings?.(j.module, box);
+    window.renderModuleSettings?.(j.module, box, JOB_SETTINGS_FILTER[current] || {});
   }
   for (const d of document.querySelectorAll("#view-jobs details.job-adv")) d.addEventListener("toggle", renderSettings);
   onModules(() => { if (isViewVisible("jobs")) renderSettings(); });
@@ -167,7 +198,6 @@
     syncCheck("tunnel-quit", t.quit_on_stop);
     syncSelect("tunnel-food", t.food_reserve);
     syncSelect("t3-dir", t.direction);
-    if (t.length !== undefined && document.activeElement !== byId("t3-len")) byId("t3-len").value = t.length === "0" ? "" : t.length;
     syncSelect("t3-walk", t.walk_mode);
     syncSelect("t3-pace", t.pace);
     syncSelect("t3-slope", t.slope);
@@ -177,8 +207,6 @@
     syncCheck("t3-ceiling", t.build_ceiling);
     syncCheck("t3-lava", t.clear_lava);
     syncCheck("t3-mend", t.mend_pick);
-    syncCheck("t3-quit", t.quit_on_stop);
-    syncSelect("t3-food", t.food_reserve);
     syncSelect("place-mode", set("autoplacer").mode);
   });
 
@@ -214,7 +242,7 @@
     runCommand(".set autotunnel food_reserve " + v);
   });
 
-  byId("tunnel3x3-start").addEventListener("click", () => runCommand(`.autotunnel start 3x3 ${byId("t3-dir").value || "facing"} ${tunnelLen("t3-len")}`));
+  byId("tunnel3x3-start").addEventListener("click", () => runCommand(`.autotunnel start 3x3 ${byId("t3-dir").value || "facing"} ${tunnelLen("tunnel-len")}`));
   byId("t3-to-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const cmd = tunnel3x3ToCommand(byId("t3-x").value.trim(), byId("t3-y").value.trim(), byId("t3-z").value.trim());
@@ -232,7 +260,8 @@
     byId("t3-x").value = String(Math.floor(Number(x) || 0));
     byId("t3-y").value = y === "" || y === null || y === undefined ? "" : String(Math.floor(Number(y) || 0));
     byId("t3-z").value = String(Math.floor(Number(z) || 0));
-    showJob("tunnel3x3");
+    setTunnelMode("3x3");
+    showJob("tunnel");
     toast("Target set. Press Tunnel to when ready.");
   };
   byId("t3-dir").addEventListener("change", (e) => runCommand(".set autotunnel direction " + e.target.value));
@@ -246,15 +275,9 @@
     ["t3-ceiling", "build_ceiling"],
     ["t3-lava", "clear_lava"],
     ["t3-mend", "mend_pick"],
-    ["t3-quit", "quit_on_stop"],
   ]) {
     byId(id).addEventListener("change", (e) => runCommand(`.set autotunnel ${key} ${e.target.checked ? "on" : "off"}`));
   }
-  byId("t3-food").addEventListener("change", (e) => {
-    const v = clampInt("t3-food", 0, 64, 0);
-    e.target.value = String(v);
-    runCommand(".set autotunnel food_reserve " + v);
-  });
   byId("surface-start").addEventListener("click", () => {
     const y = byId("surface-y").value.trim();
     runCommand(y ? ".surface " + Math.floor(Number(y)) : ".surface");
@@ -325,6 +348,7 @@
   setInterval(() => { if (window.isJobVisible("macros") && !document.hidden) loadMacros(false); }, 5000);
 
   window.addEventListener("launcher:view", (e) => { if (e.detail === "jobs") showJob(current); });
+  setTunnelMode(tunnelMode);
   for (const [id, node] of panels) if (node) node.hidden = id !== current;
   renderStrip();
 })();

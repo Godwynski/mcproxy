@@ -5,6 +5,7 @@ import "time"
 // SessionInfo summarizes live player session metadata and recent auto-reconnect activity.
 type SessionInfo struct {
 	Player                 string `json:"player"`
+	TargetName             string `json:"target_name,omitempty"`
 	PingMs                 int64  `json:"ping_ms"`
 	SessionSeconds         int64  `json:"session_seconds"`
 	RecentReconnects       int    `json:"recent_reconnects"`
@@ -24,6 +25,7 @@ func (p *Proxy) SessionInfo() SessionInfo {
 			info.Player = identity.DisplayName
 			activeXUID = identity.XUID
 		}
+		info.TargetName = s.target.Name
 		if lat, ok := s.measuredLatency(); ok {
 			info.PingMs = lat.Milliseconds()
 			info.HasPing = true

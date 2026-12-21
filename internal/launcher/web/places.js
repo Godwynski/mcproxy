@@ -10,6 +10,7 @@ function createPlaces({ map, request }) {
   const rows = new Map();    // place key -> its row
   let places = [];           // every place in the dimension on show, in order
   let openKey = "";          // the place in the tray
+  let openChest = null;      // temporary chest search result shown in place-sheet
   let spot = null;           // { target_id, x, y, z, dimension } in the new-waypoint tray
   let spotOpener = null;     // what opened that tray, to give the focus back to
   let pick = "";             // what Jobs asked to pick on the map: "go", "fly" or a corner target
@@ -84,16 +85,16 @@ function createPlaces({ map, request }) {
   filter.addEventListener("input", render);
 
   // ---------- one place ----------
-  function openPlaceData() { return places.find((p) => p.key === openKey); }
+  function openPlaceData() { return openChest || places.find((p) => p.key === openKey); }
   function renderPlace() {
     const p = openPlaceData();
     placeSheet.hidden = !p;
     if (!p) { rename.hidden = true; return; }
     const walk = here(p.dimension);
     const portal = portalSide(p.x, p.z, p.dimension);
-    placeSheet.classList.toggle("is-on", p.tracked);
+    placeSheet.classList.toggle("is-on", Boolean(p.tracked));
     put(byId("place-name"), p.name);
-    put(byId("place-far"), p.distance === null ? "" : bearingTo(player(), p.x, p.z));
+    put(byId("place-far"), p.distance === null || p.distance === undefined ? "" : bearingTo(player(), p.x, p.z));
     put(byId("place-where"), xyz(p));
     put(byId("place-portal"), portal ? `(${portal.x}, ${portal.z} in the ${dimensionBadge(portal.dimension).label})` : "");
     byId("place-go").disabled = !walk;
@@ -101,14 +102,19 @@ function createPlaces({ map, request }) {
     const fly = walk && p.dimension !== 1;
     byId("place-fly").disabled = !fly;
     byId("place-fly").title = fly ? "Fly there with the elytra autopilot (Jobs → Elytra flight)" : !player() ? "Join the game first." : walk ? "The autopilot does not fly in the Nether." : `It is in the ${dimensionBadge(p.dimension).label}.`;
+    const isChest = p.kind === "chest";
+    byId("place-track").hidden = isChest;
     put(byId("place-track"), p.tracked ? "Untrack" : "Track");
     byId("place-track").disabled = !player();
+    const saveWp = byId("place-save-wp");
+    if (saveWp) saveWp.hidden = !isChest;
     byId("place-rename").hidden = byId("place-delete").hidden = p.kind !== "wp";
     byId("place-copy").dataset.copy = xyz(p);
   }
   function openPlace(key, show) {
     closeSpot({ quiet: true });
     map.closeCity({ quiet: true });
+    openChest = null;
     openKey = key;
     rename.hidden = true;
     render();
@@ -120,11 +126,32 @@ function createPlaces({ map, request }) {
     const row = rows.get(key);
     if (row) showAbove(row.li, placeSheet);
   }
+  function openChestPlace(c, query) {
+    closeSpot({ quiet: true });
+    map.closeCity({ quiet: true });
+    openKey = "";
+    const summary = (c.items || []).map((it) => `${itemLabel(it.name)} ×${it.count}`).join(", ") || `Chest: ${query}`;
+    openChest = {
+      kind: "chest",
+      key: "chest",
+      name: summary,
+      suggestedName: "Chest: " + query,
+      x: c.x, y: c.y, z: c.z,
+      dimension: c.dimension,
+      distance: here(c.dimension) ? Math.hypot(c.x - player().x, c.z - player().z) : null,
+    };
+    rename.hidden = true;
+    byId("place-icon").replaceChildren(iconWell("chest"));
+    renderPlace();
+    map.show(c.x, c.z, c.dimension);
+    placeSheet.focus({ preventScroll: true });
+  }
   // quiet: something else is about to open, so the map and the focus stay where they are.
   function closePlace({ quiet = false } = {}) {
-    if (!openKey) return;
+    if (!openKey && !openChest) return;
     const row = rows.get(openKey);
     openKey = "";
+    openChest = null;
     render();
     map.redraw();
     if (quiet) return;
@@ -167,6 +194,10 @@ function createPlaces({ map, request }) {
   byId("place-go").addEventListener("click", () => { const p = openPlaceData(); if (p) goTo(p.x, p.y, p.z); });
   byId("place-fly").addEventListener("click", () => { const p = openPlaceData(); if (p) flyTo(p.x, p.z); });
   byId("place-track").addEventListener("click", () => track(openKey));
+  byId("place-save-wp")?.addEventListener("click", () => {
+    const p = openChest;
+    if (p) openSpot({ x: p.x, y: p.y, z: p.z, dimension: p.dimension }, p.suggestedName || p.name);
+  });
   byId("place-delete").addEventListener("click", () => { const p = openPlaceData(); if (p) remove(p); });
   byId("place-rename").addEventListener("click", () => {
     rename.hidden = false;
@@ -338,7 +369,7 @@ function createPlaces({ map, request }) {
       chestStatus.textContent = n ? `${data.total_count} match${data.total_count === 1 ? "" : "es"} in ${n} container${n === 1 ? "" : "s"}.` : `No indexed chests contain “${q}”.`;
       const away = (c) => (here(c.dimension) ? Math.hypot(c.x - player().x, c.z - player().z) : 1e9);
       chestList.replaceChildren(...found.slice().sort((a, b) => away(a) - away(b)).slice(0, 30).map((c) => {
-        const row = placeRow("chest", () => { openSpot(c, "Chest: " + q); map.show(c.x, c.z, c.dimension); });
+        const row = placeRow("chest", () => openChestPlace(c, q));
         row.name.textContent = (c.items || []).map((it) => `${itemLabel(it.name)} ×${it.count}`).join(", ") || `×${c.count}`;
         row.far.textContent = here(c.dimension) ? bearingTo(player(), c.x, c.z) : dimensionBadge(c.dimension).label;
         row.where.textContent = xyz(c);

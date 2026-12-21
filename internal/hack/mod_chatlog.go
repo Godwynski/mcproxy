@@ -55,6 +55,8 @@ func (m *ChatLog) setConfigDir(dir string) {
 	m.mutes.SetPath(filepath.Join(dir, "social_mutes.json"))
 }
 
+func (m *ChatLog) BackgroundService() {}
+
 func (m *ChatLog) Commands() []string { return []string{".mute", ".unmute"} }
 
 func (m *ChatLog) OnDisable(Ctx, *World) error {

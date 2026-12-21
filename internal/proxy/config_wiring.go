@@ -22,11 +22,25 @@ func (p *Proxy) SetAliases(aliases map[string]string) {
 	p.cfgState.aliases = maps.Clone(aliases)
 }
 
+// Aliases returns a copy of the proxy's active command alias map.
+func (p *Proxy) Aliases() map[string]string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return maps.Clone(p.cfgState.aliases)
+}
+
 // SetAutoPresets replaces the per-target auto-preset map (safe for hot-reload).
 func (p *Proxy) SetAutoPresets(autoPresets map[string]string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.cfgState.autoPresets = maps.Clone(autoPresets)
+}
+
+// AutoPresets returns a copy of the proxy's per-target auto-preset map.
+func (p *Proxy) AutoPresets() map[string]string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return maps.Clone(p.cfgState.autoPresets)
 }
 
 // SetConfiguredTargets records the configured targets list and active target name for the launcher API.
@@ -83,13 +97,14 @@ func (p *Proxy) applyAutoPreset(s *session) {
 	if name == "" {
 		return
 	}
-	warnings, err := s.hacks.LoadPreset(name)
+	warnings, world, err := s.hacks.LoadPresetWithWorld(name)
 	if err != nil {
 		if s.log != nil {
 			s.log.Warn("auto-preset load failed", "target", s.target.ID, "preset", name, "err", err)
 		}
 		return
 	}
+	_ = s.applyWorldPresetState(world)
 	if s.log != nil {
 		s.log.Info("auto-preset loaded", "target", s.target.ID, "preset", name, "warnings", len(warnings))
 	}
@@ -117,8 +132,11 @@ func (p *Proxy) PresetSummaries() ([]hack.PresetSummary, error) {
 	return hack.PresetSummariesFile(hacksPath)
 }
 
-// SavePreset snapshots the active session's hack modules (or persisted hacks.json when offline) under name.
+// SavePreset snapshots the active session's hack modules and built-in world tools (or persisted hacks.json when offline) under name.
 func (p *Proxy) SavePreset(name string) error {
+	if s := p.activeSession(); s != nil && s.hacks != nil {
+		return s.hacks.SavePresetWithWorld(name, s.worldPresetState())
+	}
 	if m, err := p.activeHacks(); err == nil {
 		return m.SavePreset(name)
 	}
@@ -128,8 +146,16 @@ func (p *Proxy) SavePreset(name string) error {
 	return ErrNotInGame
 }
 
-// LoadPreset loads a saved preset into the active session, or applies it to hacks.json when offline.
+// LoadPreset loads a saved preset into the active session (including built-in world tools), or applies it to hacks.json when offline.
 func (p *Proxy) LoadPreset(name string) ([]string, error) {
+	if s := p.activeSession(); s != nil && s.hacks != nil {
+		warnings, world, err := s.hacks.LoadPresetWithWorld(name)
+		if err != nil {
+			return nil, err
+		}
+		_ = s.applyWorldPresetState(world)
+		return warnings, nil
+	}
 	if m, err := p.activeHacks(); err == nil {
 		return m.LoadPreset(name)
 	}

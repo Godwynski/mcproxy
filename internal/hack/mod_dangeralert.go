@@ -110,13 +110,7 @@ func (m *DangerAlert) OnTick(ctx Ctx, w *World) error {
 		return nil
 	}
 
-	if err := ctx.SendToClient(&packet.SetTitle{
-		ActionType:      packet.TitleActionSetActionBar,
-		Text:            "§c! " + strings.Join(parts, ", ") + " !",
-		FadeInDuration:  0,
-		RemainDuration:  40,
-		FadeOutDuration: 10,
-	}); err != nil {
+	if err := w.ShowActionbar(ctx, ActionbarDanger, "§c! "+strings.Join(parts, ", ")+" !", 40, 10); err != nil {
 		return err
 	}
 

@@ -220,6 +220,8 @@ func New(addr string, gamePort int, directory realmDirectory, device device, run
 	mux.HandleFunc("GET /api/presets", h.listPresets)
 	mux.HandleFunc("POST /api/presets", h.managePreset)
 	mux.HandleFunc("GET /api/targets", h.listTargets)
+	mux.HandleFunc("GET /api/config/settings", h.getConfigSettings)
+	mux.HandleFunc("POST /api/config/settings", h.postConfigSettings)
 	mux.HandleFunc("GET /api/players", h.socialPlayers)
 	mux.HandleFunc("GET /api/chat", h.socialChat)
 	mux.HandleFunc("POST /api/chat/send", h.socialChatSend)

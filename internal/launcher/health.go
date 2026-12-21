@@ -36,6 +36,7 @@ type HealthResponse struct {
 	Bridge                 BridgeHealth      `json:"bridge"`
 	ReconnectCount         int64             `json:"reconnect_count"`
 	Player                 string            `json:"player,omitempty"`
+	TargetName             string            `json:"target_name,omitempty"`
 	PingMs                 *int64            `json:"ping_ms,omitempty"`
 	SessionSeconds         *int64            `json:"session_seconds,omitempty"`
 	RecentReconnects       int               `json:"recent_reconnects,omitempty"`
@@ -73,6 +74,7 @@ func (h *handler) health(w http.ResponseWriter, r *http.Request) {
 		if sp, ok := h.runtime.(sessionInfoProvider); ok {
 			info := sp.SessionInfo()
 			resp.Player = info.Player
+			resp.TargetName = info.TargetName
 			if info.HasPing || info.PingMs > 0 {
 				resp.PingMs = &info.PingMs
 			}

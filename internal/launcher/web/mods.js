@@ -65,20 +65,21 @@
 
   // ---------- filters ----------
   function visible(m) {
-    if (moduleKind(m) === "addon") return false;
+    const k = moduleKind(m);
+    if (k === "addon" || k === "service") return false;
     if (!moduleMatches(m, search.value)) return false;
-    if (filter === "on") return moduleKind(m) === "switch" && isOn(m);
-    if (filter === "pinned") return pins.has(pinKey(m));
+    if (filter === "on") return k === "switch" && isOn(m);
+    if (filter === "pinned") return k === "switch" && pins.has(pinKey(m));
     if (filter !== "all") return groupOf(m) === filter;
     return true;
   }
   function renderChips() {
-    const items = (data.items || []).filter((m) => moduleKind(m) !== "addon");
+    const items = (data.items || []).filter((m) => { const k = moduleKind(m); return k !== "addon" && k !== "service"; });
     const counts = categoryCounts(items.map((m) => ({ ...m, state: isOn(m) ? "On" : "Off" })));
     const defs = [
       ["all", "All", 0],
       ["on", "On", onCount(items)],
-      ["pinned", "Pinned", items.filter((m) => pins.has(pinKey(m))).length],
+      ["pinned", "Pinned", items.filter((m) => moduleKind(m) === "switch" && pins.has(pinKey(m))).length],
       ...Object.keys(counts).map((cat) => [cat, cat, 0]),
     ];
     if (!defs.some((d) => d[0] === filter)) filter = "all";
@@ -112,23 +113,31 @@
 
   // ---------- settings ----------
   // A module's controls, under a heading per section (Go's Base.Section) when it has sections.
-  function settingRows(m) {
+  function settingRows(m, opts = {}) {
+    const hide = opts.hide ? new Set(opts.hide) : null;
+    const only = opts.only ? new Set(opts.only) : null;
+    const controls = (m.controls || []).filter((c) => {
+      if (hide && hide.has(c.id)) return false;
+      if (only && !only.has(c.id)) return false;
+      return true;
+    });
     const rows = [];
-    for (const { group, controls } of groupControls(m.controls)) {
+    for (const { group, controls: list } of groupControls(controls)) {
       if (group) rows.push(el("h4", "settings-h", group));
-      rows.push(...controls.map((c) => settingControl(m, c)));
+      rows.push(...list.map((c) => settingControl(m, c)));
     }
     return rows;
   }
   function settingControl(m, c) {
-    const live = isLive();
-    const def = data.defaults?.[m.hack_id]?.[c.id];
+    const modKey = m.hack_id || m.id;
+    const live = m.hack_id ? isLive() : data.in_game && m.available !== false;
+    const def = data.defaults?.[modKey]?.[c.id];
     const row = el("div", "setting");
     const name = el("label", "s-name", c.name);
     const ctl = el("div", "s-ctl");
     const out = el("span", "s-out");
     out.setAttribute("role", "status");
-    const writer = settingWriter(c.value, (value) => request("/api/hack/set", { id: m.hack_id, setting: c.id, value }));
+    const writer = settingWriter(c.value, (value) => request("/api/hack/set", { id: modKey, setting: c.id, value }));
     let timer = null;
     let apply = () => {};
     let rev = 0;
@@ -152,7 +161,7 @@
       };
       if (delay) timer = setTimeout(go, delay); else go();
     };
-    const id = "set-" + m.hack_id + "-" + c.id;
+    const id = "set-" + modKey + "-" + c.id;
     name.htmlFor = id;
     if (c.type === "bool") {
       const input = el("input");
@@ -258,8 +267,9 @@
     pin.hidden = moduleKind(m) !== "switch";
     pin.textContent = pins.has(pinKey(m)) ? "Pinned to Home" : "Pin to Home";
     pin.setAttribute("aria-pressed", String(pins.has(pinKey(m))));
-    const key = m.hack_id ? window.bindKeyFor?.(m.hack_id) || "" : "";
-    byId("mod-sheet-key").hidden = !m.hack_id;
+    const bindAction = m.hack_id || m.command || "";
+    const key = bindAction ? window.bindKeyFor?.(bindAction) || "" : "";
+    byId("mod-sheet-key").hidden = !bindAction;
     byId("mod-sheet-key").textContent = key ? "Key: " + key : "Set key";
     byId("mod-sheet-default").hidden = m.id !== "coordinates";
     byId("mod-sheet-default").disabled = !data.in_game;
@@ -315,7 +325,7 @@
   byId("mod-sheet-close").addEventListener("click", () => closeSheet());
   byId("mod-sheet-go").addEventListener("click", () => primary(openModule())?.run());
   byId("mod-sheet-pin").addEventListener("click", () => togglePin(pinKey(openModule())));
-  byId("mod-sheet-key").addEventListener("click", () => { const m = openModule(); window.captureKey?.(m.hack_id, byId("mod-sheet-key"), m.name); });
+  byId("mod-sheet-key").addEventListener("click", () => { const m = openModule(); if (m) window.captureKey?.(m.hack_id || m.command, byId("mod-sheet-key"), m.name); });
   byId("mod-sheet-default").addEventListener("click", () => runCommand(".coords default"));
   document.addEventListener("keydown", (e) => {
     const here = e.target === document.body || byId("view-modules").contains(e.target);
@@ -457,15 +467,16 @@
   });
   window.addEventListener("launcher:view", (e) => { if (e.detail === "modules" && document.activeElement === document.body) search.focus({ preventScroll: true }); });
 
-  // Job panels render a job-backed module's settings with the same controls (Jobs, All settings).
-  window.renderModuleSettings = (hackId, box) => {
-    const m = hacksCache.find((x) => x.hack_id === hackId);
-    if (!m || !(m.controls || []).length) {
+  // Job panels render a job-backed module's settings with the same controls (Jobs, More settings).
+  window.renderModuleSettings = (hackId, box, opts = {}) => {
+    const m = (data.items || []).find((x) => x.hack_id === hackId || x.id === hackId);
+    const built = m ? settingRows(m, opts) : [];
+    if (!m || !built.length) {
       box.replaceChildren(el("p", "muted small", m ? "This job has no extra settings." : "Start proxy.exe to load these settings."));
       return;
     }
     if (box.contains(document.activeElement) || settingWrites) return;
-    box.replaceChildren(...settingRows(m));
+    box.replaceChildren(...built);
   };
   window.focusModule = (id) => {
     filter = "all"; search.value = ""; showView("modules");
@@ -486,7 +497,7 @@
     if (box.querySelector('[data-armed="true"]')) return; // keep an armed delete on screen
     if (!presets.length) { box.replaceChildren(el("span", "muted small", "None yet. Turn on what you want, then save it.")); return; }
     box.replaceChildren(...presets.map((p) => {
-      const diff = presetDiff(p, hacksCache);
+      const diff = presetDiff(p, hacksCache, data.items);
       const wrap = el("span", "chip");
       const load = el("button", "chip-main");
       load.type = "button";

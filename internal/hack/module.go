@@ -69,6 +69,13 @@ type Commander interface {
 	HandleCommand(ctx Ctx, w *World, cmd string, args []string) error
 }
 
+// Service is an optional Module extension for always-on background infrastructure (e.g. Friends,
+// ChatLog, Social, ChestIndex). Service modules auto-enable on join, stay on across Panic, and
+// are managed from their dedicated UI views rather than the Modules toggle grid.
+type Service interface {
+	BackgroundService()
+}
+
 // Base implements the boring parts of Module. Construct with NewBase.
 type Base struct {
 	id, name, category, desc string

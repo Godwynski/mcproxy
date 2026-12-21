@@ -5,7 +5,7 @@ const RISK = {
   unitTested: new Set([
     "killaura", "dragonaura", "triggerbot", "fly", "nofall", "autototem", "autoeat",
     "autoweapon", "autoarmor", "autofish", "autoleave", "antiblind",
-    "dangeralert", "itemesp", "durability", "replenish", "breadcrumbs",
+    "dangeralert", "durability", "replenish", "breadcrumbs",
     "autotool", "safewalk", "cheststealer", "chestindex", "autopotion",
     "autofarm", "veinminer", "autotorch", "autoshield", "projectileguard", "elytra",
   ]),
@@ -39,10 +39,8 @@ const MODULE_LOOK = {
   xray: ["ore", "Ores through walls"],
   daylight: ["sun", "Always noon"],
   clear_weather: ["cloud", "No rain or storms"],
-  night_vision: ["moon", "Sharper in the dark", "Night Vision"],
   coordinates: ["axes", "Position on screen"],
   hud: ["hud", "Speed and ping"],
-  waypoints: ["flag", "Opens the map", "Waypoints"],
   autopotion: ["potion", "Heals at low health"],
   autoshield: ["shield", "Blocks attacks"],
   autototem: ["totem", "Totem in off hand"],
@@ -65,10 +63,8 @@ const MODULE_LOOK = {
   esp: ["creeper", "Boxes around mobs"],
   freecam: ["camera", "Camera only"],
   fullbright: ["lamp", "Light everywhere"],
-  itemesp: ["sack", "Dropped items"],
   lavaguard: ["bucket", "Warns of hidden lava"],
   nametags: ["tag", "Names through walls"],
-  storageesp: ["chest", "Chests through walls"],
   tracers: ["tracer", "Lines to mobs"],
   antiafk: ["clock", "Avoids idle kicks"],
   autoarmor: ["armor", "Wears best armor"],
@@ -141,16 +137,28 @@ function categoryCounts(hacks) {
   return counts;
 }
 
-function presetDiff(summary, hacks) {
+function presetDiff(summary, hacks, allItems) {
   const enabledSet = new Set((summary && Array.isArray(summary.enabled) ? summary.enabled : []).map((s) => s.toLowerCase()));
   const turnOn = [];
   const turnOff = [];
   for (const m of hacks || []) {
+    if (m.service) continue;
     const id = String(m.hack_id || "").toLowerCase();
     const isOn = m.state === "On";
     const wantOn = enabledSet.has(id);
     if (wantOn && !isOn) turnOn.push(m.name || m.hack_id);
     if (!wantOn && isOn) turnOff.push(m.name || m.hack_id);
+  }
+  const world = summary && summary.world && typeof summary.world === "object" ? summary.world : null;
+  if (world && Array.isArray(allItems)) {
+    for (const m of allItems) {
+      if (m.hack_id || !Object.prototype.hasOwnProperty.call(world, m.id)) continue;
+      const wt = worldToggle(m);
+      if (!wt) continue;
+      const wantOn = Boolean(world[m.id]);
+      if (wantOn && !wt.on) turnOn.push(m.name || m.id);
+      if (!wantOn && wt.on) turnOff.push(m.name || m.id);
+    }
   }
   return { turnOn, turnOff };
 }
@@ -211,7 +219,7 @@ const COMMANDS = [
   { cmd: ".xray", args: "[on|off|outline|storage|search|all|overworld|nether]", hint: "X-ray mode or block search" },
   { cmd: ".daylight", args: "[on|off]", hint: "Toggle local noon daylight" },
   { cmd: ".weather", args: "[on|off]", hint: "Toggle local clear weather" },
-  { cmd: ".nightvision", args: "[on|off]", hint: "Toggle client-only night vision" },
+  { cmd: ".nightvision", args: "[on|off]", hint: "Alias for Fullbright (client night vision)" },
   { cmd: ".coords", args: "[on|off|default]", hint: "Toggle client coordinates HUD" },
   { cmd: ".profile", args: "<save|apply>", hint: "Save or apply per-world visibility profile" },
   { cmd: ".hud", args: "", hint: "Toggle coordinates & HUD" },
@@ -220,7 +228,7 @@ const COMMANDS = [
   { cmd: ".death", args: "", hint: "Show last death position" },
   { cmd: ".wp", args: "<add|list|del|select|near|beacons|export|import> [name]", hint: "Waypoints & beacons" },
   { cmd: ".find", args: "<item>", hint: "Search indexed chests" },
-  { cmd: ".blockesp", args: "<add|remove|clear|list|lava|chests|ores|spawners>", hint: "Highlight custom blocks through walls" },
+  { cmd: ".blockesp", args: "<add|remove|clear|list|lava|chests|furnaces|ores|spawners>", hint: "Highlight custom blocks through walls" },
   { cmd: ".goto", args: "<x> <y> <z>|stop", hint: "Walk to coordinates via packet movement" },
   { cmd: ".nudge", args: "<forward|back|left|right|north|south|east|west> [blocks]", hint: "Nudge a few blocks in a direction" },
   { cmd: ".efly", args: "<x> <z>|up|stop", hint: "Elytra: fly to a place, take off, or stop" },
@@ -276,6 +284,7 @@ const SUBCOMMANDS = {
     { sub: "list", hint: "Show BlockESP status" },
     { sub: "lava", hint: "Toggle lava highlights" },
     { sub: "chests", hint: "Toggle chest highlights" },
+    { sub: "furnaces", hint: "Toggle furnace highlights" },
     { sub: "ores", hint: "Toggle ore highlights" },
     { sub: "spawners", hint: "Toggle spawner highlights" },
   ],
@@ -776,11 +785,9 @@ function formatMapDistance(wx, wz, refX, refZ) {
 
 const DEFAULT_STARTER_PINS = [
   "lavaguard",
-  "autotunnel",
   "autoshield",
   "projectileguard",
   "blockesp",
-  "storageesp",
   "fullbright",
   "killaura",
   "autoeat",
@@ -943,6 +950,7 @@ function connSummary(health, opts = {}) {
   if (inGameFromHealth(health)) {
     const r = sessionReadout(health);
     const parts = [r.player];
+    if (health.target_name) parts.push(health.target_name);
     if (r.ping !== "—") parts.push(r.ping);
     if (r.uptime !== "—") parts.push(r.uptime);
     return { state: failing.length ? "warn" : "ok", text: parts.join(", ") };
@@ -1062,17 +1070,16 @@ function itemLabel(name) {
 // Every long-running task. `panel` jobs own a panel in the Jobs view; the others only appear in
 // Home while they run (they are plain module toggles). Ids match /api/health running_jobs.
 const JOBS = [
-  { id: "miner", icon: "gem", label: "Diamond Miner", stop: ".miner stop", module: "diamondminer", panel: true },
-  { id: "area", icon: "area", label: "Area Mine", stop: ".miner area stop", panel: true },
-  { id: "place", icon: "wall", label: "Auto Place", stop: ".place stop", module: "autoplacer", panel: true },
-  { id: "tunnel", icon: "tunnel", label: "Ancient Debris / Tunnel", stop: ".autotunnel stop", module: "autotunnel", panel: true },
-  { id: "tunnel3x3", icon: "cube", label: "3×3 Tunnel", stop: ".autotunnel stop", module: "autotunnel", panel: true },
-  { id: "surface", icon: "up", label: "Surface", stop: ".surface stop", module: "surface", panel: true },
-  { id: "build", icon: "house", label: "AutoBuild", stop: ".build stop", module: "autobuilder", panel: true },
-  { id: "move", icon: "move", label: "Move", stop: ".goto stop", panel: true },
-  { id: "elytra", icon: "elytra", label: "Elytra flight", stop: ".efly stop", panel: true },
-  { id: "macros", icon: "script", label: "Macros", stop: ".macro stop", panel: true },
-  { id: "cut", icon: "cut", label: "Packet Cut", stop: ".cut off", panel: true },
+  { id: "miner", icon: "gem", label: "Diamond Miner", stop: ".miner stop", module: "diamondminer", panel: true, group: "Mining" },
+  { id: "area", icon: "area", label: "Area Mine", stop: ".miner area stop", module: "diamondminer", panel: true, group: "Mining" },
+  { id: "tunnel", icon: "tunnel", label: "Tunnel", stop: ".autotunnel stop", module: "autotunnel", panel: true, group: "Mining" },
+  { id: "surface", icon: "up", label: "Surface", stop: ".surface stop", module: "surface", panel: true, group: "Mining" },
+  { id: "place", icon: "wall", label: "Auto Place", stop: ".place stop", module: "autoplacer", panel: true, group: "Building" },
+  { id: "build", icon: "house", label: "AutoBuild", stop: ".build stop", module: "autobuilder", panel: true, group: "Building" },
+  { id: "move", icon: "move", label: "Move", stop: ".goto stop", module: "packetmove", panel: true, group: "Travel & Tools" },
+  { id: "elytra", icon: "elytra", label: "Elytra flight", stop: ".efly stop", panel: true, group: "Travel & Tools" },
+  { id: "macros", icon: "script", label: "Macros", stop: ".macro stop", module: "macro", panel: true, group: "Travel & Tools" },
+  { id: "cut", icon: "cut", label: "Packet Cut", stop: ".cut off", panel: true, group: "Travel & Tools" },
   { id: "vein", icon: "pickaxe", label: "VeinMiner", stop: ".vein stop" },
   { id: "chop", icon: "axe", label: "TreeChop", stop: ".chop stop" },
 ];
@@ -1089,7 +1096,7 @@ function jobForModule(hackId) {
 
 // What is running: known jobs in JOBS order, then unknown ids so nothing running is hidden.
 function runningJobs(health) {
-  const ids = Array.isArray(health?.running_jobs) ? health.running_jobs.map(String) : [];
+  const ids = (Array.isArray(health?.running_jobs) ? health.running_jobs : []).map((id) => (String(id) === "tunnel3x3" ? "tunnel" : String(id)));
   const out = JOBS.filter((j) => ids.includes(j.id));
   for (const id of ids) if (!jobById(id) && !out.some((j) => j.id === id)) out.push({ id, icon: "script", label: id, stop: "" });
   return out;
@@ -1124,12 +1131,8 @@ function jobStartCommand(id, hacks) {
       const t = set("autotunnel");
       const len = Math.max(0, Math.floor(Number(t.length) || 0));
       if (t.mode === "debris") return `.autotunnel start debris ${len}`;
+      if (t.mode === "3x3") return `.autotunnel start 3x3 ${t.direction || "facing"} ${len}`;
       return `.autotunnel start regular ${t.direction || "facing"} ${len}`;
-    }
-    case "tunnel3x3": {
-      const t = set("autotunnel");
-      const len = Math.max(0, Math.floor(Number(t.length) || 0));
-      return `.autotunnel start 3x3 ${t.direction || "facing"} ${len}`;
     }
     case "surface": return ".surface";
     case "build": return ".build start";
@@ -1142,8 +1145,7 @@ const JOB_LOG_PATTERNS = {
   miner: /diamond ?miner|\bminer\b(?! area)/i,
   area: /\barea\b/i,
   place: /\bplace[rd]?\b|auto ?placer/i,
-  tunnel: /^(?!.*3[×x]3).*tunnel/i,
-  tunnel3x3: /3[×x]3|\btunnel3x3\b/i,
+  tunnel: /tunnel|3[×x]3|debris/i,
   surface: /surface|mineup/i,
   move: /\bgoto\b|\bnudge|packet ?move|walking/i,
   elytra: /(^|\s)Elytra:|\.efly\b/,
@@ -1155,8 +1157,8 @@ function jobLogMatch(id, text) {
   return Boolean(re && re.test(String(text || "")));
 }
 
-// World tools that a switch can toggle: their command flips them. Others (waypoints) are info rows.
-const WORLD_TOGGLES = { xray: ".xray", daylight: ".daylight", clear_weather: ".weather", night_vision: ".nightvision", coordinates: ".coords", hud: ".hud" };
+// World tools that a switch can toggle: their command flips them.
+const WORLD_TOGGLES = { xray: ".xray", daylight: ".daylight", clear_weather: ".weather", coordinates: ".coords", hud: ".hud" };
 function worldToggle(m) {
   if (!m || m.hack_id || !WORLD_TOGGLES[m.id]) return null;
   return { command: WORLD_TOGGLES[m.id], on: /^on\b/i.test(String(m.state || "")) || /\(on\)/i.test(String(m.state || "")) };
@@ -1172,6 +1174,7 @@ function worldStateNote(state) {
 // or "info" (no switch; e.g. waypoints).
 function moduleKind(m) {
   if (!m) return "info";
+  if (m.service) return "service";
   if (m.hack_id) return jobForModule(m.hack_id) ? "job" : "switch";
   if (String(m.category || "") === "Realm Add-on") return "addon";
   return worldToggle(m) ? "switch" : "info";
@@ -1242,7 +1245,7 @@ const CORNER_TARGETS = [
   { id: "area2", label: "Area Mine corner 2", job: "area", cmd: ".miner area pos2" },
   { id: "place1", label: "Auto Place corner 1", job: "place", cmd: ".place pos1" },
   { id: "place2", label: "Auto Place corner 2", job: "place", cmd: ".place pos2" },
-  { id: "tunnel3x3", label: "3×3 Tunnel target", job: "tunnel3x3", cmd: "" },
+  { id: "tunnel3x3", label: "3×3 Tunnel target", job: "tunnel", cmd: "" },
   { id: "build", label: "AutoBuild anchor", job: "build", cmd: "" },
 ];
 function cornerCommand(targetId, x, y, z) {

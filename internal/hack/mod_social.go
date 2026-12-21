@@ -53,6 +53,8 @@ func (m *Social) setConfigDir(dir string) {
 	m.tracker.SetPath(filepath.Join(dir, "social_seen.json"))
 }
 
+func (m *Social) BackgroundService() {}
+
 func (m *Social) Commands() []string { return []string{".players", ".seen"} }
 
 func (m *Social) OnDisable(Ctx, *World) error {

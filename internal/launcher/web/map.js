@@ -89,6 +89,7 @@
     closed: () => map.back(),
     waypoint: (city) => places.openSpot({ ...city, dimension: 2 }, `End City ${city.x}, ${city.z}`),
     go: (city) => goTo(city.x, city.y, city.z),
+    fly: (city) => flyTo(city.x, city.z),
     reportError: (message) => toast(message, { error: true }),
   });
   const places = createPlaces({ map, request });

@@ -164,7 +164,7 @@ func TestXrayStyleCommandTurnsXrayOn(t *testing.T) {
 
 	// Outline style while off: confirms the style, then switches X-ray on without a reconnect.
 	chat(t, client, ".xray outline")
-	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Wireframe Outlines") {
+	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Outlines") {
 		t.Fatalf("style confirmation = %q", msg)
 	}
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "X-ray §aON") {
@@ -179,7 +179,7 @@ func TestXrayStyleCommandTurnsXrayOn(t *testing.T) {
 
 	// Choosing a style while already on must not toggle X-ray off.
 	chat(t, client, ".xray outline")
-	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Wireframe Outlines") {
+	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Outlines") {
 		t.Fatalf("style confirmation = %q", msg)
 	}
 	chat(t, client, ".xray on")
