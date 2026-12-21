@@ -34,6 +34,9 @@ func Diff(prev, next Config) (applied, needsRestart []string) {
 	if prev.RemoteAddr != next.RemoteAddr {
 		needsRestart = append(needsRestart, "remote_addr")
 	}
+	if prev.RemoteTransport != next.RemoteTransport {
+		needsRestart = append(needsRestart, "remote_transport")
+	}
 	if prev.Realm != next.Realm {
 		needsRestart = append(needsRestart, "realm")
 	}

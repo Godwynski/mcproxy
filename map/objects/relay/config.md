@@ -3,7 +3,7 @@ type: object
 cluster: relay
 universe: live
 status: verified
-verified_date: 2026-12-14
+verified_date: 2026-12-21
 entity: internal/config/config.go
 description: Startup config.json, hot-reload watcher, per-target WorldProfile store, and Microsoft OAuth token cache
 ---
@@ -18,16 +18,16 @@ Splitting startup/static routing (`config.json`) from mutable per-world UI prefe
 
 ## Shape
 
-- `config.Config`: `listen_addr` (default `127.0.0.1:19132`), `listen_transport` (`nethernet` for Realms, `raknet` otherwise), `realm` OR `remote_addr` OR `targets[]` (never combined), `remote_transport`, `token_cache`, `aliases`, `auto_presets`, `hot_reload`.
-- `config.ProfileStore`: atomic JSON store (`fsutil`) mapping `targetID` -> `WorldProfile` (X-ray style/preset/ores, HUD, favorites).
-- `auth.TokenSource`: loads/refreshes Microsoft Live OAuth token, prints device-code prompt on first run, enforces regular file + Windows ACL (`protectTokenFile`), saves atomically via temp+rename.
+- `config.Config`: `listen_addr` (default `127.0.0.1:19132`), `listen_transport` (`nethernet` for Realms, `raknet` otherwise), `realm` OR `remote_addr` OR `targets[]` (never combined), `remote_transport` (`raknet` default or `nethernet` for `remote_addr`, also per-target), `token_cache`, `aliases`, `auto_presets`, `hot_reload`.
+- `config.ProfileStore`: atomic JSON store (`fsutil`) mapping `targetID` -> `WorldProfile` (X-ray preset/ores/style where legacy `both`/`glass` migrate to `outline`, `xray_through_walls` defaulting to `true`, `coordinates`, HUD, favorites).
+- `auth.TokenSource`: loads/refreshes Microsoft Live OAuth token, prints device-code prompt on first run, enforces regular file + Windows ACL (`protectTokenFile`), saves atomically via `rand.Text()` temp file + `Sync` + rename.
 
-Citations: `internal/config/config.go:14-34`, `internal/config/config.go:37-120`, `internal/config/profiles.go:23-51`, `internal/config/profiles.go:126-192`, `internal/config/reload.go:12-54`, `internal/auth/token.go:20-60`.
+Citations: `internal/config/config.go:14-35`, `internal/config/config.go:38-133`, `internal/config/profiles.go:24-54`, `internal/config/profiles.go:126-199`, `internal/config/reload.go:12-53`, `internal/auth/token.go:21-61`.
 
 ## Connected to
 
 - **owns:** `config.json` validation, `profiles.json` persistence, `token.json` ACL + refresh
-- **owned-by:** `cmd/proxy/main.go:77-105`, `cmd/proxy/main.go:154-193`
+- **owned-by:** `cmd/proxy/main.go:93-121`, `cmd/proxy/main.go:170-209`
 - **joins:** [proxy.md](proxy.md), [target.md](target.md), [../surfaces/module-catalog.md](../surfaces/module-catalog.md)
 - **looks-like-but-is-not:** `%APPDATA%/mcproxy/hacks.json` (owned by [../modules/hack-manager.md](../modules/hack-manager.md), not `ProfileStore`)
 

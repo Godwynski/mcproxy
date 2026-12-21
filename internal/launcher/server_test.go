@@ -454,3 +454,155 @@ func TestLauncherDefaultsAndUTF8Charset(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeAllows64KiBAndRejectsLarger(t *testing.T) {
+	const origin = "http://127.0.0.1:8787"
+	rt := &controlRuntime{fixtureRuntime: fixtureRuntime{sessions: 1}}
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 20 KiB command body (well above old 1 KiB cap, under 64 KiB cap) succeeds.
+	bigLine := "." + strings.Repeat("a", 20*1024)
+	body := `{"line":"` + bigLine + `"}`
+	if rec := postJSON(h, "/api/command", origin, body); rec.Code != http.StatusOK {
+		t.Fatalf("20 KiB command rejected: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 65 KiB command body is rejected with 400.
+	tooBig := `{"line":".` + strings.Repeat("b", 65*1024) + `"}`
+	if rec := postJSON(h, "/api/command", origin, tooBig); rec.Code != http.StatusBadRequest {
+		t.Fatalf("65 KiB command got %d, want 400", rec.Code)
+	}
+}
+
+func TestLauncherSecFetchSiteMiddleware(t *testing.T) {
+	const origin = "http://127.0.0.1:8787"
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+		sfs    string
+		want   int
+	}{
+		{"GET api no header allowed", http.MethodGet, "/api/status", "", http.StatusOK},
+		{"GET api same-origin allowed", http.MethodGet, "/api/status", "same-origin", http.StatusOK},
+		{"GET api none allowed", http.MethodGet, "/api/status", "none", http.StatusOK},
+		{"GET api cross-site forbidden", http.MethodGet, "/api/status", "cross-site", http.StatusForbidden},
+		{"GET api same-site forbidden", http.MethodGet, "/api/status", "same-site", http.StatusForbidden},
+		{"POST api no header allowed", http.MethodPost, "/api/realm/play", "", http.StatusOK},
+		{"POST api same-origin allowed", http.MethodPost, "/api/realm/play", "same-origin", http.StatusOK},
+		{"POST api none allowed", http.MethodPost, "/api/realm/play", "none", http.StatusOK},
+		{"POST api cross-site forbidden", http.MethodPost, "/api/realm/play", "cross-site", http.StatusForbidden},
+		{"POST api same-site forbidden", http.MethodPost, "/api/realm/play", "same-site", http.StatusForbidden},
+		{"GET shell cross-site allowed", http.MethodGet, "/", "cross-site", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var body *strings.Reader
+			if tc.method == http.MethodPost {
+				body = strings.NewReader(`{"id":2}`)
+			} else {
+				body = strings.NewReader("")
+			}
+			req := httptest.NewRequest(tc.method, origin+tc.path, body)
+			if tc.method == http.MethodPost {
+				req.Header.Set("Origin", origin)
+				req.Header.Set("Content-Type", "application/json")
+			}
+			if tc.sfs != "" {
+				req.Header.Set("Sec-Fetch-Site", tc.sfs)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != tc.want {
+				t.Fatalf("%s: got %d (%s), want %d", tc.name, w.Code, w.Body.String(), tc.want)
+			}
+		})
+	}
+}
+
+type slowHealthDevice struct {
+	fixtureDevice
+	delay time.Duration
+}
+
+func (d *slowHealthDevice) Health(ctx context.Context, _ int) BridgeHealth {
+	select {
+	case <-time.After(d.delay):
+		return BridgeHealth{ADBConnected: true, TCPReverse: true, UDPRelay: true, Status: "healthy", Detail: "late"}
+	case <-ctx.Done():
+		return BridgeHealth{Status: "offline", Detail: ctx.Err().Error()}
+	}
+}
+
+func TestLauncherNilDeviceReturns503(t *testing.T) {
+	const origin = "http://127.0.0.1:8787"
+	realms := &fixtureRealms{id: 1}
+	h, err := New("127.0.0.1:8787", 19135, realms, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// GET /api/worlds
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, origin+"/api/worlds", nil))
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "No MuMu device configured.") {
+		t.Fatalf("GET /api/worlds with nil device: got %d %s, want 503", w.Code, w.Body.String())
+	}
+
+	// POST /api/realm/play must return 503 without changing the active realm.
+	w = postJSON(h, "/api/realm/play", origin, `{"id":2}`)
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "No MuMu device configured.") {
+		t.Fatalf("POST /api/realm/play with nil device: got %d %s, want 503", w.Code, w.Body.String())
+	}
+	if realms.ActiveID() != 1 {
+		t.Fatalf("active realm changed to %d despite nil device", realms.ActiveID())
+	}
+
+	// POST /api/world/play
+	w = postJSON(h, "/api/world/play", origin, `{"id":"world1"}`)
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "No MuMu device configured.") {
+		t.Fatalf("POST /api/world/play with nil device: got %d %s, want 503", w.Code, w.Body.String())
+	}
+
+	// POST /api/minecraft/open (calls openLink)
+	w = postJSON(h, "/api/minecraft/open", origin, `{}`)
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "No MuMu device configured.") {
+		t.Fatalf("POST /api/minecraft/open with nil device: got %d %s, want 503", w.Code, w.Body.String())
+	}
+
+	// Direct openLink call returns an error instead of panicking.
+	raw := &handler{realms: realms, port: 19135}
+	if err := raw.openLink(t.Context(), "minecraft://connect/?serverUrl=127.0.0.1&serverPort=19135"); err == nil || !strings.Contains(err.Error(), "No MuMu device configured.") {
+		t.Fatalf("openLink with nil device returned %v, want error", err)
+	}
+}
+
+func TestLauncherStatusUsesBridgeHealthSoon(t *testing.T) {
+	d := &slowHealthDevice{delay: 5 * time.Second}
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, d, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8787/api/status", nil))
+	elapsed := time.Since(start)
+	if elapsed >= 2*time.Second {
+		t.Fatalf("/api/status blocked for %v, expected bridgeHealthSoon timeout", elapsed)
+	}
+	var resp struct {
+		Bridge BridgeHealth `json:"bridge"`
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &resp) != nil {
+		t.Fatalf("GET /api/status: %d %s", w.Code, w.Body.String())
+	}
+	if resp.Bridge.Status != "checking" {
+		t.Fatalf("bridge.status = %q, want checking", resp.Bridge.Status)
+	}
+}

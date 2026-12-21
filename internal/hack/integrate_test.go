@@ -72,16 +72,11 @@ func TestMacroCmdPresetLoadEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Run load_night through the real Manager with m.mu held (matching tickLoop).
+	// Run load_night through the real Manager tickOnce path (matching tickLoop).
 	if handled, err := m.Command(".macro run load_night"); !handled || err != nil {
 		t.Fatalf(".macro run load_night: handled=%v err=%v", handled, err)
 	}
-	m.mu.Lock()
-	if err := mm.OnTick(ctx, w); err != nil {
-		m.mu.Unlock()
-		t.Fatal(err)
-	}
-	m.mu.Unlock()
+	m.tickOnce()
 
 	if !fb.Enabled() {
 		t.Fatalf("expected fullbright ON after macro .preset load night")
@@ -90,22 +85,16 @@ func TestMacroCmdPresetLoadEndToEnd(t *testing.T) {
 		t.Fatalf("expected killaura OFF after macro .preset load night")
 	}
 
-	// Error case: loading a missing preset records an error without deadlocking.
+	// Error case: loading a missing preset reports an error without deadlocking.
 	now = now.Add(TickInterval)
+	ctx.said = nil
 	if handled, err := m.Command(".macro run load_missing"); !handled || err != nil {
 		t.Fatalf(".macro run load_missing: handled=%v err=%v", handled, err)
 	}
-	m.mu.Lock()
-	_ = mm.OnTick(ctx, w)
-	m.mu.Unlock()
-	var missingErr string
-	for _, st := range mm.Engine().Status() {
-		if st.Name == "load_missing" {
-			missingErr = st.LastError
-		}
-	}
-	if !strings.Contains(missingErr, "preset not found") {
-		t.Fatalf("expected preset not found error, got %q", missingErr)
+	m.tickOnce()
+	said := strings.Join(ctx.saidCopy(), "\n")
+	if !strings.Contains(said, "preset not found") {
+		t.Fatalf("expected preset not found message, got %q", said)
 	}
 }
 

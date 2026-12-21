@@ -414,3 +414,47 @@ func TestSaveFileAtomic(t *testing.T) {
 		t.Fatalf("file corrupted after failed save: %s", string(got))
 	}
 }
+
+func TestEngineRoundRobinPreventsStarvation(t *testing.T) {
+	raw := `{
+		"macros": [
+			{
+				"name": "tight_loop",
+				"steps": [
+					{"type": "repeat", "until_stopped": true, "steps": [{"type": "cmd", "cmd": ".m0"}]}
+				]
+			},
+			{
+				"name": "second",
+				"steps": [
+					{"type": "repeat", "until_stopped": true, "steps": [{"type": "cmd", "cmd": ".m1"}]}
+				]
+			}
+		]
+	}`
+	f, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	eng := NewEngine(clk.Now)
+	eng.Load(f)
+	env := newFakeEnv()
+
+	if err := eng.Start("tight_loop"); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.Start("second"); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 6 {
+		eng.Tick(env)
+		clk.Advance(TickInterval)
+	}
+
+	want := []string{"cmd:.m0", "cmd:.m1", "cmd:.m0", "cmd:.m1", "cmd:.m0", "cmd:.m1"}
+	if strings.Join(env.actions, "|") != strings.Join(want, "|") {
+		t.Fatalf("actions = %v, want %v", env.actions, want)
+	}
+}

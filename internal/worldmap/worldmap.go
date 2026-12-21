@@ -4,11 +4,15 @@ package worldmap
 
 import (
 	"bytes"
+	"compress/gzip"
 	"container/list"
+	"encoding/binary"
 	"fmt"
 	"image"
 	"image/color"
 	"image/png"
+	"io"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -16,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"mcproxy/internal/fsutil"
 	"mcproxy/internal/xray"
 
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
@@ -208,7 +213,8 @@ func (m *WorldMap) Observe(pk packet.Packet) {
 		m.curDim.Store(p.Dimension)
 		job = mapJob{kind: jobSetDim, dim: p.Dimension}
 	case *packet.LevelChunk:
-		if p.CacheEnabled || p.SubChunkCount == 0 || len(p.RawPayload) == 0 {
+		_, requestMode := p.SubChunkLimit.Value()
+		if p.CacheEnabled || p.SubChunkCount == 0 || p.SubChunkCount > 64 || requestMode || len(p.RawPayload) == 0 {
 			return
 		}
 		job = mapJob{
@@ -404,14 +410,23 @@ func (m *WorldMap) processBlockEdits(job mapJob) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, e := range job.blocks {
-		if m.isAir(e.id) {
-			continue
-		}
 		tx, tz := e.x>>8, e.z>>8
-		tile := m.getOrLoadTileLocked(tileKey{dim: job.dim, tx: tx, tz: tz}, true)
 		lx, lz := int(e.x&255), int(e.z&255)
 		idx := lz*TileSize + lx
 		y16 := int16(e.y)
+		if m.isAir(e.id) {
+			tile := m.getOrLoadTileLocked(tileKey{dim: job.dim, tx: tx, tz: tz}, false)
+			if tile == nil || tile.topY[idx] == math.MinInt16 || y16 != tile.topY[idx] {
+				continue
+			}
+			// Clear the removed surface block so it doesn't stay stale; a subsequent
+			// sub-chunk or lower block edit will populate the true new surface.
+			tile.topY[idx] = math.MinInt16
+			tile.img.SetNRGBA(lx, lz, color.NRGBA{})
+			tile.dirty = true
+			continue
+		}
+		tile := m.getOrLoadTileLocked(tileKey{dim: job.dim, tx: tx, tz: tz}, true)
 		if y16 >= tile.topY[idx] {
 			tile.topY[idx] = y16
 			tile.img.SetNRGBA(lx, lz, m.colorFor(e.id))
@@ -487,6 +502,55 @@ func (m *WorldMap) tilePath(key tileKey) string {
 	return filepath.Join(m.dataDir, fmt.Sprintf("dim_%d", key.dim), fmt.Sprintf("t_%d_%d.png", key.tx, key.tz))
 }
 
+func tileTopPath(pngPath string) string {
+	if pngPath == "" {
+		return ""
+	}
+	return strings.TrimSuffix(pngPath, ".png") + ".top"
+}
+
+func loadTileTopY(path string, dst *[TileSize * TileSize]int16) bool {
+	if path == "" {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	gr, err := gzip.NewReader(f)
+	if err != nil {
+		return false
+	}
+	defer gr.Close()
+	const wantLen = TileSize * TileSize * 2
+	raw, err := io.ReadAll(io.LimitReader(gr, wantLen+1))
+	if err != nil || len(raw) != wantLen {
+		return false
+	}
+	for i := range dst {
+		dst[i] = int16(binary.LittleEndian.Uint16(raw[i*2:]))
+	}
+	return true
+}
+
+func saveTileTopY(path string, src *[TileSize * TileSize]int16) error {
+	var raw [TileSize * TileSize * 2]byte
+	for i, y := range src {
+		binary.LittleEndian.PutUint16(raw[i*2:], uint16(y))
+	}
+	var buf bytes.Buffer
+	gw := gzip.NewWriter(&buf)
+	if _, err := gw.Write(raw[:]); err != nil {
+		_ = gw.Close()
+		return err
+	}
+	if err := gw.Close(); err != nil {
+		return err
+	}
+	return fsutil.WriteFileAtomic(path, buf.Bytes(), 0o600)
+}
+
 func (m *WorldMap) loadTileFromDiskLocked(key tileKey) *mapTile {
 	path := m.tilePath(key)
 	if path == "" {
@@ -507,11 +571,15 @@ func (m *WorldMap) loadTileFromDiskLocked(key tileKey) *mapTile {
 		return nil
 	}
 	tile := newMapTile(key)
+	hasTopY := loadTileTopY(tileTopPath(path), &tile.topY)
 	for y := 0; y < TileSize; y++ {
 		for x := 0; x < TileSize; x++ {
 			c := color.NRGBAModel.Convert(img.At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA)
 			if c.A > 0 {
 				tile.img.SetNRGBA(x, y, c)
+				if !hasTopY {
+					tile.topY[y*TileSize+x] = math.MaxInt16
+				}
 			}
 		}
 	}
@@ -524,42 +592,39 @@ func (m *WorldMap) saveTileToDiskLocked(t *mapTile) {
 	if path == "" {
 		return
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return
+	if topPath := tileTopPath(path); topPath != "" {
+		if err := saveTileTopY(topPath, &t.topY); err != nil {
+			slog.Warn("worldmap: save tile topY sidecar failed", "path", topPath, "err", err)
+		}
 	}
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, t.img); err != nil {
+		slog.Warn("worldmap: encode tile PNG failed", "path", path, "err", err)
 		return
 	}
-	tmp, err := os.CreateTemp(dir, ".tile-*.tmp")
-	if err != nil {
+	if err := fsutil.WriteFileAtomic(path, buf.Bytes(), 0o600); err != nil {
+		slog.Warn("worldmap: save tile failed", "path", path, "err", err)
 		return
 	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if _, err := tmp.Write(buf.Bytes()); err != nil {
-		_ = tmp.Close()
-		return
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return
-	}
-	if err := tmp.Close(); err != nil {
-		return
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return
-	}
-	cleanup = false
 	t.dirty = false
 	m.diskSaves++
+}
+
+// readTileLocked returns a tile from RAM or disk without evicting any tile from the write LRU.
+// If a cold tile is loaded while RAM is already at maxTiles, it is returned for read-only use only.
+func (m *WorldMap) readTileLocked(key tileKey) *mapTile {
+	if elem, ok := m.tiles[key]; ok {
+		return elem.Value.(*mapTile)
+	}
+	loaded := m.loadTileFromDiskLocked(key)
+	if loaded == nil {
+		return nil
+	}
+	if len(m.tiles) < m.maxTiles {
+		elem := m.order.PushFront(loaded)
+		m.tiles[key] = elem
+	}
+	return loaded
 }
 
 func (m *WorldMap) saveAllDirtyLocked() {
@@ -602,48 +667,55 @@ func (m *WorldMap) RenderPNG(dim, centerX, centerZ int32, width, height int, sca
 		return buf.Bytes(), err
 	}
 
-	// Every row maps its columns the same way: work out each column's tile and offset once.
-	type column struct {
-		tx int32
-		lx int
+	// Group contiguous pixel columns and rows by tile so each intersecting tile is loaded once.
+	type tileRun struct {
+		tile  int32
+		start int
+		end   int // exclusive
 	}
-	cols := make([]column, width)
-	for px := range cols {
+	lx := make([]int, width)
+	var xRuns []tileRun
+	for px := 0; px < width; px++ {
 		wx := centerX + int32(math.Floor((float64(px)-halfW)/scale))
-		cols[px] = column{wx >> 8, int(wx & 255)}
+		tx := wx >> 8
+		lx[px] = int(wx & 255)
+		if n := len(xRuns); n > 0 && xRuns[n-1].tile == tx {
+			xRuns[n-1].end = px + 1
+		} else {
+			xRuns = append(xRuns, tileRun{tile: tx, start: px, end: px + 1})
+		}
 	}
-
-	m.mu.Lock()
-	var lastKey tileKey
-	var lastTile *mapTile
-	hasLast := false
-	missing := map[tileKey]bool{} // tiles with no file on disk: check each once per render
-
+	lz := make([]int, height)
+	var zRuns []tileRun
 	for py := 0; py < height; py++ {
 		wz := centerZ + int32(math.Floor((float64(py)-halfH)/scale))
 		tz := wz >> 8
-		lz := int(wz & 255)
-		for px, col := range cols {
-			lx := col.lx
-			key := tileKey{dim: dim, tx: col.tx, tz: tz}
-			if !hasLast || key != lastKey {
-				lastTile = nil
-				if !missing[key] {
-					if lastTile = m.getOrLoadTileLocked(key, false); lastTile == nil {
-						missing[key] = true
+		lz[py] = int(wz & 255)
+		if n := len(zRuns); n > 0 && zRuns[n-1].tile == tz {
+			zRuns[n-1].end = py + 1
+		} else {
+			zRuns = append(zRuns, tileRun{tile: tz, start: py, end: py + 1})
+		}
+	}
+
+	fillBackground(out)
+
+	m.mu.Lock()
+	for _, zr := range zRuns {
+		for _, xr := range xRuns {
+			tile := m.readTileLocked(tileKey{dim: dim, tx: xr.tile, tz: zr.tile})
+			if tile == nil {
+				continue
+			}
+			for py := zr.start; py < zr.end; py++ {
+				rowZ := lz[py]
+				for px := xr.start; px < xr.end; px++ {
+					c := tile.img.NRGBAAt(lx[px], rowZ)
+					if c.A > 0 {
+						out.SetNRGBA(px, py, c)
 					}
 				}
-				lastKey = key
-				hasLast = true
 			}
-			if lastTile != nil {
-				c := lastTile.img.NRGBAAt(lx, lz)
-				if c.A > 0 {
-					out.SetNRGBA(px, py, c)
-					continue
-				}
-			}
-			out.SetNRGBA(px, py, BackgroundColor)
 		}
 	}
 	m.mu.Unlock()

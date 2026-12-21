@@ -177,7 +177,7 @@ func (e *boreEngine) tryMendPickaxe(
 	breakTool, breakBlockName *string,
 	blocksDug *int,
 ) bool {
-	if !cfg.MendPick || breaker == nil || w == nil || len(e.inFlight) > 0 {
+	if !cfg.MendPick || breaker == nil || w == nil || e.places.len() > 0 {
 		return false
 	}
 	pickSlot := boreMendingPickSlot(w)

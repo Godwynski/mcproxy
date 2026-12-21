@@ -175,10 +175,14 @@ func (h *handler) putMacrosFile(w http.ResponseWriter, r *http.Request) {
 	// Accept either raw macros.json directly or {"raw": "..."} wrapper.
 	raw := body
 	var wrapped struct {
-		Raw string `json:"raw"`
+		Raw *string `json:"raw"`
 	}
-	if json.Unmarshal(body, &wrapped) == nil && strings.TrimSpace(wrapped.Raw) != "" {
-		raw = []byte(wrapped.Raw)
+	if json.Unmarshal(body, &wrapped) == nil && wrapped.Raw != nil {
+		if strings.TrimSpace(*wrapped.Raw) == "" {
+			fail(w, http.StatusBadRequest, "Macros file cannot be empty.")
+			return
+		}
+		raw = []byte(*wrapped.Raw)
 	}
 
 	f, err := macro.SaveFileAtomic(h.macrosFilePath(), raw)

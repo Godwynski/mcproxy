@@ -213,8 +213,7 @@ func TestAutoPlacerSideSweepAndFloorBrushAndNoAirPlace(t *testing.T) {
 
 	// 3. airPlace=false refuses floating blocks with no solid neighbor.
 	ap.airPlace.Value = false
-	ap.inFlight = make(map[protocol.BlockPos]placerInFlight)
-	ap.uses = builderUses{}
+	ap.places.reset()
 	ctx.toServer = nil
 	m.HandleClient(authInput(w.Self.Pos, 3, 0))
 	posList, _ = placedPositions(ctx.toServer)

@@ -106,6 +106,7 @@ func (m *Elytra) OnDisable(ctx Ctx, w *World) error {
 	if m.pilot != nil {
 		m.endFlight(ctx, w, "")
 	}
+	m.syncWorldState(w)
 	m.returnSlot(ctx, w)
 	m.clearHUD(ctx)
 	return nil
@@ -122,15 +123,19 @@ func (m *Elytra) yield() bool {
 	return false
 }
 
-// otherMover names a module that walks the player by packets, or "".
-func (m *Elytra) otherMover() string {
-	if m.mgr == nil {
+func (m *Elytra) syncWorldState(w *World) {
+	if w == nil {
+		return
+	}
+	w.Self.setMoveOwner(moveOwnerElytra, m.Enabled() && m.pilot != nil)
+}
+
+// otherMover names a module that owns player movement right now, or "".
+func (m *Elytra) otherMover(w *World) string {
+	if w == nil {
 		return ""
 	}
-	if pm, ok := m.mgr.byID["packetmove"].(*PacketMove); ok && pm.Enabled() && (pm.busy() || pm.minerMoving()) {
-		return "PacketMove, DiamondMiner or AutoTunnel"
-	}
-	return ""
+	return w.Self.MoveConflictName(moveOwnerElytra)
 }
 
 func (m *Elytra) feet(w *World) mgl32.Vec3 { return w.Self.Pos.Sub(mgl32.Vec3{0, EyeHeight, 0}) }
@@ -434,7 +439,7 @@ func (m *Elytra) statusLine(w *World) string {
 	if m.pilot == nil {
 		parts = append(parts, noseWord(m.pitch))
 	}
-	parts = append(parts, rocketsWord(countItem(w, "firework_rocket")))
+	parts = append(parts, rocketsWord(w.CountItem("firework_rocket")))
 	if left, maxDur, ok := wornElytraDurability(w); ok {
 		parts = append(parts, fmt.Sprintf("elytra %d%%", left*100/maxDur))
 	}
@@ -533,6 +538,7 @@ func (m *Elytra) HandleCommand(ctx Ctx, w *World, _ string, args []string) error
 		pl.phase = pilotClimb
 	}
 	m.pilot = pl
+	m.syncWorldState(w)
 	m.told = map[string]bool{}
 	if !elytraWorn(w) {
 		m.kit.wearElytra(ctx, w)
@@ -553,10 +559,10 @@ func (m *Elytra) canFly(w *World, takeoffOnly bool) string {
 		return "flying somewhere works in the Overworld and the End, not the Nether (too many walls). .efly up still takes off."
 	case !elytraWorn(w) && findItem(w, "elytra", 0, len(w.Inventory)) < 0:
 		return "no elytra worn or in your inventory."
-	case countItem(w, "firework_rocket") == 0:
+	case w.CountItem("firework_rocket") == 0:
 		return "no firework rockets: it needs them to take off and climb."
-	case m.otherMover() != "":
-		return m.otherMover() + " is moving you; stop it first."
+	case m.otherMover(w) != "":
+		return m.otherMover(w) + " is moving you; stop it first."
 	case m.yield():
 		return "VoidRescue is busy saving you."
 	}
@@ -566,6 +572,7 @@ func (m *Elytra) canFly(w *World, takeoffOnly bool) string {
 // endFlight stops the autopilot, says msg (if any) and gives the hand back.
 func (m *Elytra) endFlight(ctx Ctx, w *World, msg string) {
 	m.pilot = nil
+	m.syncWorldState(w)
 	m.returnSlot(ctx, w)
 	if msg != "" {
 		_ = ctx.Say(msg)
@@ -580,12 +587,4 @@ func (m *Elytra) liveFlight(w *World) (string, bool) {
 	return m.statusLine(w), m.pilot != nil
 }
 
-func countItem(w *World, sub string) int {
-	n := 0
-	for _, it := range w.Inventory {
-		if strings.Contains(w.ItemName(it), sub) {
-			n += int(it.Stack.Count)
-		}
-	}
-	return n
-}
+func countItem(w *World, sub string) int { return w.CountItem(sub) }

@@ -132,16 +132,6 @@ func (b *placerBox) sliceIndex(p protocol.BlockPos) int32 {
 	return p[0] - b.min[0]
 }
 
-type placerInFlight struct {
-	sentTick uint64
-	slot     int
-}
-
-type placerUndo struct {
-	slot int
-	item protocol.ItemInstance
-}
-
 type placerCandidate struct {
 	pos     protocol.BlockPos
 	support protocol.BlockPos
@@ -164,8 +154,7 @@ type AutoPlacer struct {
 	blockFilter string // "" = follow held placeable block; else canonical "minecraft:..."
 	activeBlock string // currently locked block item name while placing
 
-	uses       builderUses
-	inFlight   map[protocol.BlockPos]placerInFlight
+	places     placementTracker[protocol.BlockPos, struct{}]
 	cooldown   int
 	swapSettle int
 	placed     int
@@ -173,7 +162,7 @@ type AutoPlacer struct {
 	checkTicks int
 
 	// Main-inventory -> hotbar restock state.
-	restockPend map[int32][]placerUndo
+	restockPend map[int32]struct{}
 	restockCD   int
 }
 
@@ -183,7 +172,7 @@ func init() { Register(func() Module { return NewAutoPlacer() }) }
 func NewAutoPlacer() *AutoPlacer {
 	b := NewBase("autoplacer", "AutoPlacer", CatWorld,
 		"Automatically fills selected walls, floors, or boxes (and live floor brush) with blocks.")
-	return &AutoPlacer{
+	ap := &AutoPlacer{
 		Base:          b,
 		mode:          b.Enum("mode", "Method", placerModeBottom, placerModeBottom, placerModeSide, placerModeNearest, placerModeTop, placerModeHollow, placerModeBrush),
 		reach:         b.Int("reach", "Reach (blocks)", 5, 2, 7),
@@ -191,8 +180,9 @@ func NewAutoPlacer() *AutoPlacer {
 		delay:         b.Int("delay", "Delay (ticks)", 1, 1, 10),
 		airPlace:      b.Bool("airPlace", "Air Place", true),
 		brushRadius:   b.Int("brushRadius", "Brush Radius", 1, 0, 4),
-		inFlight:      make(map[protocol.BlockPos]placerInFlight),
 	}
+	ap.places.reset()
+	return ap
 }
 
 // Transient prevents AutoPlacer from auto-enabling on join.
@@ -211,8 +201,7 @@ func (m *AutoPlacer) currentMode() string {
 }
 
 func (m *AutoPlacer) resetRun(w *World) {
-	m.uses = builderUses{}
-	m.inFlight = make(map[protocol.BlockPos]placerInFlight)
+	m.places.reset()
 	m.cooldown = 0
 	m.swapSettle = 0
 	m.placed = 0
@@ -236,8 +225,7 @@ func (m *AutoPlacer) OnDisable(_ Ctx, w *World) error {
 	if w != nil {
 		w.Self.setSlotBorrow(slotBorrowAutoPlacer, false)
 	}
-	m.inFlight = make(map[protocol.BlockPos]placerInFlight)
-	m.uses = builderUses{}
+	m.places.reset()
 	return nil
 }
 
@@ -560,18 +548,15 @@ func (m *AutoPlacer) observeClientPacket(ctx Ctx, w *World, pk packet.Packet) {
 func (m *AutoPlacer) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
 	switch p := pk.(type) {
 	case *packet.Respawn, *packet.ChangeDimension:
-		m.inFlight = make(map[protocol.BlockPos]placerInFlight)
-		m.uses = builderUses{}
+		m.places.reset()
 		m.restockPend = nil
 	case *packet.InventoryContent, *packet.InventorySlot, *packet.InventoryTransaction:
-		m.uses.observe(w)
+		m.places.uses.observe(w)
 	case *packet.UpdateBlock:
-		if _, ok := m.inFlight[p.Position]; ok {
-			delete(m.inFlight, p.Position)
-		}
+		m.places.remove(p.Position)
 	case *packet.UpdateSubChunkBlocks:
 		for _, ch := range p.Blocks {
-			delete(m.inFlight, ch.BlockPos)
+			m.places.remove(ch.BlockPos)
 		}
 	}
 	return pk, false
@@ -594,18 +579,13 @@ func (m *AutoPlacer) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet
 	if !ok || w == nil || w.Self.Dead {
 		return pk, false
 	}
-	m.uses.observe(w)
+	m.places.uses.observe(w)
 	if m.restockCD > 0 {
 		m.restockCD--
 	}
 	// Expire unconfirmed in-flight placements so they can be retried cleanly.
-	for pos, inf := range m.inFlight {
-		if p.Tick >= inf.sentTick+placerInFlightTicks {
-			delete(m.inFlight, pos)
-			m.uses.refused(inf.slot)
-		}
-	}
-	m.settleUses(p.Tick)
+	m.places.reap(p.Tick, placerInFlightTicks, true, nil, nil)
+	m.places.settleUses(p.Tick)
 	if m.swapSettle > 0 {
 		m.swapSettle--
 		return p, false
@@ -638,14 +618,14 @@ func (m *AutoPlacer) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet
 		return p, false
 	}
 
-	held := m.uses.held(w, slot)
+	held := m.places.uses.held(w, slot)
 	if held.Stack.Count == 0 || held.Stack.BlockRuntimeID == 0 {
 		return p, false
 	}
 
 	candidates := m.collectCandidates(w, p.Position, mode)
 	if len(candidates) == 0 {
-		if mode != placerModeBrush && len(m.inFlight) == 0 {
+		if mode != placerModeBrush && m.places.len() == 0 {
 			m.checkTicks++
 			if m.checkTicks >= 10 {
 				m.checkTicks = 0
@@ -664,7 +644,7 @@ func (m *AutoPlacer) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet
 	m.checkTicks = 0
 
 	maxBatch := m.blocksPerTick.Value
-	pipelineCap := max(1, placerMaxPipeline*maxBatch-len(m.inFlight))
+	pipelineCap := max(1, placerMaxPipeline*maxBatch-m.places.len())
 	limit := min(maxBatch, int(held.Stack.Count), pipelineCap, len(candidates))
 	if limit <= 0 {
 		return p, false
@@ -678,43 +658,23 @@ func (m *AutoPlacer) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet
 		if ctx != nil {
 			_ = ctx.SendToServer(&packet.InventoryTransaction{TransactionData: &use})
 		}
-		m.inFlight[c.pos] = placerInFlight{sentTick: p.Tick, slot: slot}
+		m.places.send(c.pos, p.Tick, slot, struct{}{})
 	}
 	if ctx != nil {
 		_ = ctx.SendToServer(&packet.Animate{ActionType: packet.AnimateActionSwingArm, EntityRuntimeID: w.Self.RuntimeID})
 	}
-	m.uses.note(w, slot, limit, p.Tick)
+	m.places.uses.note(w, slot, limit, p.Tick)
 	m.placed += limit
 	m.cooldown = max(0, m.delay.Value-1)
 
 	// Pre-equip the next matching hotbar stack when this stack just ran out.
-	if m.uses.held(w, slot).Stack.Count == 0 {
+	if m.places.uses.held(w, slot).Stack.Count == 0 {
 		if next := m.findHotbarBlockSlot(w, m.activeBlock); next >= 0 && next != slot {
 			equipHotbarSlot(ctx, w, next)
 			m.swapSettle = 1
 		}
 	}
 	return p, false
-}
-
-func (m *AutoPlacer) settleUses(tick uint64) {
-	var live [len(builderUses{}.slots)]bool
-	for _, inf := range m.inFlight {
-		if inf.slot >= 0 && inf.slot < len(live) {
-			live[inf.slot] = true
-		}
-	}
-	for i := range m.uses.slots {
-		s := &m.uses.slots[i]
-		switch {
-		case s.pending == 0 || live[i]:
-			s.idle = 0
-		case s.idle == 0:
-			s.idle = tick
-		case tick >= s.idle+builderUsesGraceTicks:
-			s.pending, s.idle = 0, 0
-		}
-	}
 }
 
 func placerBlockItemName(w *World, it protocol.ItemInstance) string {
@@ -731,13 +691,13 @@ func (m *AutoPlacer) findHotbarBlockSlot(w *World, wantName string) int {
 	limit := min(9, len(w.Inventory))
 	// Prefer currently held slot if it matches and has remaining predicted count.
 	if h := w.Self.HeldSlot; h >= 0 && h < limit {
-		it := m.uses.held(w, h)
+		it := m.places.uses.held(w, h)
 		if name := placerBlockItemName(w, it); name != "" && (wantName == "" || name == wantName) {
 			return h
 		}
 	}
 	for i := 0; i < limit; i++ {
-		it := m.uses.held(w, i)
+		it := m.places.uses.held(w, i)
 		if name := placerBlockItemName(w, it); name != "" && (wantName == "" || name == wantName) {
 			return i
 		}
@@ -748,7 +708,7 @@ func (m *AutoPlacer) findHotbarBlockSlot(w *World, wantName string) int {
 func (m *AutoPlacer) ensureBlockSlot(ctx Ctx, w *World) (int, bool) {
 	want := m.blockFilter
 	if want == "" {
-		if name := placerBlockItemName(w, m.uses.held(w, w.Self.HeldSlot)); name != "" {
+		if name := placerBlockItemName(w, m.places.uses.held(w, w.Self.HeldSlot)); name != "" {
 			m.activeBlock = name
 			m.outOfStock = false
 			return w.Self.HeldSlot, true
@@ -757,7 +717,7 @@ func (m *AutoPlacer) ensureBlockSlot(ctx Ctx, w *World) (int, bool) {
 	}
 	if slot := m.findHotbarBlockSlot(w, want); slot >= 0 {
 		if m.activeBlock == "" {
-			m.activeBlock = placerBlockItemName(w, m.uses.held(w, slot))
+			m.activeBlock = placerBlockItemName(w, m.places.uses.held(w, slot))
 		}
 		m.outOfStock = false
 		return slot, true
@@ -795,62 +755,28 @@ func (m *AutoPlacer) restockFromMain(ctx Ctx, w *World, wantName string) bool {
 	if src < 0 {
 		return false
 	}
-	dst, ok := minerHotbarDest(w)
-	if !ok {
-		return false
-	}
-	from, to := w.Inventory[src], w.Inventory[dst]
-	var act protocol.StackRequestAction
-	if to.Stack.Count == 0 || to.Stack.NetworkID == 0 {
-		place := &protocol.PlaceStackRequestAction{}
-		place.Count = byte(from.Stack.Count)
-		place.Source, place.Destination = minerSlotInfo(src, from), minerSlotInfo(dst, to)
-		act, to = place, protocol.ItemInstance{}
-	} else {
-		act = &protocol.SwapStackRequestAction{Source: minerSlotInfo(src, from), Destination: minerSlotInfo(dst, to)}
-	}
-	if m.restockPend == nil {
-		m.restockPend = make(map[int32][]placerUndo)
-	}
-	id := w.Inv.NextRequestID()
-	m.restockPend[id] = []placerUndo{{dst, w.Inventory[dst]}, {src, w.Inventory[src]}}
-	w.Inventory[dst], w.Inventory[src] = from, to
-	_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(dst), NewItem: from})
-	_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(src), NewItem: to})
-	req := protocol.ItemStackRequest{RequestID: id, Actions: []protocol.StackRequestAction{act}}
-	done := func(r protocol.ItemStackResponse) {
-		if _, mine := m.restockPend[id]; !mine {
-			return
-		}
-		if r.Status != protocol.ItemStackResponseStatusOK {
-			m.undoRestock(ctx, w, id)
-			return
-		}
-		delete(m.restockPend, id)
-		w.applyStackSlots(ctx, r)
-	}
-	if err := w.Inv.Send(ctx, w.Self.RuntimeID, req, func() { m.undoRestock(ctx, w, id) }, done); err != nil {
-		m.undoRestock(ctx, w, id)
-		return false
-	}
-	return true
-}
-
-func (m *AutoPlacer) undoRestock(ctx Ctx, w *World, id int32) {
-	undo, ok := m.restockPend[id]
-	if !ok {
-		return
-	}
-	delete(m.restockPend, id)
-	for _, u := range undo {
-		if u.slot >= 0 && u.slot < len(w.Inventory) {
-			w.Inventory[u.slot] = u.item
-			if ctx != nil {
-				_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(u.slot), NewItem: u.item})
+	_, _, err := w.moveToHotbarWith(ctx, src, "AutoPlacer", hotbarMoveOpts{
+		pickDest: minerHotbarDest,
+		quiet:    true,
+		onSend: func(id int32) {
+			if m.restockPend == nil {
+				m.restockPend = make(map[int32]struct{})
 			}
-		}
-	}
-	m.restockCD = 40
+			m.restockPend[id] = struct{}{}
+		},
+		active: func(id int32) bool {
+			_, mine := m.restockPend[id]
+			return mine
+		},
+		onOK: func(id int32, _ protocol.ItemStackResponse) {
+			delete(m.restockPend, id)
+		},
+		onFail: func(id int32, _ string) {
+			delete(m.restockPend, id)
+			m.restockCD = 40
+		},
+	})
+	return err == nil
 }
 
 func placerFeetPos(w *World) protocol.BlockPos {
@@ -950,7 +876,7 @@ func (m *AutoPlacer) collectCandidates(w *World, eye mgl32.Vec3, mode string) []
 				if mode == placerModeHollow && !m.box.isOuterWall(pos) {
 					continue
 				}
-				if _, busy := m.inFlight[pos]; busy {
+				if m.places.busy(pos) {
 					continue
 				}
 				if placerHitsPlayer(eye, pos) {

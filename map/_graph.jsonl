@@ -25,7 +25,7 @@
 {"node": "objects/world-view/navigation.md", "type": "object", "title": "Navigation & Waypoints (`internal/nav`, `proxy.beaconTracker`)", "description": "Player pose/death tracker, per-target WaypointStore, entity index, HUD guidance, and 3D beacons", "tags": ""}
 {"node": "objects/world-view/social.md", "type": "object", "title": "Social (`internal/social`)", "description": "Player join/leave/last-seen tracker, daily chat logger with ring buffer, and mute store", "tags": ""}
 {"node": "objects/world-view/worldmap.md", "type": "object", "title": "WorldMap (`worldmap.WorldMap`)", "description": "Bounded async top-down explored map renderer with LRU PNG tile persistence", "tags": ""}
-{"node": "objects/world-view/xray.md", "type": "object", "title": "X-ray & Chunk Cache (`internal/xray`)", "description": "Frame-based X-ray ore/storage outlines, bounded ChunkCache, block-hash catalog, and leftover glass-mode code", "tags": ""}
+{"node": "objects/world-view/xray.md", "type": "object", "title": "X-ray & Chunk Cache (`internal/xray`)", "description": "Frame-based X-ray ore/storage outlines, bounded ChunkCache, and block-hash catalog", "tags": ""}
 {"node": "processes/_index.md", "type": "", "title": "Processes", "description": "", "tags": ""}
 {"node": "processes/autobuild-workflow.md", "type": "process", "title": "autobuild-workflow", "description": "Importing .mcstructure files, binding session scope, previewing holograms, and executing survival AutoBuild", "tags": ""}
 {"node": "processes/build-and-deploy.md", "type": "process", "title": "build-and-deploy", "description": "Vetting, testing, building proxy.exe and linux/amd64 mumu-relay atomically, and managing background startup", "tags": ""}

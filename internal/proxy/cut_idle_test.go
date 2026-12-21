@@ -134,3 +134,70 @@ func TestCutIdleRefusedWithoutPrivateAccess(t *testing.T) {
 		t.Fatalf("refused idle arm still cut the session: %q", msg)
 	}
 }
+
+func TestCutIdleDisarmedOnSessionTeardown(t *testing.T) {
+	p, client, conns := joinFake(t)
+	srv := within(t, conns, "upstream join")
+
+	chat(t, client, ".cut idle 1")
+	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "idle-armed (1s)") {
+		t.Fatalf("arm reply = %q", msg)
+	}
+	itemMove(t, client, -1)
+	next[*packet.ItemStackRequest](t, srv)
+
+	s := p.activeSession()
+	if s == nil {
+		t.Fatal("expected active session")
+	}
+	s.mu.Lock()
+	hasTimer := s.cutIdleTimer != nil && s.cutIdle > 0
+	s.mu.Unlock()
+	if !hasTimer {
+		t.Fatal("expected idle cut timer to be armed after item move")
+	}
+
+	_ = client.Close()
+	waitForSessions(t, p, 0)
+
+	s.mu.Lock()
+	idle, timer, triggered := s.cutIdle, s.cutIdleTimer, s.cutTriggered
+	s.mu.Unlock()
+	if idle != 0 || timer != nil || triggered {
+		t.Fatalf("idle cut not disarmed on teardown: idle=%v timer=%v triggered=%v", idle, timer, triggered)
+	}
+}
+
+func TestProxyPrunesExpiredReconnectsAndCarry(t *testing.T) {
+	p := &Proxy{
+		autoReconnect: true,
+		reconnects: map[string][]time.Time{
+			"expired": {time.Now().Add(-autoReconnectWindow - time.Second)},
+			"mixed":   {time.Now().Add(-autoReconnectWindow - time.Second), time.Now()},
+		},
+		carry: map[string]xrayCarry{
+			"old|t1": {on: true, until: time.Now().Add(-time.Second)},
+			"new|t1": {on: true, until: time.Now().Add(time.Minute)},
+		},
+	}
+
+	if _, ok := p.nextAutoReconnect("fresh"); !ok {
+		t.Fatal("expected fresh reconnect to be allowed")
+	}
+	p.mu.RLock()
+	_, hasExpired := p.reconnects["expired"]
+	mixedLen := len(p.reconnects["mixed"])
+	p.mu.RUnlock()
+	if hasExpired || mixedLen != 1 {
+		t.Fatalf("reconnects not pruned: hasExpired=%v mixedLen=%d", hasExpired, mixedLen)
+	}
+
+	p.putXrayCarry("cur", "t2", xrayCarry{on: true})
+	p.mu.RLock()
+	_, hasOld := p.carry["old|t1"]
+	_, hasNew := p.carry["new|t1"]
+	p.mu.RUnlock()
+	if hasOld || !hasNew {
+		t.Fatalf("carry not pruned: hasOld=%v hasNew=%v", hasOld, hasNew)
+	}
+}

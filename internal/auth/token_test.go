@@ -3,9 +3,12 @@ package auth
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -145,5 +148,110 @@ func TestCachingSourceSaveFailure(t *testing.T) {
 	c := &cachingSource{src: &seqSource{toks: []*oauth2.Token{validToken("a")}}, path: p}
 	if _, err := c.Token(); err == nil {
 		t.Fatal("want save error, got nil")
+	}
+}
+
+func TestRenameRetryMovesFile(t *testing.T) {
+	dir := t.TempDir()
+	from := filepath.Join(dir, "from.tmp")
+	to := filepath.Join(dir, "to.json")
+	if err := os.WriteFile(from, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := renameRetry(from, to); err != nil {
+		t.Fatalf("renameRetry failed: %v", err)
+	}
+	got, err := os.ReadFile(to)
+	if err != nil || string(got) != "ok" {
+		t.Fatalf("got %q, %v; want ok, nil", string(got), err)
+	}
+	if _, err := os.Stat(from); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("source still exists after rename: %v", err)
+	}
+}
+
+func TestTokenSourceInitializesLastFromCache(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "token.json")
+	if err := Save(p, validToken("cached")); err != nil {
+		t.Fatal(err)
+	}
+	src, err := TokenSource(p, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := src.Token()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tok.AccessToken != "cached" {
+		t.Fatalf("got access token %q, want cached", tok.AccessToken)
+	}
+	if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unchanged cached token was rewritten to %s (last not initialized)", p)
+	}
+}
+
+type racingRefreshSource struct {
+	seq      atomic.Int64
+	inFlight atomic.Int64
+	maxSeen  atomic.Int64
+}
+
+func (s *racingRefreshSource) Token() (*oauth2.Token, error) {
+	cur := s.inFlight.Add(1)
+	defer s.inFlight.Add(-1)
+	for {
+		prev := s.maxSeen.Load()
+		if cur <= prev || s.maxSeen.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	n := s.seq.Add(1)
+	if n == 1 {
+		time.Sleep(25 * time.Millisecond)
+	} else {
+		time.Sleep(2 * time.Millisecond)
+	}
+	return validToken(fmt.Sprintf("tok-%d", n)), nil
+}
+
+func TestCachingSourceSerializesConcurrentRefreshes(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "token.json")
+	inner := &racingRefreshSource{}
+	c := &cachingSource{src: inner, path: p}
+
+	const callers = 8
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errs := make(chan error, callers)
+	for range callers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if _, err := c.Token(); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent Token() failed: %v", err)
+	}
+	if got := inner.maxSeen.Load(); got != 1 {
+		t.Fatalf("max concurrent src.Token() calls = %d, want 1", got)
+	}
+	saved, err := Load(p)
+	if err != nil || saved == nil {
+		t.Fatalf("Load(%s) = %v, %v", p, saved, err)
+	}
+	want := fmt.Sprintf("tok-%d", callers)
+	if saved.AccessToken != want {
+		t.Fatalf("saved token = %q, want latest %q", saved.AccessToken, want)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -199,5 +200,135 @@ func TestMacroModWaypointConditionAndReload(t *testing.T) {
 	}
 	if len(mac.Engine().Status()) != 1 {
 		t.Fatalf("invalid reload wiped previous definitions")
+	}
+}
+
+// Regression test: macroEnv must block on Manager.mu rather than bypassing it with TryLock,
+// and must defer cleanly via postTick when invoked inside tickOnce.
+func TestMacroEnvConcurrentToggleRaceAndBlocking(t *testing.T) {
+	dir := t.TempDir()
+	macrosJSON := `{"macros":[{"name":"tick_toggle","steps":[{"type":"enable","module":"dummy"},{"type":"cmd","cmd":".set dummy level 7"}]}]}`
+	if err := os.WriteFile(filepath.Join(dir, "macros.json"), []byte(macrosJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	ctx := &fakeCtx{}
+	w := testWorld()
+	mac := NewMacroWithClock(func() time.Time { return now })
+	dummy := newTestDummyMod("dummy")
+	mgr := NewManager(ctx, w, filepath.Join(dir, "hacks.json"), []Module{mac, dummy})
+
+	// 1. Holding mgr.mu from another goroutine must block macroEnv mutations until released.
+	env := macroEnv{mod: mac, ctx: ctx, w: w}
+	mgr.mu.Lock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = env.SetModule("dummy", true)
+		_ = env.ToggleModule("dummy")
+		_ = env.RunCommand(".set dummy level 4")
+	}()
+	select {
+	case <-done:
+		mgr.mu.Unlock()
+		t.Fatal("macroEnv mutated Manager while another goroutine held mgr.mu")
+	case <-time.After(40 * time.Millisecond):
+	}
+	mgr.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("macroEnv did not resume after mgr.mu was released")
+	}
+	if dummy.Enabled() || dummy.level.Value != 4 {
+		t.Fatalf("unexpected state after blocked env calls: enabled=%v level=%d", dummy.Enabled(), dummy.level.Value)
+	}
+
+	// 2. Inside tickOnce, macro steps execute without deadlocking and apply post-tick.
+	if err := mgr.SetEnabled("macro", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Command(".macro run tick_toggle"); err != nil {
+		t.Fatal(err)
+	}
+	mgr.tickOnce()
+	now = now.Add(50 * time.Millisecond)
+	mgr.tickOnce()
+	if !dummy.Enabled() || dummy.level.Value != 7 {
+		t.Fatalf("tickOnce macro steps did not apply post-tick: enabled=%v level=%d", dummy.Enabled(), dummy.level.Value)
+	}
+
+	// 3. Concurrent macroEnv calls and Manager operations must have zero races under -race.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := range 25 {
+			_ = env.SetModule("dummy", i%2 == 0)
+			_ = env.ToggleModule("dummy")
+			if i%5 == 0 {
+				_ = env.RunCommand(".set dummy level 3")
+			}
+			if i%17 == 0 {
+				_ = env.RunCommand(".panic")
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := range 25 {
+			_ = mgr.Toggle("dummy")
+			_ = mgr.SetEnabled("dummy", i%3 == 0)
+			_ = mgr.Infos()
+			mgr.HandleClient(&packet.Text{Message: "hi"})
+			mgr.tickOnce()
+		}
+	}()
+	wg.Wait()
+}
+
+func TestMacroModConcurrentReloadAndOnEnable(t *testing.T) {
+	dir := t.TempDir()
+	macrosJSON := `{"macros":[{"name":"hello","trigger":{"type":"on_join"},"steps":[{"type":"wait","ms":50}]}]}`
+	if err := os.WriteFile(filepath.Join(dir, "macros.json"), []byte(macrosJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	mac := NewMacroWithClock(time.Now)
+	mac.loadMu.Lock()
+	mac.macrosPath = filepath.Join(dir, "macros.json")
+	mac.loadMu.Unlock()
+
+	ctx := &fakeCtx{}
+	w := testWorld()
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for range 50 {
+			if err := mac.Reload(); err != nil {
+				t.Errorf("Reload failed: %v", err)
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 50 {
+			if err := mac.OnEnable(ctx, w); err != nil {
+				t.Errorf("OnEnable failed: %v", err)
+			}
+		}
+	}()
+	wg.Wait()
+
+	mac.loadMu.Lock()
+	loaded := mac.loaded
+	mac.loadMu.Unlock()
+	if !loaded {
+		t.Fatal("expected mac.loaded to be true after Reload/OnEnable")
+	}
+	if len(mac.Engine().Status()) != 1 {
+		t.Fatalf("expected 1 loaded macro, got %d", len(mac.Engine().Status()))
 	}
 }

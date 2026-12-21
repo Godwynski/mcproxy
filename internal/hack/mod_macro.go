@@ -21,8 +21,9 @@ type MacroMod struct {
 	engine         *macro.Engine
 	clock          func() time.Time
 	mgr            *Manager
-	macrosPath     string
-	loaded         bool
+	loadMu     sync.Mutex
+	macrosPath string
+	loaded     bool
 	commandRunner  func(line string) error
 	waypointLookup func(name string) (float64, float64, float64, bool)
 
@@ -65,7 +66,9 @@ func (m *MacroMod) setConfigDir(dir string) {
 	if dir == "" {
 		return
 	}
+	m.loadMu.Lock()
 	m.macrosPath = filepath.Join(dir, "macros.json")
+	m.loadMu.Unlock()
 	_ = m.Reload()
 }
 
@@ -78,27 +81,37 @@ func (m *MacroMod) Engine() *macro.Engine { return m.engine }
 
 // Reload reads and validates macros.json from disk, replacing loaded definitions on success.
 func (m *MacroMod) Reload() error {
-	if m.macrosPath == "" {
+	m.loadMu.Lock()
+	path := m.macrosPath
+	m.loadMu.Unlock()
+	if path == "" {
 		return errors.New("macros path is not configured")
 	}
-	f, err := macro.LoadFile(m.macrosPath)
+	f, err := macro.LoadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			m.engine.Load(nil)
+			m.loadMu.Lock()
 			m.loaded = true
+			m.loadMu.Unlock()
 			return nil
 		}
 		return err
 	}
 	m.engine.Load(f)
+	m.loadMu.Lock()
 	m.loaded = true
+	m.loadMu.Unlock()
 	return nil
 }
 
 func (m *MacroMod) Commands() []string { return []string{".macro"} }
 
 func (m *MacroMod) OnEnable(_ Ctx, _ *World) error {
-	if !m.loaded && m.macrosPath != "" {
+	m.loadMu.Lock()
+	needLoad := !m.loaded && m.macrosPath != ""
+	m.loadMu.Unlock()
+	if needLoad {
 		_ = m.Reload()
 	}
 	m.engine.OnJoin()
@@ -284,40 +297,14 @@ func (e macroEnv) ToggleModule(id string) error {
 	if e.mod.mgr == nil {
 		return fmt.Errorf("unknown module %q", id)
 	}
-	if e.mod.mgr.inTickGoroutine() {
-		return e.mod.mgr.Toggle(id)
-	}
-	if e.mod.mgr.mu.TryLock() {
-		e.mod.mgr.mu.Unlock()
-		return e.mod.mgr.Toggle(id)
-	}
-	mod, ok := e.mod.mgr.Module(id)
-	if !ok {
-		return fmt.Errorf("unknown module %q", id)
-	}
-	e.mod.mgr.setEnabledLocked(mod, !mod.Enabled(), true)
-	e.mod.mgr.saveLocked()
-	return nil
+	return e.mod.mgr.Toggle(id)
 }
 
 func (e macroEnv) SetModule(id string, on bool) error {
 	if e.mod.mgr == nil {
 		return fmt.Errorf("unknown module %q", id)
 	}
-	if e.mod.mgr.inTickGoroutine() {
-		return e.mod.mgr.SetEnabled(id, on)
-	}
-	if e.mod.mgr.mu.TryLock() {
-		e.mod.mgr.mu.Unlock()
-		return e.mod.mgr.SetEnabled(id, on)
-	}
-	mod, ok := e.mod.mgr.Module(id)
-	if !ok {
-		return fmt.Errorf("unknown module %q", id)
-	}
-	e.mod.mgr.setEnabledLocked(mod, on, true)
-	e.mod.mgr.saveLocked()
-	return nil
+	return e.mod.mgr.SetEnabled(id, on)
 }
 
 func (e macroEnv) RunCommand(line string) error {
@@ -327,100 +314,10 @@ func (e macroEnv) RunCommand(line string) error {
 	if e.mod.mgr == nil {
 		return nil
 	}
-	trimmed := strings.TrimSpace(line)
-	if strings.EqualFold(trimmed, ".panic") {
-		if e.mod.mgr.inTickGoroutine() {
-			e.mod.mgr.Panic()
-			return nil
-		}
-		if e.mod.mgr.mu.TryLock() {
-			e.mod.mgr.mu.Unlock()
-			e.mod.mgr.Panic()
-			return nil
-		}
-		return e.execManagerCommandLocked(line)
-	}
-	if e.mod.mgr.inTickGoroutine() {
-		_, err := e.mod.mgr.Command(line)
-		return err
-	}
-	if e.mod.mgr.mu.TryLock() {
-		e.mod.mgr.mu.Unlock()
-		_, err := e.mod.mgr.Command(line)
-		return err
-	}
-	return e.execManagerCommandLocked(line)
-}
-
-// execManagerCommandLocked dispatches Manager dot-commands while tickLoop already holds mgr.mu.
-func (e macroEnv) execManagerCommandLocked(line string) error {
-	m := e.mod.mgr
-	f := strings.Fields(strings.TrimSpace(line))
-	if len(f) == 0 {
+	if strings.EqualFold(strings.TrimSpace(line), ".panic") {
+		e.mod.mgr.Panic()
 		return nil
 	}
-	cmd, args := strings.ToLower(f[0]), f[1:]
-	switch cmd {
-	case ".panic":
-		for _, mod := range m.modules {
-			if mod.Enabled() {
-				m.setEnabledLocked(mod, false, false)
-			}
-		}
-		e.mod.engine.StopAll()
-		m.saveLocked()
-		return nil
-	case ".preset":
-		return m.handlePresetCommandLocked(args)
-	case ".t", ".toggle":
-		if len(args) == 0 {
-			return nil
-		}
-		return e.ToggleModule(strings.Join(args, ""))
-	case ".set":
-		if len(args) < 3 {
-			return fmt.Errorf("usage: .set <module> <setting> <value>")
-		}
-		mod, ok := m.Module(args[0])
-		if !ok {
-			return fmt.Errorf("unknown module %q", args[0])
-		}
-		for _, s := range mod.Settings() {
-			if strings.EqualFold(s.ID(), args[1]) {
-				if err := s.Set(strings.Join(args[2:], " ")); err != nil {
-					return err
-				}
-				m.saveLocked()
-				return nil
-			}
-		}
-		return fmt.Errorf("%s has no setting %q", mod.Name(), args[1])
-	}
-	for _, mod := range m.modules {
-		if c, ok := mod.(Commander); ok {
-			for _, name := range c.Commands() {
-				if name == cmd {
-					return c.HandleCommand(e.ctx, e.w, cmd, args)
-				}
-			}
-		}
-	}
-	if mod, ok := m.Module(strings.TrimPrefix(cmd, ".")); ok {
-		if len(args) == 0 {
-			return e.ToggleModule(mod.ID())
-		}
-		if len(args) >= 2 {
-			for _, s := range mod.Settings() {
-				if strings.EqualFold(s.ID(), args[0]) {
-					if err := s.Set(strings.Join(args[1:], " ")); err != nil {
-						return err
-					}
-					m.saveLocked()
-					return nil
-				}
-			}
-			return fmt.Errorf("%s has no setting %q", mod.Name(), args[0])
-		}
-	}
-	return fmt.Errorf("unhandled command %q", cmd)
+	_, err := e.mod.mgr.Command(line)
+	return err
 }

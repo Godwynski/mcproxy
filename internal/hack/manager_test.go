@@ -4,10 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
@@ -586,4 +591,330 @@ func TestEnabledReadableWhileToggled(t *testing.T) {
 		}
 	}
 	<-done
+}
+
+type panicLifecycleMod struct {
+	*Base
+	onTick       func(Ctx, *World) error
+	onDisable    func(Ctx, *World) error
+	onSessionEnd func()
+	onCommand    func(Ctx, *World, string, []string) error
+	cmds         []string
+}
+
+func (p *panicLifecycleMod) OnTick(ctx Ctx, w *World) error {
+	if p.onTick != nil {
+		return p.onTick(ctx, w)
+	}
+	return nil
+}
+
+func (p *panicLifecycleMod) OnDisable(ctx Ctx, w *World) error {
+	if p.onDisable != nil {
+		return p.onDisable(ctx, w)
+	}
+	return nil
+}
+
+func (p *panicLifecycleMod) sessionClose() {
+	if p.onSessionEnd != nil {
+		p.onSessionEnd()
+	}
+}
+
+func (p *panicLifecycleMod) Commands() []string { return p.cmds }
+
+func (p *panicLifecycleMod) HandleCommand(ctx Ctx, w *World, cmd string, args []string) error {
+	if p.onCommand != nil {
+		return p.onCommand(ctx, w, cmd, args)
+	}
+	return nil
+}
+
+type panicFlushMod struct {
+	*Base
+	flushed bool
+	doPanic bool
+}
+
+func (p *panicFlushMod) Flush() error {
+	p.flushed = true
+	if p.doPanic {
+		panic("flush boom")
+	}
+	return nil
+}
+
+func TestManagerFaultIsolationTickStopCommandAndForms(t *testing.T) {
+	ctx := &fakeCtx{}
+	w := testWorld()
+	var siblingTicked, siblingDisabled, siblingClosed bool
+
+	bad := &panicLifecycleMod{
+		Base: NewBase("bad", "Bad", CatCombat, "panics"),
+		cmds: []string{".badcmd"},
+		onTick: func(Ctx, *World) error {
+			panic("tick boom")
+		},
+		onDisable: func(Ctx, *World) error {
+			panic("disable boom")
+		},
+		onSessionEnd: func() {
+			panic("close boom")
+		},
+		onCommand: func(Ctx, *World, string, []string) error {
+			panic("cmd boom")
+		},
+	}
+	badFlush := &panicFlushMod{Base: NewBase("badflush", "BadFlush", CatCombat, "panics"), doPanic: true}
+	good := &panicLifecycleMod{
+		Base: NewBase("good", "Good", CatOther, "healthy"),
+		onTick: func(Ctx, *World) error {
+			siblingTicked = true
+			return nil
+		},
+		onDisable: func(Ctx, *World) error {
+			siblingDisabled = true
+			return nil
+		},
+		onSessionEnd: func() {
+			siblingClosed = true
+		},
+	}
+	goodFlush := &panicFlushMod{Base: NewBase("goodflush", "GoodFlush", CatOther, "healthy")}
+
+	m := NewManager(ctx, w, "", []Module{bad, badFlush, good, goodFlush})
+	if err := m.SetEnabled("bad", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SetEnabled("good", true); err != nil {
+		t.Fatal(err)
+	}
+
+	// OnTick panic must not kill the tick, deadlock m.mu, or skip sibling ticks.
+	m.tickOnce()
+	if !siblingTicked {
+		t.Fatal("sibling OnTick did not run after bad module panicked")
+	}
+	if m.tickGID.Load() != 0 {
+		t.Fatalf("tickGID leaked after tickOnce: %d", m.tickGID.Load())
+	}
+
+	// HandleCommand panic must be caught and reported via Say.
+	ctx.said = nil
+	handled, err := m.Command(".badcmd")
+	if !handled || err != nil {
+		t.Fatalf("Command(.badcmd) = handled=%v err=%v", handled, err)
+	}
+	if said := ctx.saidCopy(); len(said) == 0 || !strings.Contains(said[0], "cmd boom") {
+		t.Fatalf("expected command panic reported in Say, got %v", said)
+	}
+
+	// ClickGUI handler panic must be returned as an error instead of crashing.
+	if err := m.sendForm(map[string]string{"type": "form"}, func([]byte) error {
+		panic("form boom")
+	}, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	fid := m.formID
+	m.mu.Unlock()
+	if err := m.HandleForm(&packet.ModalFormResponse{
+		FormID:       fid,
+		ResponseData: protocol.Option([]byte("0")),
+	}); err == nil || !strings.Contains(err.Error(), "form boom") {
+		t.Fatalf("expected form panic error, got %v", err)
+	}
+
+	// ClickGUI UserBusy reopen AfterFunc panic must not crash the process.
+	var reopened atomic.Bool
+	if err := m.sendForm(map[string]string{"type": "form"}, func([]byte) error {
+		return nil
+	}, func(int) error {
+		reopened.Store(true)
+		panic("reopen boom")
+	}, 1); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	fid = m.formID
+	m.mu.Unlock()
+	if err := m.HandleForm(&packet.ModalFormResponse{
+		FormID:       fid,
+		CancelReason: protocol.Option(uint8(packet.ModalFormCancelReasonUserBusy)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for !reopened.Load() && time.Now().Before(deadline) {
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !reopened.Load() {
+		t.Fatal("reopen callback did not fire")
+	}
+
+	// Stop must isolate panicking OnDisable, sessionClose, and Flush so siblings still clean up.
+	m.Stop()
+	if !siblingDisabled || !siblingClosed || !goodFlush.flushed || !badFlush.flushed {
+		t.Fatalf("Stop skipped sibling cleanup: disabled=%v closed=%v goodFlush=%v badFlush=%v",
+			siblingDisabled, siblingClosed, goodFlush.flushed, badFlush.flushed)
+	}
+	if bad.Enabled() || good.Enabled() {
+		t.Fatalf("Stop left modules enabled: bad=%v good=%v", bad.Enabled(), good.Enabled())
+	}
+}
+
+func TestWorldEntityCapEvictsFarthestNonPlayerAndKeepsMapsSynced(t *testing.T) {
+	w := testWorld()
+	w.Self.Pos = mgl32.Vec3{0, 64, 0}
+
+	// Track a distant player that must be preserved when non-players can be evicted.
+	w.upsert(&Entity{RuntimeID: 1, UniqueID: 1001, Type: "minecraft:player", Name: "Friend", IsPlayer: true, Pos: mgl32.Vec3{5000, 64, 0}})
+	// Track a very distant mob that must be evicted first.
+	w.upsert(&Entity{RuntimeID: 2, UniqueID: 1002, Type: "minecraft:zombie", Pos: mgl32.Vec3{9000, 64, 0}})
+
+	for i := 3; i <= MaxTrackedEntities; i++ {
+		w.upsert(&Entity{
+			RuntimeID: uint64(i),
+			UniqueID:  int64(1000 + i),
+			Type:      "minecraft:zombie",
+			Pos:       mgl32.Vec3{float32(i), 64, 0},
+		})
+	}
+	if len(w.Entities) != MaxTrackedEntities || len(w.byUnique) != MaxTrackedEntities {
+		t.Fatalf("pre-evict counts: entities=%d byUnique=%d, want %d", len(w.Entities), len(w.byUnique), MaxTrackedEntities)
+	}
+
+	// Adding one more entity must evict entity 2 (farthest non-player), keeping player 1.
+	w.upsert(&Entity{
+		RuntimeID: uint64(MaxTrackedEntities + 1),
+		UniqueID:  int64(1000 + MaxTrackedEntities + 1),
+		Type:      "minecraft:zombie",
+		Pos:       mgl32.Vec3{1, 64, 0},
+	})
+	if len(w.Entities) != MaxTrackedEntities || len(w.byUnique) != MaxTrackedEntities {
+		t.Fatalf("post-evict counts: entities=%d byUnique=%d, want %d", len(w.Entities), len(w.byUnique), MaxTrackedEntities)
+	}
+	if _, ok := w.Entities[2]; ok {
+		t.Fatal("farthest non-player entity 2 was not evicted from Entities")
+	}
+	if _, ok := w.byUnique[1002]; ok {
+		t.Fatal("farthest non-player entity 2 was not evicted from byUnique")
+	}
+	if _, ok := w.Entities[1]; !ok {
+		t.Fatal("player entity 1 should not be evicted while non-player entities exist")
+	}
+	if got, ok := w.EntityByUnique(int64(1000 + MaxTrackedEntities + 1)); !ok || got.RuntimeID != uint64(MaxTrackedEntities+1) {
+		t.Fatalf("newly inserted entity missing from byUnique sync: %v %v", got, ok)
+	}
+	for rt, e := range w.Entities {
+		if w.byUnique[e.UniqueID] != rt {
+			t.Fatalf("map desync for entity %s: rt=%d byUnique=%d", fmt.Sprint(e.UniqueID), rt, w.byUnique[e.UniqueID])
+		}
+	}
+}
+
+func TestManagerSaveDoesNotHoldMutexDuringDiskIO(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hacks.json")
+	mod := newMgrTestMod("persist", "Persist", CatOther)
+	m := NewManager(&fakeCtx{}, testWorld(), path, []Module{mod})
+
+	// Block disk I/O by holding hacksFileMu.
+	hacksFileMu.Lock()
+	saveDone := make(chan error, 1)
+	go func() {
+		saveDone <- m.SetEnabled("persist", true)
+	}()
+
+	// Wait until SetEnabled has flipped the module and released m.mu to wait on hacksFileMu.
+	deadline := time.Now().Add(2 * time.Second)
+	for !mod.Enabled() && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if !mod.Enabled() {
+		hacksFileMu.Unlock()
+		t.Fatal("SetEnabled never applied state")
+	}
+	// Give the goroutine a moment to unlock m.mu and block on hacksFileMu.
+	time.Sleep(20 * time.Millisecond)
+
+	// Packet/tick/info paths must NOT block on disk I/O.
+	opsDone := make(chan struct{})
+	go func() {
+		defer close(opsDone)
+		m.tickOnce()
+		m.HandleClient(&packet.Text{Message: "hi"})
+		m.HandleServer(&packet.Text{Message: "hi"})
+		_ = m.Infos()
+	}()
+	select {
+	case <-opsDone:
+	case <-time.After(500 * time.Millisecond):
+		hacksFileMu.Unlock()
+		t.Fatal("tick/packet/Infos blocked while disk save was stalled on hacksFileMu")
+	}
+	hacksFileMu.Unlock()
+	if err := <-saveDone; err != nil {
+		t.Fatalf("SetEnabled failed: %v", err)
+	}
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sf savedFile
+	if err := json.Unmarshal(raw, &sf); err != nil {
+		t.Fatal(err)
+	}
+	if !sf.Modules["persist"].Enabled {
+		t.Fatalf("saved file missing enabled=true: %s", raw)
+	}
+}
+
+func TestManagerConcurrentSavesKeepLatestState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hacks.json")
+	mod := newMgrTestMod("persist", "Persist", CatOther)
+	m := NewManager(&fakeCtx{}, testWorld(), path, []Module{mod})
+
+	// Stale snapshot (seq=1) arriving after seq=2 must NOT overwrite seq=2 on disk.
+	stale := savedFile{Modules: map[string]savedModule{"persist": {Enabled: false, Settings: map[string]string{"count": "1"}}}}
+	latest := savedFile{Modules: map[string]savedModule{"persist": {Enabled: true, Settings: map[string]string{"count": "19"}}}}
+	m.writeSave(path, 2, latest)
+	m.writeSave(path, 1, stale)
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sf savedFile
+	if err := json.Unmarshal(raw, &sf); err != nil {
+		t.Fatal(err)
+	}
+	if !sf.Modules["persist"].Enabled || sf.Modules["persist"].Settings["count"] != "19" {
+		t.Fatalf("stale save overwrote latest state: %s", raw)
+	}
+
+	// Concurrent Set calls must end with the final in-memory state on disk.
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			_ = m.Set("persist", "count", fmt.Sprint(n))
+		}(i)
+	}
+	wg.Wait()
+	want := mod.count.String()
+
+	raw, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sf = savedFile{}
+	if err := json.Unmarshal(raw, &sf); err != nil {
+		t.Fatal(err)
+	}
+	if got := sf.Modules["persist"].Settings["count"]; got != want {
+		t.Fatalf("disk count = %q, want final in-memory count %q", got, want)
+	}
 }

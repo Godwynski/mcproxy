@@ -35,35 +35,9 @@ func decodeSubChunkTops(r *bytes.Buffer, fallbackSubY int32, forceSubY bool, isA
 }
 
 func decodeStorageTops(r *bytes.Buffer, subY int32, collect bool, isAir func(uint32) bool, tops *[256]columnTop) error {
-	head, err := r.ReadByte()
+	bits, perWord, n, rawWords, err := xray.ReadStoragePrefix(r)
 	if err != nil {
 		return err
-	}
-	if head&1 == 0 {
-		return fmt.Errorf("palette is NBT, not network IDs")
-	}
-	bits := int(head >> 1)
-	words, perWord := 0, 0
-	switch bits {
-	case 0:
-	case 1, 2, 3, 4, 5, 6, 8, 16:
-		perWord = 32 / bits
-		words = (4096 + perWord - 1) / perWord
-	default:
-		return fmt.Errorf("invalid bits per block %d", bits)
-	}
-	rawWords := r.Next(words * 4)
-	if len(rawWords) != words*4 {
-		return fmt.Errorf("truncated block data")
-	}
-	n := int32(1)
-	if bits != 0 {
-		if err := protocol.Varint32(r, &n); err != nil {
-			return fmt.Errorf("palette size: %w", err)
-		}
-		if n <= 0 || n > 4096 {
-			return fmt.Errorf("invalid palette size %d", n)
-		}
 	}
 	palette := make([]uint32, n)
 	hasNonAir := false

@@ -9,7 +9,10 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
+
+const defaultKeyShellWriteTimeout = 2 * time.Second
 
 // Movement keys for WalkRequest.Keys: W A S D and J (jump/space). Linux input key codes.
 var moveKeyCodes = map[rune]int{'W': 17, 'A': 30, 'S': 31, 'D': 32, 'J': 57}
@@ -17,13 +20,38 @@ var moveKeyCodes = map[rune]int{'W': 17, 'A': 30, 'S': 31, 'D': 32, 'J': 57}
 // keyShell is a long-lived `adb shell` whose stdin takes sendevent lines, so a key change costs a
 // write instead of a ~150 ms adb process start.
 type keyShell struct {
-	mu     sync.Mutex
-	serial string
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
+	mu           sync.Mutex
+	serial       string
+	cmd          *exec.Cmd
+	stdin        io.WriteCloser
+	writeTimeout time.Duration
 }
 
-func (k *keyShell) send(serial, line string) error {
+func writeWithTimeout(ctx context.Context, w io.Writer, line string, timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = defaultKeyShellWriteTimeout
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := io.WriteString(w, line+"\n")
+		done <- err
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return errors.New("adb key shell write timed out")
+	}
+}
+
+func (k *keyShell) send(ctx context.Context, serial, line string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.stdin != nil && k.serial != serial {
@@ -41,20 +69,32 @@ func (k *keyShell) send(serial, line string) error {
 			}
 			k.serial, k.cmd, k.stdin = serial, cmd, in
 		}
-		if _, err := io.WriteString(k.stdin, line+"\n"); err == nil {
+		if err := writeWithTimeout(ctx, k.stdin, line, k.writeTimeout); err == nil {
 			return nil
 		}
 		k.closeLocked()
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
 	}
 	return errors.New("adb key shell unavailable")
 }
 
+func (k *keyShell) close() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.closeLocked()
+}
+
 func (k *keyShell) closeLocked() {
+	// Kill before closing stdin so a hung write on Windows/Unix unblocks immediately.
+	if k.cmd != nil && k.cmd.Process != nil {
+		_ = k.cmd.Process.Kill()
+	}
 	if k.stdin != nil {
 		_ = k.stdin.Close()
 	}
-	if k.cmd != nil && k.cmd.Process != nil {
-		_ = k.cmd.Process.Kill()
+	if k.cmd != nil {
 		_ = k.cmd.Wait()
 	}
 	k.serial, k.cmd, k.stdin = "", nil, nil
@@ -96,7 +136,7 @@ func (m *MuMu) holdKeysLocked(ctx context.Context, keys string) error {
 			return fmt.Errorf("probe emulator keyboard: %w", err)
 		}
 		dev := parseWalkProbe(string(out)).pickKeyboard()
-		if !strings.HasPrefix(dev, "event") {
+		if !isInputEventName(dev) {
 			return errors.New("no emulator keyboard found for key movement")
 		}
 		m.keyDev = "/dev/input/" + dev
@@ -121,7 +161,7 @@ func (m *MuMu) holdKeysLocked(ctx context.Context, keys string) error {
 	if m.run != nil {
 		_, err = m.adb(ctx, "shell", line) // tests inject adb; no persistent shell
 	} else {
-		err = m.keys.send(m.serial(), line)
+		err = m.keys.send(ctx, m.serial(), line)
 	}
 	if err != nil {
 		dev := m.keyDev

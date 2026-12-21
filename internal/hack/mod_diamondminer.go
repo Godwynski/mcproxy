@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"mcproxy/internal/miner"
+	"mcproxy/internal/supervise"
 	"mcproxy/internal/xray"
 
 	"github.com/go-gl/mathgl/mgl32"
@@ -373,8 +374,10 @@ func (m *DiamondMiner) syncWorldState(w *World) {
 		return
 	}
 	active := m.Enabled() && m.state != minerStateHalted && m.state != minerStatePaused
+	moving := m.Enabled() && m.state != minerStateHalted
 	w.Self.setBreaking(breakOwnerMiner, active && m.breaker.active)
 	w.Self.setToolJob(toolJobMiner, active)
+	w.Self.setMoveOwner(moveOwnerMiner, moving)
 }
 
 func (m *DiamondMiner) ensureGrid(w *World) {
@@ -720,7 +723,7 @@ func (m *DiamondMiner) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (pack
 		}
 	case *packet.InventoryContent, *packet.InventorySlot, *packet.InventoryTransaction:
 		if m.area.active {
-			m.area.fill.uses.observe(w)
+			m.area.fill.places.uses.observe(w)
 		}
 	case *packet.ChangeDimension:
 		m.halt(ctx, w, "changed dimension")
@@ -2102,11 +2105,8 @@ func (m *DiamondMiner) buildPlanRequest(w *World, kind minerPlanKind, start mine
 	if m.tunnelOnly != nil && m.tunnelOnly.Value && !m.area.active {
 		opts.CoveredTunnel = true
 		if len(m.walked) > 0 {
-			walkedSnap := make(map[miner.Pos]bool, len(m.walked))
-			for p := range m.walked {
-				walkedSnap[p] = true
-			}
-			opts.Walked = walkedSnap
+			prunePosSet(m.walked, start, 128)
+			opts.Walked = maps.Clone(m.walked)
 		}
 	}
 	maxOreDist := m.maxOreDist.Value
@@ -2252,7 +2252,22 @@ func (m *DiamondMiner) dispatchPlan(ctx Ctx, w *World, req minerPlanRequest) {
 	}
 	done := make(chan minerPlanResult, 1)
 	m.planCh = done
-	go func() { done <- executePlanRequest(req) }()
+	go func() {
+		if err := supervise.Run(slog.Default(), "diamondminer.plan", func() error {
+			done <- executePlanRequest(req)
+			return nil
+		}); err != nil {
+			done <- minerPlanResult{
+				gen:       req.gen,
+				start:     req.start,
+				dimension: req.dimension,
+				kind:      req.kind,
+				failure:   miner.PlanNoSafeRoute,
+				ores:      req.ores,
+				goal:      req.goal,
+			}
+		}
+	}()
 }
 
 func (m *DiamondMiner) canPlan() bool { return !m.planPending && m.planCh == nil }
@@ -2318,12 +2333,9 @@ func (m *DiamondMiner) applyPlanResult(ctx Ctx, w *World, res minerPlanResult) {
 		return
 	case minerPlanExplore:
 		if m.area.active {
-			if m.area.fill.skipUntil == nil {
-				m.area.fill.skipUntil = make(map[miner.Pos]uint64)
-			}
 			// Mark floor cell below unreachable walk goal so areaFillWalkGoals moves on.
-			m.area.fill.skipUntil[miner.Pos{X: res.goal.X, Y: res.goal.Y - 1, Z: res.goal.Z}] = m.tickCount + areaFillSkipBackoff
-			m.area.fill.skipUntil[res.goal] = m.tickCount + areaFillSkipBackoff
+			m.area.fill.places.skip(protocol.BlockPos{res.goal.X, res.goal.Y - 1, res.goal.Z}, m.tickCount+areaFillSkipBackoff)
+			m.area.fill.places.skip(protocol.BlockPos{res.goal.X, res.goal.Y, res.goal.Z}, m.tickCount+areaFillSkipBackoff)
 			return
 		}
 		// Chunks ahead not loaded yet (common on Realms): wait for them before calling it a dead end.
@@ -2634,6 +2646,14 @@ func (m *DiamondMiner) setForward(ctx Ctx, w *World, on bool) {
 }
 
 func (m *DiamondMiner) runWalker(walker Walker, onErr func(error), done chan struct{}) {
+	defer func() {
+		m.walkMu.Lock()
+		if m.lastHoldDone == done {
+			m.lastHoldDone = nil
+			close(done)
+		}
+		m.walkMu.Unlock()
+	}()
 	for {
 		m.walkMu.Lock()
 		if !m.walkQueued {
@@ -2645,16 +2665,19 @@ func (m *DiamondMiner) runWalker(walker Walker, onErr func(error), done chan str
 		req := m.walkRequest
 		m.walkQueued = false
 		m.walkMu.Unlock()
-		if err := sendMinerWalk(walker, req); err != nil {
-			if onErr != nil {
-				onErr(err)
+		_ = supervise.Run(slog.Default(), "diamondminer.walker", func() error {
+			if err := sendMinerWalk(walker, req); err != nil {
+				if onErr != nil {
+					onErr(err)
+				}
+				if req.On {
+					m.walkMu.Lock()
+					m.walkError = err
+					m.walkMu.Unlock()
+				}
 			}
-			if req.On {
-				m.walkMu.Lock()
-				m.walkError = err
-				m.walkMu.Unlock()
-			}
-		}
+			return nil
+		})
 	}
 }
 

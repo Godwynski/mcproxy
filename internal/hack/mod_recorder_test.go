@@ -193,3 +193,30 @@ func TestRecorderWriterStopsAtTheSizeCap(t *testing.T) {
 		t.Fatalf("wrote %d bytes, want 22", len(data))
 	}
 }
+
+func TestRecorderItemStackRequestHandlesNilAction(t *testing.T) {
+	m, w, ctx := startRecorder(t)
+	path := m.Path()
+	m.OnClientPacket(ctx, w, &packet.ItemStackRequest{
+		Requests: []protocol.ItemStackRequest{
+			{
+				RequestID: 42,
+				Actions: []protocol.StackRequestAction{
+					nil,
+					&protocol.TakeStackRequestAction{},
+				},
+			},
+		},
+	})
+	_ = m.OnDisable(ctx, w)
+
+	lines := readJournal(t, path)
+	if len(lines) < 1 || lines[0]["type"] != "item_request" {
+		t.Fatalf("unexpected journal: %v", lines)
+	}
+	reqs := lines[0]["requests"].([]any)
+	acts := reqs[0].(map[string]any)["actions"].([]any)
+	if len(acts) != 2 || acts[0] != "<nil>" || acts[1] != "TakeStackRequestAction" {
+		t.Fatalf("actions = %v, want [<nil> TakeStackRequestAction]", acts)
+	}
+}

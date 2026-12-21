@@ -26,11 +26,11 @@ func classicConfig(c *BuilderConfig) {
 // echoInventory plays the server's answer to the builder's unanswered uses: BDS re-sends the whole
 // inventory with the used stack lowered by each use it handled.
 func echoInventory(ctx Ctx, w *World, m *AutoBuilder) {
-	if m.uses.pending() == 0 {
+	if m.places.uses.pending() == 0 {
 		return
 	}
 	inv := slices.Clone(w.Inventory)
-	for i, s := range m.uses.slots {
+	for i, s := range m.places.uses.slots {
 		inv[i].Stack.Count -= uint16(s.pending)
 	}
 	pk := &packet.InventoryContent{WindowID: protocol.WindowIDInventory, Content: inv}
@@ -108,7 +108,7 @@ func TestAutoBuilderBatchesAirPlacementsWithPredictedCounts(t *testing.T) {
 		if want := uint16(64 - i); use.HeldItem.Stack.Count != want {
 			t.Fatalf("placement %d carries held count %d, want %d (the server refuses any other)", i, use.HeldItem.Stack.Count, want)
 		}
-		if _, busy := m.inFlight[pos]; !busy {
+		if _, busy := m.places.inFlight[pos]; !busy {
 			t.Fatalf("placement %d at %v is not tracked as in flight", i, pos)
 		}
 	}
@@ -125,7 +125,7 @@ func TestAutoBuilderBatchesAirPlacementsWithPredictedCounts(t *testing.T) {
 	// A late echo for only the first batch keeps the prediction exact.
 	w.Inventory[0].Stack.Count = 60
 	m.OnServerPacket(ctx, w, &packet.InventoryContent{WindowID: protocol.WindowIDInventory, Content: slices.Clone(w.Inventory)})
-	if got := m.uses.held(w, 0).Stack.Count; got != 58 {
+	if got := m.places.uses.held(w, 0).Stack.Count; got != 58 {
 		t.Fatalf("after the first batch's echo the next use must carry 58, got %d", got)
 	}
 }
@@ -149,8 +149,8 @@ func TestAutoBuilderPipelineStopsAtTwoBatches(t *testing.T) {
 		m.OnClientPacket(ctx, w, in)
 		sent += len(placedCells(ctx, in))
 	}
-	if want := 2 * 4; sent != want || len(m.inFlight) != want {
-		t.Fatalf("with no answers from the server, want exactly %d placements in flight, sent %d, in flight %d", want, sent, len(m.inFlight))
+	if want := 2 * 4; sent != want || len(m.places.inFlight) != want {
+		t.Fatalf("with no answers from the server, want exactly %d placements in flight, sent %d, in flight %d", want, sent, len(m.places.inFlight))
 	}
 }
 
@@ -238,7 +238,7 @@ func TestAutoBuilderRetriesRefusedPlacementsQuickly(t *testing.T) {
 			// The retry now builds on the block that landed: the top face of (3,66,0).
 			if !ok || use.BlockPosition != (protocol.BlockPos{3, 66, 0}) || use.BlockFace != 1 || use.HeldItem.Stack.Count != 63 {
 				t.Fatalf("want the refused cell retried with the server's count 63 at tick %d, got %v %+v (activity %q, in flight %v, backoff %v, uses %+v, cooldown %d)",
-					retry, ok, use, m.activity, m.inFlight, m.backoff, m.uses, m.cooldown)
+					retry, ok, use, m.activity, m.places.inFlight, m.places.skipUntil, m.places.uses, m.cooldown)
 			}
 		}
 	}
@@ -261,8 +261,8 @@ func TestAutoBuilderRetriesRefusedPlacementsQuickly(t *testing.T) {
 		}
 	}
 	m2.OnClientPacket(ctx2, w2, authInput(w2.Self.Pos, 2))
-	if m2.placedCount != 2 || len(m2.inFlight) != 0 {
-		t.Fatalf("both blocks landed: want 2 placed and none in flight, got %d placed, in flight %v", m2.placedCount, m2.inFlight)
+	if m2.placedCount != 2 || len(m2.places.inFlight) != 0 {
+		t.Fatalf("both blocks landed: want 2 placed and none in flight, got %d placed, in flight %v", m2.placedCount, m2.places.inFlight)
 	}
 }
 
@@ -422,20 +422,20 @@ func TestAutoBuilderCountsPlacementsThatLandAfterTheRefusalWindow(t *testing.T) 
 		w.Self.Tick = tick
 		m.OnClientPacket(ctx, w, authInput(w.Self.Pos, tick))
 	}
-	if _, busy := m.inFlight[upper]; busy {
-		t.Fatalf("the upper cell must be given up as refused once the window passes: %v", m.inFlight)
+	if _, busy := m.places.inFlight[upper]; busy {
+		t.Fatalf("the upper cell must be given up as refused once the window passes: %v", m.places.inFlight)
 	}
 	land(upper)
 	echo(62)
 	if m.placedCount != 2 {
 		t.Fatalf("a block landing after the refusal window must still count, placed %d", m.placedCount)
 	}
-	if _, blocked := m.backoff[upper]; blocked || len(m.lateDrops) != 0 {
-		t.Fatalf("a late landing must clear its retry state: backoff %v, late drops %v", m.backoff, m.lateDrops)
+	if _, blocked := m.places.skipUntil[upper]; blocked || len(m.lateDrops) != 0 {
+		t.Fatalf("a late landing must clear its retry state: backoff %v, late drops %v", m.places.skipUntil, m.lateDrops)
 	}
 	// The server holds 62 and still owes the answer for the third cell: the next use must carry 61.
-	if got := m.uses.held(w, 0).Stack.Count; got != 61 {
-		t.Fatalf("after the late landing the predicted held count must be 61, got %d (uses %+v)", got, m.uses)
+	if got := m.places.uses.held(w, 0).Stack.Count; got != 61 {
+		t.Fatalf("after the late landing the predicted held count must be 61, got %d (uses %+v)", got, m.places.uses)
 	}
 }
 
@@ -497,8 +497,8 @@ func TestAutoBuilderWaitsOneRoundTripBeforeCallingARefusal(t *testing.T) {
 	}
 	step(1, start)
 	step(4, past)
-	if _, busy := m.inFlight[later]; !busy {
-		t.Fatalf("the second cell must be sent while the first is unanswered: in flight %v", m.inFlight)
+	if _, busy := m.places.inFlight[later]; !busy {
+		t.Fatalf("the second cell must be sent while the first is unanswered: in flight %v", m.places.inFlight)
 	}
 	// Five ticks of lag: the first block lands at tick 6 and the server refreshes the later cell as
 	// air before the later cell's own answer can be back (sent at 4, due about tick 9).
@@ -512,16 +512,16 @@ func TestAutoBuilderWaitsOneRoundTripBeforeCallingARefusal(t *testing.T) {
 	giveUp := uint64(4 + 5 + builderRefusalWindowTicks)
 	for tick := uint64(7); tick < giveUp; tick++ {
 		step(tick, past)
-		if _, busy := m.inFlight[later]; !busy {
+		if _, busy := m.places.inFlight[later]; !busy {
 			t.Fatalf("tick %d: a neighbour's air refresh inside the round trip was taken as a refusal", tick)
 		}
 	}
 	step(giveUp, past)
-	if _, busy := m.inFlight[later]; busy {
+	if _, busy := m.places.inFlight[later]; busy {
 		t.Fatalf("with no answer one round trip and the window after sending, the cell must count as refused")
 	}
-	if want := min(5+1, builderMaxPipeline) * m.blocksPerTick.Value; m.pipelineRoom() != want-len(m.inFlight) {
-		t.Fatalf("a 5 tick round trip must allow %d placements in flight, room %d with %d in flight", want, m.pipelineRoom(), len(m.inFlight))
+	if want := min(5+1, builderMaxPipeline) * m.blocksPerTick.Value; m.pipelineRoom() != want-len(m.places.inFlight) {
+		t.Fatalf("a 5 tick round trip must allow %d placements in flight, room %d with %d in flight", want, m.pipelineRoom(), len(m.places.inFlight))
 	}
 }
 func TestAutoBuilderKeepsUsingTheNewStackWhileTheOldOneIsUnanswered(t *testing.T) {
@@ -544,7 +544,7 @@ func TestAutoBuilderKeepsUsingTheNewStackWhileTheOldOneIsUnanswered(t *testing.T
 		m.OnClientPacket(ctx, w, authInput(w.Self.Pos, tick))
 		uses := sentUses(ctx)
 		if tick == 3 && len(uses) == 0 {
-			t.Fatalf("tick 3: with slot 0's two uses still unanswered the builder stalled instead of using slot 1 (in flight %d)", len(m.inFlight))
+			t.Fatalf("tick 3: with slot 0's two uses still unanswered the builder stalled instead of using slot 1 (in flight %d)", len(m.places.inFlight))
 		}
 		for _, use := range uses {
 			if tick > 1 && use.HotBarSlot != 1 {

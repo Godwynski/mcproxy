@@ -123,12 +123,83 @@ func TestProfileStoreExplicitCopyAndValidation(t *testing.T) {
 	}
 }
 
-func TestProfileStoreMalformedFileRejected(t *testing.T) {
+func TestProfileStoreMalformedFileQuarantined(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "profiles.json")
-	if err := os.WriteFile(path, []byte(`{"profiles": {bad json`), 0o600); err != nil {
+	raw := `{"profiles": {bad json`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := OpenProfileStore(path); err == nil {
-		t.Fatal("malformed profile JSON should return an error")
+	store, err := OpenProfileStore(path)
+	if err != nil {
+		t.Fatalf("malformed profile JSON should quarantine and return empty store, got err: %v", err)
+	}
+	if ids := store.ListIDs(); len(ids) != 0 {
+		t.Fatalf("expected empty store after quarantine, got %v", ids)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("corrupt profiles.json should have been moved aside, stat err=%v", err)
+	}
+	badData, err := os.ReadFile(path + ".bad")
+	if err != nil {
+		t.Fatalf("expected quarantined file at %s.bad: %v", path, err)
+	}
+	if string(badData) != raw {
+		t.Fatalf("quarantined content = %q, want %q", string(badData), raw)
+	}
+}
+
+func TestProfileStoreVersionMigrationAndFutureRejection(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{
+			name: "v0_unversioned",
+			body: `{"profiles":{"realm:1":{"xray_preset":"all","xray_style":"both"},"realm:2":{"xray_preset":"nether","xray_style":"glass"}}}`,
+		},
+		{
+			name: "v1_legacy_styles",
+			body: `{"version":1,"profiles":{"realm:1":{"xray_preset":"all","xray_style":"both"},"realm:2":{"xray_preset":"nether","xray_style":"glass"}}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "profiles.json")
+			if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			store, err := OpenProfileStore(path)
+			if err != nil {
+				t.Fatalf("OpenProfileStore: %v", err)
+			}
+			if got := store.Get("realm:1").XrayStyle; got != "outline" {
+				t.Fatalf("realm:1 XrayStyle = %q, want outline", got)
+			}
+			if got := store.Get("realm:2").XrayStyle; got != "outline" {
+				t.Fatalf("realm:2 XrayStyle = %q, want outline", got)
+			}
+		})
+	}
+
+	// Future unknown version must be rejected without clobbering the file on disk.
+	futurePath := filepath.Join(t.TempDir(), "profiles.json")
+	futureBody := `{"version":99,"profiles":{"realm:future":{"xray_preset":"all","xray_style":"outline"}}}`
+	if err := os.WriteFile(futurePath, []byte(futureBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenProfileStore(futurePath); err == nil {
+		t.Fatal("expected error for future profiles version 99")
+	}
+	after, err := os.ReadFile(futurePath)
+	if err != nil || string(after) != futureBody {
+		t.Fatalf("future profiles file was modified or removed: err=%v body=%q", err, string(after))
+	}
+
+	// Negative version must also be rejected.
+	negPath := filepath.Join(t.TempDir(), "profiles.json")
+	if err := os.WriteFile(negPath, []byte(`{"version":-1,"profiles":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenProfileStore(negPath); err == nil {
+		t.Fatal("expected error for negative profiles version")
 	}
 }

@@ -249,7 +249,10 @@ function renderConn() {
   }
 }
 
+let healthBusy = false;
 async function pollHealth() {
+  if (healthBusy || document.hidden) return;
+  healthBusy = true;
   try {
     let data;
     try { data = await request("/api/health"); }
@@ -259,6 +262,8 @@ async function pollHealth() {
   } catch {
     healthFails++;
     if (healthFails >= 2) lastHealth = null;
+  } finally {
+    healthBusy = false;
   }
   renderConn();
   for (const fn of healthListeners) { try { fn(lastHealth, healthFails >= 2); } catch (e) { console.error(e); } }
@@ -291,11 +296,14 @@ byId("pop-repair").addEventListener("click", (e) => repairBridge(e.currentTarget
 
 // ---------- modules poll (shared by Home, Modules and Jobs) ----------
 let modulesBusy = 0;               // >0 while a toggle/setting write is in flight
+let modulesPollBusy = false;
 window.holdModules = (fn) => { modulesBusy++; return Promise.resolve().then(fn).finally(() => { modulesBusy--; }); };
 async function pollModules(force = false) {
-  if (modulesBusy && !force) return;
+  if (modulesPollBusy || (document.hidden && !force) || (modulesBusy && !force)) return;
+  modulesPollBusy = true;
   try { publishModules(await request("/api/modules")); }
   catch { /* health poll shows the outage */ }
+  finally { modulesPollBusy = false; }
 }
 window.refreshModules = () => pollModules(true);
 
@@ -361,13 +369,16 @@ onHealth(() => { pullFeed(); pullChat(); });
 
 // Live player state: polled once a second in game; the depth rail shows it in every view.
 let lastLive = null;
+let liveBusy = false;
 async function pollLive() {
-  if (document.hidden || !inGameFromHealth(lastHealth)) return;
+  if (liveBusy || document.hidden || !inGameFromHealth(lastHealth)) return;
+  liveBusy = true;
   try {
     const d = await request("/api/live");
     if (d && d.in_game && d.state) lastLive = d.state;
     for (const fn of liveListeners) { try { fn(d); } catch (e) { console.error(e); } }
   } catch { /* top bar shows outage */ }
+  finally { liveBusy = false; }
 }
 window.addEventListener("launcher:view", pollLive);
 window.liveState = () => lastLive;
@@ -606,6 +617,12 @@ document.addEventListener("mousedown", (e) => {
   else if (anchor) store.set("ui.systemSec", anchor);
   renderLayout();
   syncURL(false);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    pollHealth();
+    pollModules(false);
+    pollLive();
+  });
   pollHealth();
   pollModules(true);
   setInterval(pollHealth, 2000);

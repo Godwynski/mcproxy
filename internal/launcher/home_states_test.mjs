@@ -71,7 +71,7 @@ test("Home says when a Realm list is empty, and quick chips report their real on
   // The Join card names only what is wrong; a healthy proxy shows nothing but the Play button.
   const faults = () => get("join-faults").children.map((c) => c.label);
   assert.deepEqual(faults(), []);
-  healthChanged({ ...idle, checks: [{ label: "Windows proxy", state: "ready" }, { label: "MuMu device", state: "problem" }, { label: "Realm connection", state: "unknown" }] });
+  healthChanged({ ...idle, checks: [{ label: "Local proxy", state: "ready" }, { label: "MuMu device", state: "problem" }, { label: "Realm connection", state: "unknown" }] });
   assert.deepEqual(faults(), ["MuMu device"]);
   healthChanged(idle);
   assert.deepEqual(faults(), []);

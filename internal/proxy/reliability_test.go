@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -445,4 +446,177 @@ func TestSessionStartCarriedXrayNoRace(t *testing.T) {
 	waitForSessions(t, p, 1)
 	close(stopReaders)
 	<-readerDone
+}
+
+func TestServeShutdownWaitGroupNoRace(t *testing.T) {
+	addr, _ := fakeServer(t, minecraft.GameData{})
+	for range 12 {
+		target, err := RakNetTarget(addr, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := Listen("127.0.0.1:0", target, nil, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		serveDone := make(chan error, 1)
+		go func() { serveDone <- p.Serve() }()
+
+		var dialWG sync.WaitGroup
+		for range 4 {
+			dialWG.Add(1)
+			go func() {
+				defer dialWG.Done()
+				c, err := minecraft.Dialer{}.DialTimeout("raknet", p.Addr().String(), 250*time.Millisecond)
+				if err == nil {
+					_ = c.Close()
+				}
+			}()
+		}
+
+		time.Sleep(10 * time.Millisecond)
+		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = p.Shutdown(shutCtx)
+		cancel()
+		dialWG.Wait()
+		<-serveDone
+	}
+}
+
+func TestAutoBuildReleasedBeforeReconnectBackoff(t *testing.T) {
+	addr, conns := fakeServer(t, minecraft.GameData{
+		EntityRuntimeID:         7,
+		UseBlockNetworkIDHashes: true,
+	})
+	p := startProxy(t, addr)
+	p.SetDataDir(t.TempDir())
+	p.SetReconnectPolicy(2, supervise.Backoff{
+		Initial: 5 * time.Second,
+		Max:     5 * time.Second,
+		Factor:  2,
+		Jitter:  0,
+	})
+
+	client, err := minecraft.Dialer{
+		IdentityData: login.IdentityData{DisplayName: "Builder", XUID: "builder-xuid"},
+	}.DialTimeout("raknet", p.Addr().String(), timeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close() })
+	if err := client.DoSpawn(); err != nil {
+		t.Fatal(err)
+	}
+	up := within(t, conns, "upstream join")
+	waitForSessions(t, p, 1)
+
+	p.mu.RLock()
+	ownersBefore := len(p.autoBuildOwners)
+	p.mu.RUnlock()
+	if ownersBefore != 1 {
+		t.Fatalf("expected 1 AutoBuild owner while connected, got %d", ownersBefore)
+	}
+
+	// Drop upstream so handle() enters the 5s reconnect backoff.
+	_ = up.Close()
+	msg, err := readText(client)
+	if err != nil || !strings.Contains(msg, "reconnecting") {
+		t.Fatalf("expected reconnect notice, got msg=%q err=%v", msg, err)
+	}
+
+	// Ownership, session registration, and hacks must already be released during backoff.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		p.mu.RLock()
+		owners := len(p.autoBuildOwners)
+		p.mu.RUnlock()
+		if owners == 0 && p.ActiveSessions() == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	p.mu.RLock()
+	ownersDuring := len(p.autoBuildOwners)
+	p.mu.RUnlock()
+	if ownersDuring != 0 {
+		t.Fatalf("AutoBuild owner still held during reconnect backoff: %d", ownersDuring)
+	}
+	if p.ActiveSessions() != 0 {
+		t.Fatalf("session still registered during reconnect backoff: %d", p.ActiveSessions())
+	}
+	if st := p.HealthSnapshot().UpstreamState; st != "reconnecting" {
+		t.Fatalf("UpstreamState = %q, want reconnecting", st)
+	}
+}
+
+func TestRunSessionLoopsDrainWaitsForBothIOLoopsAfterHUDPanic(t *testing.T) {
+	log := slog.New(slog.DiscardHandler)
+
+	t.Run("hud-panics-second", func(t *testing.T) {
+		c2sDone := make(chan struct{})
+		releaseS2C := make(chan struct{})
+		hudFn := func() {
+			<-c2sDone
+			panic("hud boom")
+		}
+		c2sFn := func() error {
+			defer close(c2sDone)
+			return errors.New("c2s closed")
+		}
+		s2cFn := func() error {
+			<-releaseS2C
+			return errors.New("s2c closed")
+		}
+		_, _, drain, hudDone := runSessionLoops(log, hudFn, c2sFn, s2cFn)
+		<-hudDone
+
+		drained := make(chan struct{})
+		go func() {
+			drain()
+			close(drained)
+		}()
+		select {
+		case <-drained:
+			t.Fatal("drain returned while serverToClient was still running after hud panic")
+		case <-time.After(50 * time.Millisecond):
+		}
+		close(releaseS2C)
+		select {
+		case <-drained:
+		case <-time.After(time.Second):
+			t.Fatal("drain did not return after serverToClient exited")
+		}
+	})
+
+	t.Run("hud-panics-first", func(t *testing.T) {
+		releaseC2S := make(chan struct{})
+		releaseS2C := make(chan struct{})
+		firstErr, _, drain, _ := runSessionLoops(
+			log,
+			func() { panic("hud first boom") },
+			func() error { <-releaseC2S; return nil },
+			func() error { <-releaseS2C; return nil },
+		)
+		var panicErr *supervise.PanicError
+		if !errors.As(firstErr, &panicErr) {
+			t.Fatalf("expected panic error from hud, got %v", firstErr)
+		}
+		drained := make(chan struct{})
+		go func() {
+			drain()
+			close(drained)
+		}()
+		close(releaseC2S)
+		select {
+		case <-drained:
+			t.Fatal("drain returned with only one I/O loop exited")
+		case <-time.After(50 * time.Millisecond):
+		}
+		close(releaseS2C)
+		select {
+		case <-drained:
+		case <-time.After(time.Second):
+			t.Fatal("drain did not return after both I/O loops exited")
+		}
+	})
 }

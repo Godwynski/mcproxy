@@ -860,7 +860,7 @@ func TestAutoTunnelBoreManualWalkJumpAndYield(t *testing.T) {
 						}
 						blocks[tp] = "minecraft:netherrack"
 						w.Inventory[1].Stack.Count--
-						eng.uses.observe(w)
+						eng.places.uses.observe(w)
 					}
 				}
 			}
@@ -1259,15 +1259,15 @@ func TestAutoTunnelBoreRejectedPlacementBackoffAndNoDeadlock(t *testing.T) {
 				}
 				eng.onTick(ctx, w, cfg)
 				tick++
-				if eng.placeSkipUntil[miner.Pos{X: 1, Y: 64, Z: -2}] > 0 {
+				if eng.places.skipUntil[protocol.BlockPos{1, 64, -2}] > 0 {
 					break
 				}
 			}
-			if eng.placeSkipUntil[miner.Pos{X: 1, Y: 64, Z: -2}] > 0 {
+			if eng.places.skipUntil[protocol.BlockPos{1, 64, -2}] > 0 {
 				break
 			}
 		}
-		if eng.placeSkipUntil[miner.Pos{X: 1, Y: 64, Z: -2}] == 0 {
+		if eng.places.skipUntil[protocol.BlockPos{1, 64, -2}] == 0 {
 			t.Fatalf("expected rejected wall cell (1,64,-2) to enter placeSkipUntil backoff")
 		}
 		// Now slice 1 should be treated as ready so auto-walk can proceed instead of deadlocking!
@@ -1561,15 +1561,15 @@ func TestAutoTunnelBoreRefusedUpdateBlockReleasesInFlightAndUsesFast(t *testing.
 
 	// Tick 10: places the single missing floor cell (1,63,0); server refuses by re-sending air UpdateBlock.
 	m.HandleClient(authInput(w.Self.Pos, 10))
-	if len(at.bore.inFlight) != 1 {
-		t.Fatalf("expected 1 placement inFlight, got %d (status=%q halt=%q)", len(at.bore.inFlight), at.statusNote, at.haltReason)
+	if len(at.bore.places.inFlight) != 1 {
+		t.Fatalf("expected 1 placement inFlight, got %d (status=%q halt=%q)", len(at.bore.places.inFlight), at.statusNote, at.haltReason)
 	}
-	if got := at.bore.uses.held(w, 1).Stack.Count; got != 63 {
+	if got := at.bore.places.uses.held(w, 1).Stack.Count; got != 63 {
 		t.Fatalf("predicted slot 1 count = %d, want 63", got)
 	}
 	wantPos := protocol.BlockPos{1, 63, 0}
-	if _, ok := at.bore.inFlight[wantPos]; !ok {
-		t.Fatalf("expected (1,63,0) inFlight, got %+v", at.bore.inFlight)
+	if _, ok := at.bore.places.inFlight[wantPos]; !ok {
+		t.Fatalf("expected (1,63,0) inFlight, got %+v", at.bore.places.inFlight)
 	}
 
 	// Server immediately re-sends air UpdateBlock (refused placement) -> should release before 20-tick timeout!
@@ -1579,7 +1579,7 @@ func TestAutoTunnelBoreRefusedUpdateBlockReleasesInFlightAndUsesFast(t *testing.
 		NewBlockRuntimeID: airRID,
 		Layer:             0,
 	})
-	if inf := at.bore.inFlight[wantPos]; inf.refusedAt == 0 {
+	if inf := at.bore.places.inFlight[wantPos]; inf.refusedAt == 0 {
 		t.Fatalf("expected UpdateBlock(air) to mark refusedAt, got %+v", inf)
 	}
 
@@ -1953,7 +1953,6 @@ func TestAutoTunnel3x3RepeatedShellSendYieldsToDig(t *testing.T) {
 	var dug int
 
 	ceil := protocol.BlockPos{2, 67, 0}
-	ceilPos := miner.Pos{X: 2, Y: 67, Z: 0}
 	solidRID := mcstructure.HashBlockState("minecraft:netherrack", nil)
 
 	sends := 0
@@ -1974,7 +1973,7 @@ func TestAutoTunnel3x3RepeatedShellSendYieldsToDig(t *testing.T) {
 			break
 		}
 		// Simulate transient server solid flip followed by actual cell staying air.
-		if _, inf := eng.inFlight[ceil]; inf {
+		if _, inf := eng.places.inFlight[ceil]; inf {
 			eng.onBlockUpdate(w, ceil, solidRID)
 		}
 	}
@@ -1982,25 +1981,25 @@ func TestAutoTunnel3x3RepeatedShellSendYieldsToDig(t *testing.T) {
 		t.Fatalf("expected 2 ceiling sends before yielding to dig, got %d (status=%q)", sends, eng.statusNote)
 	}
 	if !dugStarted {
-		t.Fatalf("expected boreEngine to yield to digging (1,66,0) after repeated shell sends, status=%q skipUntil=%d tick=%d", eng.statusNote, eng.placeSkipUntil[ceilPos], eng.tickCount)
+		t.Fatalf("expected boreEngine to yield to digging (1,66,0) after repeated shell sends, status=%q skipUntil=%d tick=%d", eng.statusNote, eng.places.skipUntil[ceil], eng.tickCount)
 	}
-	if eng.placeSkipUntil[ceilPos] <= eng.tickCount {
-		t.Fatalf("expected backoff on stubborn ceiling cell, got skipUntil=%d tick=%d", eng.placeSkipUntil[ceilPos], eng.tickCount)
+	if eng.places.skipUntil[ceil] <= eng.tickCount {
+		t.Fatalf("expected backoff on stubborn ceiling cell, got skipUntil=%d tick=%d", eng.places.skipUntil[ceil], eng.tickCount)
 	}
 
 	// Verify placeSends resets when reaching boreMaxPlaceRetry (4) and sets full 60-tick backoff.
-	eng.placeSkipUntil = make(map[miner.Pos]uint64)
-	eng.placeSends[ceilPos] = boreMaxPlaceRetry - 1
+	eng.places.skipUntil = make(map[protocol.BlockPos]uint64)
+	eng.places.sends[ceil] = boreMaxPlaceRetry - 1
 	eng.tickCount = 50
 	w.Self.Tick = 50
 	eng.step(ctx, w, authInput(mgl32.Vec3{0.5, 64 + EyeHeight, 0.5}, 50), cfg, &breaker, &breakSlot, &breakTool, &breakBlock, &dug, nil, -90, mgl32.Vec2{}, true)
 	// First tick may equip filler slot; run up to 3 ticks to fire the 4th send.
-	for tick := uint64(51); tick <= 53 && eng.placeSends[ceilPos] != 0; tick++ {
+	for tick := uint64(51); tick <= 53 && eng.places.sends[ceil] != 0; tick++ {
 		w.Self.Tick = tick
 		eng.tickCount = tick
 		eng.step(ctx, w, authInput(mgl32.Vec3{0.5, 64 + EyeHeight, 0.5}, tick), cfg, &breaker, &breakSlot, &breakTool, &breakBlock, &dug, nil, -90, mgl32.Vec2{}, true)
 	}
-	if eng.placeSends[ceilPos] != 0 || eng.placeSkipUntil[ceilPos] < eng.tickCount+boreSkipBackoffTicks-3 {
-		t.Fatalf("expected full backoff after %d sends, got placeSends=%d skipUntil=%d tick=%d", boreMaxPlaceRetry, eng.placeSends[ceilPos], eng.placeSkipUntil[ceilPos], eng.tickCount)
+	if eng.places.sends[ceil] != 0 || eng.places.skipUntil[ceil] < eng.tickCount+boreSkipBackoffTicks-3 {
+		t.Fatalf("expected full backoff after %d sends, got placeSends=%d skipUntil=%d tick=%d", boreMaxPlaceRetry, eng.places.sends[ceil], eng.places.skipUntil[ceil], eng.tickCount)
 	}
 }

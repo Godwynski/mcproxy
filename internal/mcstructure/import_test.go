@@ -2,8 +2,11 @@ package mcstructure
 
 import (
 	"bytes"
+	"compress/gzip"
 	"compress/zlib"
+	"io"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/sandertv/gophertunnel/minecraft/nbt"
@@ -113,5 +116,106 @@ func TestImportRetainsAuthoredAirWithoutTreatingVoidAsAir(t *testing.T) {
 	st.ForEachAir(func(pos Pos) bool { cells = append(cells, pos); return true })
 	if len(cells) != 1 || cells[0] != (Pos{Z: 1}) {
 		t.Fatalf("wrong air cells: %v", cells)
+	}
+}
+
+func writeOversizedPayload(t *testing.T, w io.Writer) {
+	t.Helper()
+	chunk := make([]byte, 1<<20) // 1 MiB of zeros compresses densely
+	remaining := maxDecompressedSize + 1
+	for remaining > 0 {
+		n := len(chunk)
+		if n > remaining {
+			n = remaining
+		}
+		if _, err := w.Write(chunk[:n]); err != nil {
+			t.Fatal(err)
+		}
+		remaining -= n
+	}
+}
+
+func TestImportRejectsOversizedDecompressedPayloads(t *testing.T) {
+	t.Run("gzip", func(t *testing.T) {
+		var buf bytes.Buffer
+		gw := gzip.NewWriter(&buf)
+		writeOversizedPayload(t, gw)
+		if err := gw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Parse(buf.Bytes())
+		if err == nil {
+			t.Fatal("oversized gzip payload was accepted")
+		}
+		if !strings.Contains(err.Error(), "exceeds") {
+			t.Fatalf("unexpected error for oversized gzip: %v", err)
+		}
+	})
+
+	t.Run("zlib", func(t *testing.T) {
+		var zbuf bytes.Buffer
+		zw := zlib.NewWriter(&zbuf)
+		writeOversizedPayload(t, zw)
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		data := zbuf.Bytes()
+		arr := reflect.New(reflect.ArrayOf(len(data), reflect.TypeFor[byte]())).Elem()
+		reflect.Copy(arr, reflect.ValueOf(data))
+		doc := map[string]any{
+			"format_version": int32(2),
+			"compression":    int32(1),
+			"size":           []int32{1, 1, 1},
+			"structure":      arr.Interface(),
+		}
+		_, err := Parse(encodeImport(t, doc))
+		if err == nil {
+			t.Fatal("oversized zlib payload was accepted")
+		}
+		if !strings.Contains(err.Error(), "exceeds") {
+			t.Fatalf("unexpected error for oversized zlib: %v", err)
+		}
+	})
+}
+
+func TestImportRejectsTrailingNBTData(t *testing.T) {
+	validRoot := encodeTestMCStructure(t, 1, 1, 1, []testPaletteEntry{{Name: "minecraft:stone"}},
+		map[[3]int32]int32{{0, 0, 0}: 0}, false)
+	withGarbage := append(append([]byte{}, validRoot...), 0xde, 0xad, 0xbe)
+	if _, err := Parse(withGarbage); err == nil {
+		t.Fatal("root NBT with trailing garbage was accepted")
+	} else if !strings.Contains(err.Error(), "trailing NBT data") {
+		t.Fatalf("unexpected error for trailing root bytes: %v", err)
+	}
+
+	body := map[string]any{
+		"block_indices": [][1]int32{{0}},
+		"palette": map[string]any{
+			"default": map[string]any{
+				"block_palette": []testPaletteEntry{{Name: "minecraft:stone"}},
+			},
+		},
+	}
+	var zbuf bytes.Buffer
+	zw := zlib.NewWriter(&zbuf)
+	if _, err := zw.Write(append(encodeImport(t, body), 0x01, 0x02)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zdata := zbuf.Bytes()
+	arr := reflect.New(reflect.ArrayOf(len(zdata), reflect.TypeFor[byte]())).Elem()
+	reflect.Copy(arr, reflect.ValueOf(zdata))
+	doc := map[string]any{
+		"format_version": int32(2),
+		"compression":    int32(1),
+		"size":           []int32{1, 1, 1},
+		"structure":      arr.Interface(),
+	}
+	if _, err := Parse(encodeImport(t, doc)); err == nil {
+		t.Fatal("zlib inner NBT with trailing garbage was accepted")
+	} else if !strings.Contains(err.Error(), "trailing NBT data") {
+		t.Fatalf("unexpected error for trailing zlib body bytes: %v", err)
 	}
 }

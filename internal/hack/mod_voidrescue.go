@@ -97,6 +97,10 @@ func (m *VoidRescue) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 		m.manual = false
 		return ctx.Say("VoidRescue: " + err.Error())
 	}
+	if !m.Enabled() { // the manager holds its lock while a command runs: switch on directly
+		m.warnedNoKit = false
+		m.setEnabled(true)
+	}
 	return nil
 }
 

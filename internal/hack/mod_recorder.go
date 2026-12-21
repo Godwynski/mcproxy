@@ -4,8 +4,11 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
@@ -86,12 +89,12 @@ func (m *Recorder) OnEnable(ctx Ctx, _ *World) error {
 	if m.dir == "" {
 		return fmt.Errorf("recorder: no config directory")
 	}
-	if err := os.MkdirAll(m.dir, 0o755); err != nil {
+	if err := os.MkdirAll(m.dir, 0o700); err != nil {
 		return err
 	}
 	m.start = m.now()
 	m.path = filepath.Join(m.dir, m.start.Format("2006-01-02_150405")+".jsonl")
-	f, err := os.OpenFile(m.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(m.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		m.path = ""
 		return err
@@ -134,6 +137,11 @@ func recorderWrite(f *os.File, in <-chan []byte, done chan<- struct{}, maxBytes 
 	defer f.Close()
 	w := bufio.NewWriterSize(f, 64<<10)
 	defer w.Flush()
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("recovered panic", "goroutine", "recorder.write", "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
 	written := 0
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -344,7 +352,7 @@ func recTransaction(w *World, p *packet.InventoryTransaction) map[string]any {
 func recRequest(r protocol.ItemStackRequest) map[string]any {
 	acts := make([]string, len(r.Actions))
 	for i, a := range r.Actions {
-		acts[i] = fmt.Sprintf("%T", a)[len("*protocol."):]
+		acts[i] = strings.TrimPrefix(fmt.Sprintf("%T", a), "*protocol.")
 	}
 	return map[string]any{"id": r.RequestID, "actions": acts}
 }

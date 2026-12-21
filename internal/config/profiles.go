@@ -1,16 +1,17 @@
 package config
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
-	"os"
 	"strings"
 	"sync"
 
 	"mcproxy/internal/fsutil"
 )
+
+const currentProfileVersion = 1
 
 var (
 	ErrInvalidTargetID = errors.New("invalid target ID")
@@ -33,7 +34,7 @@ type WorldProfile struct {
 	Favorites        []string        `json:"favorites,omitempty"`
 }
 
-// XrayStyleOrDefault returns the saved X-ray visual style, defaulting to "both".
+// XrayStyleOrDefault returns the saved X-ray visual style, defaulting to "outline".
 func (p WorldProfile) XrayStyleOrDefault() string {
 	return "outline" // glass X-ray was removed; frames are the only style
 }
@@ -136,16 +137,22 @@ func OpenProfileStore(path string) (*ProfileStore, error) {
 	if path == "" {
 		return s, nil
 	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
-	}
+	var doc profileFile
+	loaded, err := fsutil.ReadJSON(path, &doc)
 	if err != nil {
 		return nil, fmt.Errorf("read profiles: %w", err)
 	}
-	var doc profileFile
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, fmt.Errorf("parse profiles: %w", err)
+	if !loaded {
+		return s, nil
+	}
+	switch {
+	case doc.Version == 0 || doc.Version == currentProfileVersion:
+		// v0 (unversioned) and v1 load normally; legacy X-ray styles migrate below.
+	case doc.Version > currentProfileVersion:
+		slog.Warn("profiles file uses newer unsupported schema version", "path", path, "version", doc.Version, "supported", currentProfileVersion)
+		return nil, fmt.Errorf("unsupported profiles version %d (max supported %d)", doc.Version, currentProfileVersion)
+	default:
+		return nil, fmt.Errorf("invalid profiles version %d", doc.Version)
 	}
 	for targetID, prof := range doc.Profiles {
 		if err := validateTargetID(targetID); err != nil {
@@ -153,6 +160,9 @@ func OpenProfileStore(path string) (*ProfileStore, error) {
 		}
 		if err := validateProfile(&prof); err != nil {
 			return nil, fmt.Errorf("profile %q: %w", targetID, err)
+		}
+		if prof.XrayStyle == "both" || prof.XrayStyle == "glass" {
+			prof.XrayStyle = "outline"
 		}
 		s.profiles[targetID] = prof.clone()
 	}
@@ -243,5 +253,5 @@ func (s *ProfileStore) persistLocked() error {
 	if s.path == "" {
 		return nil
 	}
-	return fsutil.WriteJSONAtomic(s.path, profileFile{Version: 1, Profiles: s.profiles}, 0o600)
+	return fsutil.WriteJSONAtomic(s.path, profileFile{Version: currentProfileVersion, Profiles: s.profiles}, 0o600)
 }

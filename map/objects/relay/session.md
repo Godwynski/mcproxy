@@ -3,7 +3,7 @@ type: object
 cluster: relay
 universe: live
 status: verified
-verified_date: 2026-12-15
+verified_date: 2026-12-21
 entity: internal/proxy/session.go
 description: Per-player bidirectional packet relay, dot-command router, X-ray filter, and hack.Manager host
 ---
@@ -18,16 +18,16 @@ Two goroutines (`clientToServer` and `serverToClient`) pump packets independentl
 
 ## Shape
 
-- Bidirectional loops: `clientToServer` (handles `ModalFormResponse`, `SubChunkRequest` cache replay, dot-commands, sneak double-tap, `restoreClickedBlock`, `hacks.HandleClient`) and `serverToClient` (feeds `nav`, `entities`, `worldMap`, `chunks`, `hacks.HandleServer`, X-ray outlines/beacons).
+- Bidirectional loops: `clientToServer` (handles `ResourcePackClientResponse`, `ServerBoundLoadingScreen`, `ModalFormResponse`, `SubChunkRequest` cache replay, `CommandRequest` version tracking, dot-commands, sneak double-tap, `hacks.HandleClient`) and `serverToClient` (feeds `nav`, `entities`, `worldMap`, `chunks`, `hacks.HandleServer`, X-ray outlines/beacons; `xrayStyle` is always `xray.StyleOutline`).
 - Dot-command router: `.xray`, `.mods`, `.panic`, `.hud`, `.daylight`, `.weather`, `.nightvision`, `.coords`, `.profile`, `.pos`, `.ping`, `.death`, `.wp`, `.cut` (incl. `.cut idle [1-60]`: abort upstream N s after the last ItemStackRequest), `.dropcut`, `.help`, plus delegation to `hack.Manager` commands and alias expansion.
 - Access gate: `privateAllowed` / `privateReason` disables private modules and falls back to plain passthrough on target/identity mismatch.
 
-Citations: `internal/proxy/session.go:25-87`, `internal/proxy/session.go:102-112`, `internal/proxy/session.go:114-163`, `internal/proxy/session.go:234-332`, `internal/proxy/session.go:423-496`.
+Citations: `internal/proxy/session.go:25-88`, `internal/proxy/session.go:100-110`, `internal/proxy/session.go:115-164`, `internal/proxy/session.go:235-333`, `internal/proxy/session.go:424-497`.
 
 ## Connected to
 
 - **owns:** [../modules/hack-manager.md](../modules/hack-manager.md), [../world-view/xray.md](../world-view/xray.md) (`ChunkCache`, `Filter`, `OutlineTracker`, `Visuals`), [../world-view/worldmap.md](../world-view/worldmap.md), [../world-view/navigation.md](../world-view/navigation.md) (`Tracker`, `EntityIndex`, `beaconTracker`)
-- **owned-by:** [proxy.md](proxy.md) (`p.handle` at `internal/proxy/relay.go:620`)
+- **owned-by:** [proxy.md](proxy.md) (`p.handle` at `internal/proxy/relay.go:646`)
 - **joins:** [../surfaces/module-catalog.md](../surfaces/module-catalog.md), [../modules/input-automation.md](../modules/input-automation.md) (`macro_bridge.go`, `keybinds.go`), [../world-view/social.md](../world-view/social.md) (`social.go`)
 - **looks-like-but-is-not:** [../modules/hack-world.md](../modules/hack-world.md) (`hack.World` is the game state mirror inside `hack.Manager`, not the packet relay)
 

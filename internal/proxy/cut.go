@@ -209,18 +209,26 @@ func (s *session) maybeTriggerCut(pk packet.Packet) error {
 	return s.executeCutLocked(trigger, delay, start)
 }
 
-// disarmIdleCutLocked turns idle mode off; pending idle timers see the new generation and do nothing.
+// disarmIdleCutLocked turns idle mode off and stops any pending idle timer.
 func (s *session) disarmIdleCutLocked() {
 	s.cutIdle = 0
 	s.cutIdleGen++
+	if s.cutIdleTimer != nil {
+		s.cutIdleTimer.Stop()
+		s.cutIdleTimer = nil
+	}
 }
 
 // restartIdleCutLocked restarts the idle countdown after an item move. Caller holds s.mu.
 func (s *session) restartIdleCutLocked() {
 	s.cutIdleGen++
+	if s.cutIdleTimer != nil {
+		s.cutIdleTimer.Stop()
+		s.cutIdleTimer = nil
+	}
 	gen, idle := s.cutIdleGen, s.cutIdle
 	start := time.Now()
-	time.AfterFunc(idle, func() {
+	s.cutIdleTimer = time.AfterFunc(idle, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.cutIdle == 0 || s.cutIdleGen != gen || s.cutTriggered {

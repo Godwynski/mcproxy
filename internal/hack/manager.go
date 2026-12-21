@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"mcproxy/internal/fsutil"
+	"mcproxy/internal/supervise"
 
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
@@ -88,6 +89,10 @@ type Manager struct {
 	stop     chan struct{}
 	stopped  bool
 	errs     map[string]time.Time // throttles repeated module error messages
+
+	saveSeq    uint64     // guarded by mu: monotonic sequence for settings snapshots
+	saveMu     sync.Mutex // serializes disk writes outside mu
+	writtenSeq uint64     // guarded by saveMu: highest saveSeq written to disk
 
 	tickGID  atomic.Uint64 // goroutine ID currently inside tickOnce (0 when not ticking)
 	queueMu  sync.Mutex
@@ -164,23 +169,27 @@ func (m *Manager) Start() {
 // stops ticking. Enabled state is saved first so it comes back next join.
 func (m *Manager) Stop() {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.stopped {
+		m.mu.Unlock()
 		return
 	}
-	m.saveLocked()
+	path, seq, f, save := m.prepareSaveLocked()
 	m.stopped = true // after this nothing may save: the session's modules are all forced off
 	close(m.stop)
 	for _, mod := range m.modules {
 		if mod.Enabled() {
-			_ = mod.OnDisable(m.ctx, m.world)
+			_ = safeCall(func() error { return mod.OnDisable(m.ctx, m.world) })
 			mod.setEnabled(false)
 		}
 		if c, ok := mod.(interface{ sessionClose() }); ok {
-			c.sessionClose()
+			_ = safeCall(func() error { c.sessionClose(); return nil })
 		} else if f, ok := mod.(interface{ Flush() error }); ok {
-			_ = f.Flush()
+			_ = safeCall(f.Flush)
 		}
+	}
+	m.mu.Unlock()
+	if save {
+		m.writeSave(path, seq, f)
 	}
 }
 
@@ -198,7 +207,6 @@ func (m *Manager) Panic() {
 		return
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	for _, mod := range m.modules {
 		if mod.Enabled() {
 			m.setEnabledLocked(mod, false, false)
@@ -207,7 +215,11 @@ func (m *Manager) Panic() {
 			mm.engine.StopAll()
 		}
 	}
-	m.saveLocked()
+	path, seq, f, save := m.prepareSaveLocked()
+	m.mu.Unlock()
+	if save {
+		m.writeSave(path, seq, f)
+	}
 }
 
 func curGoroutineID() uint64 {
@@ -256,26 +268,44 @@ func (m *Manager) tickOnce() {
 		return
 	}
 	m.tickGID.Store(curGoroutineID())
-	m.world.Inv.Tick()
-	for _, mod := range m.modules {
-		if mod.Enabled() {
-			m.report(mod, safeCall(func() error { return mod.OnTick(m.ctx, m.world) }))
+	func() {
+		defer func() {
+			m.tickGID.Store(0)
+			m.mu.Unlock()
+		}()
+		if err := safeCall(func() error { m.world.Inv.Tick(); return nil }); err != nil {
+			slog.Error("inventory tick panic", "err", err)
 		}
-	}
-	m.tickGID.Store(0)
-	m.mu.Unlock()
+		for _, mod := range m.modules {
+			if mod.Enabled() {
+				m.report(mod, safeCall(func() error { return mod.OnTick(m.ctx, m.world) }))
+			}
+		}
+	}()
 	m.drainPostTick()
 }
 
 func (m *Manager) tickLoop() {
-	t := time.NewTicker(TickInterval)
-	defer t.Stop()
 	for {
+		err := supervise.Run(slog.Default(), "hack.tickLoop", func() error {
+			t := time.NewTicker(TickInterval)
+			defer t.Stop()
+			for {
+				select {
+				case <-m.stop:
+					return nil
+				case <-t.C:
+					m.tickOnce()
+				}
+			}
+		})
+		if err == nil {
+			return
+		}
 		select {
 		case <-m.stop:
 			return
-		case <-t.C:
-			m.tickOnce()
+		case <-time.After(TickInterval):
 		}
 	}
 }
@@ -310,8 +340,8 @@ func (m *Manager) HandleClient(pk packet.Packet) (packet.Packet, bool) {
 	if m.world.isOwnEquipEcho(pk) {
 		return nil, true
 	}
-	m.world.Inv.ObserveClient(pk)
-	m.world.ObserveClient(pk)
+	_ = safeCall(func() error { m.world.Inv.ObserveClient(pk); return nil })
+	_ = safeCall(func() error { m.world.ObserveClient(pk); return nil })
 	for _, mod := range m.modules {
 		if !mod.Enabled() {
 			if obs, ok := mod.(passiveClientObserver); ok {
@@ -354,10 +384,11 @@ type passiveServerObserver interface {
 func (m *Manager) HandleServer(pk packet.Packet) (packet.Packet, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.world.Inv.ObserveServer(m.ctx, pk) {
+	var dropInv bool
+	if err := safeCall(func() error { dropInv = m.world.Inv.ObserveServer(m.ctx, pk); return nil }); err == nil && dropInv {
 		return nil, true
 	}
-	m.world.ObserveServer(pk)
+	_ = safeCall(func() error { m.world.ObserveServer(pk); return nil })
 	for _, mod := range m.modules {
 		if !mod.Enabled() {
 			if obs, ok := mod.(passiveServerObserver); ok {
@@ -391,16 +422,21 @@ func (m *Manager) SetEnabled(id string, on bool) error {
 		return nil
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.stopped {
+		m.mu.Unlock()
 		return errStopped
 	}
 	mod, ok := m.Module(id)
 	if !ok {
+		m.mu.Unlock()
 		return fmt.Errorf("unknown module %q", id)
 	}
 	m.setEnabledLocked(mod, on, true)
-	m.saveLocked()
+	path, seq, f, save := m.prepareSaveLocked()
+	m.mu.Unlock()
+	if save {
+		m.writeSave(path, seq, f)
+	}
 	return nil
 }
 
@@ -411,16 +447,21 @@ func (m *Manager) Toggle(id string) error {
 		return nil
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.stopped {
+		m.mu.Unlock()
 		return errStopped
 	}
 	mod, ok := m.Module(id)
 	if !ok {
+		m.mu.Unlock()
 		return fmt.Errorf("unknown module %q", id)
 	}
 	m.setEnabledLocked(mod, !mod.Enabled(), true)
-	m.saveLocked()
+	path, seq, f, save := m.prepareSaveLocked()
+	m.mu.Unlock()
+	if save {
+		m.writeSave(path, seq, f)
+	}
 	return nil
 }
 
@@ -461,23 +502,30 @@ func (m *Manager) Set(id, setting, value string) error {
 		return nil
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.stopped {
+		m.mu.Unlock()
 		return errStopped
 	}
 	mod, ok := m.Module(id)
 	if !ok {
+		m.mu.Unlock()
 		return fmt.Errorf("unknown module %q", id)
 	}
 	for _, s := range mod.Settings() {
 		if strings.EqualFold(s.ID(), setting) {
 			if err := s.Set(value); err != nil {
+				m.mu.Unlock()
 				return err
 			}
-			m.saveLocked()
+			path, seq, f, save := m.prepareSaveLocked()
+			m.mu.Unlock()
+			if save {
+				m.writeSave(path, seq, f)
+			}
 			return nil
 		}
 	}
+	m.mu.Unlock()
 	return fmt.Errorf("%s has no setting %q", mod.Name(), setting)
 }
 
@@ -508,17 +556,39 @@ func (m *Manager) load() []string {
 	return applySaved(m.modules, f)
 }
 
-func (m *Manager) saveLocked() {
+func (m *Manager) prepareSaveLocked() (string, uint64, savedFile, bool) {
 	if m.path == "" || m.stopped || m.keepFile {
+		return "", 0, savedFile{}, false
+	}
+	m.saveSeq++
+	return m.path, m.saveSeq, snapshotModules(m.modules), true
+}
+
+func (m *Manager) writeSave(path string, seq uint64, f savedFile) {
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
+	if seq <= m.writtenSeq {
 		return
 	}
-	f := snapshotModules(m.modules)
 	hacksFileMu.Lock()
-	err := fsutil.WriteJSONAtomic(m.path, f, 0o600)
+	err := fsutil.WriteJSONAtomic(path, f, 0o600)
 	hacksFileMu.Unlock()
 	if err != nil {
-		slog.Warn("module settings save failed", "path", m.path, "err", err)
+		slog.Warn("module settings save failed", "path", path, "err", err)
+		return
 	}
+	m.writtenSeq = seq
+}
+
+// saveLocked snapshots under m.mu, releases m.mu for disk I/O, then re-acquires m.mu.
+func (m *Manager) saveLocked() {
+	path, seq, f, ok := m.prepareSaveLocked()
+	if !ok {
+		return
+	}
+	m.mu.Unlock()
+	m.writeSave(path, seq, f)
+	m.mu.Lock()
 }
 
 // ---- chat commands ----
@@ -574,7 +644,7 @@ func (m *Manager) Command(line string) (handled bool, err error) {
 	}
 	if c := m.commander(cmd); c != nil {
 		m.mu.Lock()
-		err := c.HandleCommand(m.ctx, m.world, cmd, args)
+		err := safeCall(func() error { return c.HandleCommand(m.ctx, m.world, cmd, args) })
 		m.mu.Unlock()
 		if err != nil {
 			return true, m.ctx.Say(err.Error())
@@ -749,12 +819,15 @@ func (m *Manager) HandleForm(p *packet.ModalFormResponse) error {
 		if reason == packet.ModalFormCancelReasonUserBusy && retries > 0 && reopen != nil {
 			// Bedrock reports busy while chat is still closing; try again shortly.
 			time.AfterFunc(500*time.Millisecond, func() {
-				m.mu.Lock()
-				same := m.formID == id && !m.stopped
-				m.mu.Unlock()
-				if same {
-					_ = reopen(retries - 1)
-				}
+				_ = supervise.Run(slog.Default(), "hack.formReopen", func() error {
+					m.mu.Lock()
+					same := m.formID == id && !m.stopped
+					m.mu.Unlock()
+					if same {
+						_ = reopen(retries - 1)
+					}
+					return nil
+				})
 			})
 		}
 		return nil
@@ -766,7 +839,7 @@ func (m *Manager) HandleForm(p *packet.ModalFormResponse) error {
 	if strings.TrimSpace(string(raw)) == "null" {
 		return nil
 	}
-	return handler(raw)
+	return safeCall(func() error { return handler(raw) })
 }
 
 func (m *Manager) sendForm(form any, handler func(raw []byte) error, reopen func(int) error, retries int) error {
@@ -938,7 +1011,10 @@ func (m *Manager) applyModuleForm(mod Module, raw []byte) error {
 	}
 	on, _ := vals[1].(bool)
 	m.setEnabledLocked(mod, on, true)
-	m.saveLocked()
+	path, seq, f, save := m.prepareSaveLocked()
 	m.mu.Unlock()
+	if save {
+		m.writeSave(path, seq, f)
+	}
 	return errors.Join(errs...)
 }

@@ -245,7 +245,7 @@ func TestAreaMineKillsWaterSourceHoldsPlugWhileWetThenMinesBackOut(t *testing.T)
 	// Simulate placing cobble on source (2,64,0); while neighbor (3,64,0) is still water, hold plug intact.
 	pos1 := protocol.BlockPos{2, 64, 0}
 	mpos1 := miner.Pos{X: 2, Y: 64, Z: 0}
-	m.area.fill.inFlight[pos1] = boreInFlight{sentTick: 1, slot: 1, wasLava: true}
+	m.area.fill.places.send(pos1, 1, 1, borePlaceMeta{wasLava: true})
 	blocks[pos1] = "minecraft:cobblestone"
 	m.areaReapFillInFlight(w, 2)
 

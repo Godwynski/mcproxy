@@ -112,7 +112,7 @@ func (m *AutoTunnel) startHome(ctx Ctx, w *World) error {
 	if m.Enabled() && m.state != tunnelStateHalted {
 		return ctx.Say("AutoTunnel: stop the current run first (.autotunnel stop).")
 	}
-	if c := m.movementConflict(); c != "" {
+	if c := m.movementConflict(w); c != "" {
 		return ctx.Say("AutoTunnel: stop " + c + " first.")
 	}
 	if w == nil || w.Self.Dead {

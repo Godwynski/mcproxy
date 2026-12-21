@@ -323,3 +323,23 @@ func TestHealthAnswersQuicklyWhileTheDeviceCheckIsSlow(t *testing.T) {
 		t.Fatalf("recovery not reported: %+v", got)
 	}
 }
+
+func TestConnectionDoctorUsesLocalProxyLabelAndSurfacesMissingADB(t *testing.T) {
+	missingMsg := errADBMissing.Error()
+	checks := connectionChecks(BridgeHealth{Status: "offline", Detail: missingMsg}, "idle", true, false)
+	byID := map[string]ConnectionCheck{}
+	for _, c := range checks {
+		byID[c.ID] = c
+	}
+	if byID["proxy"].Label != "Local proxy" {
+		t.Errorf("proxy label = %q, want Local proxy", byID["proxy"].Label)
+	}
+	if byID["adb"].State != "problem" || byID["adb"].Detail != missingMsg {
+		t.Errorf("adb check = %+v, want problem with missing-adb message", byID["adb"])
+	}
+	for _, id := range []string{"tcp", "udp"} {
+		if byID[id].Detail != "Checked once adb is installed and the MuMu device responds." {
+			t.Errorf("%s detail = %q, want adb-install blocker wording", id, byID[id].Detail)
+		}
+	}
+}

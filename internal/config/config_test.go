@@ -375,14 +375,69 @@ func TestHotReloadUnchangedFileFiresNothing(t *testing.T) {
 }
 
 func TestLoadRemoteTransport(t *testing.T) {
-	c, err := Load(write(t, `{"remote_addr":"127.0.0.1:19132","remote_transport":"nethernet","listen_transport":"nethernet","listen_addr":"127.0.0.1:19135"}`))
+	c, err := Load(write(t, `{"remote_addr":"127.0.0.1:19132","remote_transport":"  NetherNet  ","listen_transport":"nethernet","listen_addr":"127.0.0.1:19135"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.RemoteTransport != "nethernet" || c.ListenTransport != "nethernet" {
 		t.Fatalf("remote/listen transport = %q/%q", c.RemoteTransport, c.ListenTransport)
 	}
+	cRak, err := Load(write(t, `{"remote_addr":"127.0.0.1:19132","remote_transport":"RakNet"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cRak.RemoteTransport != "raknet" {
+		t.Fatalf("normalized remote_transport = %q, want raknet", cRak.RemoteTransport)
+	}
+	if list := c.TargetList(); len(list) != 1 || list[0].RemoteTransport != "nethernet" {
+		t.Fatalf("legacy TargetList RemoteTransport = %+v, want nethernet", list)
+	}
 	if _, err := Load(write(t, `{"remote_addr":"a:1","remote_transport":"quic"}`)); err == nil || !strings.Contains(err.Error(), "remote_transport") {
 		t.Fatalf("bad remote_transport accepted: %v", err)
+	}
+}
+
+func TestPerTargetRemoteTransport(t *testing.T) {
+	raw := `{
+		"listen_addr": "127.0.0.1:19135",
+		"listen_transport": "nethernet",
+		"remote_transport": "RakNet",
+		"targets": [
+			{"name": "nn", "remote_addr": "127.0.0.1:19132", "remote_transport": "  NetherNet "},
+			{"name": "fallback", "remote_addr": "play.example.net:19132"}
+		]
+	}`
+	c, err := Load(write(t, raw))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if c.Targets[0].RemoteTransport != "nethernet" {
+		t.Fatalf("targets[0].RemoteTransport = %q, want nethernet", c.Targets[0].RemoteTransport)
+	}
+	selNN, _, err := c.SelectTarget("nn")
+	if err != nil || selNN.RemoteTransport != "nethernet" {
+		t.Fatalf("SelectTarget(nn) = %q, err=%v; want nethernet", selNN.RemoteTransport, err)
+	}
+	selFB, _, err := c.SelectTarget("fallback")
+	if err != nil || selFB.RemoteTransport != "raknet" {
+		t.Fatalf("SelectTarget(fallback) = %q, err=%v; want raknet", selFB.RemoteTransport, err)
+	}
+	// Invalid per-target remote_transport rejected.
+	bad := `{"targets":[{"name":"bad","remote_addr":"a:1","remote_transport":"udp"}]}`
+	if _, err := Load(write(t, bad)); err == nil || !strings.Contains(err.Error(), "targets[0].remote_transport") {
+		t.Fatalf("expected targets[0].remote_transport error, got %v", err)
+	}
+}
+
+func TestDiffRemoteTransportNeedsRestart(t *testing.T) {
+	prev := Config{ListenAddr: "127.0.0.1:19132", ListenTransport: "raknet", RemoteAddr: "a:1", RemoteTransport: "raknet"}
+	next := prev
+	next.RemoteTransport = "nethernet"
+	applied, needsRestart := Diff(prev, next)
+	if len(applied) != 0 {
+		t.Fatalf("applied = %v, want empty", applied)
+	}
+	if !reflect.DeepEqual(needsRestart, []string{"remote_transport"}) {
+		t.Fatalf("needsRestart = %v, want [remote_transport]", needsRestart)
 	}
 }

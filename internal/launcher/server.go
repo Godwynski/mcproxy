@@ -240,6 +240,12 @@ func New(addr string, gamePort int, directory realmDirectory, device device, run
 			fail(w, http.StatusForbidden, "Open the launcher from its local address.")
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			if sfs := r.Header.Get("Sec-Fetch-Site"); sfs != "" && sfs != "same-origin" && sfs != "none" {
+				fail(w, http.StatusForbidden, "Open the launcher from its local address.")
+				return
+			}
+		}
 		if isMutation {
 			mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 			expected := "application/json"
@@ -331,7 +337,7 @@ func (h *handler) status(w http.ResponseWriter, r *http.Request) {
 		Address:        net.JoinHostPort("127.0.0.1", strconv.Itoa(h.port)),
 		ActiveTargetID: targetID,
 		ActiveSessions: sessions,
-		Bridge:         h.bridgeHealth(r.Context()),
+		Bridge:         h.bridgeHealthSoon(r.Context()),
 		MenuCommand:    ".mods",
 		PanicCommand:   ".panic",
 		AddonMenuCmd:   "/example:menu",
@@ -505,6 +511,10 @@ func (h *handler) listRealms(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) listWorlds(w http.ResponseWriter, r *http.Request) {
+	if h.device == nil {
+		fail(w, http.StatusServiceUnavailable, "No MuMu device configured.")
+		return
+	}
 	worlds, err := h.device.Worlds(r.Context())
 	if err != nil {
 		fail(w, http.StatusServiceUnavailable, err.Error())
@@ -520,6 +530,10 @@ func (h *handler) playRealm(w http.ResponseWriter, r *http.Request) {
 	var input struct{ ID int }
 	if !decode(w, r, &input) || input.ID <= 0 {
 		fail(w, http.StatusBadRequest, "Choose a Realm from the list.")
+		return
+	}
+	if h.device == nil {
+		fail(w, http.StatusServiceUnavailable, "No MuMu device configured.")
 		return
 	}
 	h.launch.Lock()
@@ -554,6 +568,10 @@ func (h *handler) playWorld(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "Choose a local world from the list.")
 		return
 	}
+	if h.device == nil {
+		fail(w, http.StatusServiceUnavailable, "No MuMu device configured.")
+		return
+	}
 	h.launch.Lock()
 	defer h.launch.Unlock()
 	worlds, err := h.device.Worlds(r.Context())
@@ -581,6 +599,9 @@ func (h *handler) openMinecraft(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) openLink(ctx context.Context, link string) error {
+	if h.device == nil {
+		return errors.New("No MuMu device configured.")
+	}
 	hasSession := h.runtime != nil && h.runtime.ActiveSessions() > 0
 	if !hasSession && strings.HasPrefix(link, "minecraft://connect") {
 		if co, ok := h.device.(coldOpener); ok {
@@ -611,12 +632,14 @@ func (h *handler) requestShutdown(w http.ResponseWriter, r *http.Request) {
 	go h.shutdownOnce.Do(h.onShutdown)
 }
 
+const maxJSONBodyBytes = 64 * 1024
+
 func decode(w http.ResponseWriter, r *http.Request, input any) bool {
 	content, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if content != "application/json" {
 		return false
 	}
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBodyBytes))
 	d.DisallowUnknownFields()
 	return d.Decode(input) == nil && errors.Is(d.Decode(new(any)), io.EOF)
 }

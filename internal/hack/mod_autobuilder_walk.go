@@ -2,6 +2,7 @@ package hack
 
 import (
 	"fmt"
+	"log/slog"
 	"math"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"mcproxy/internal/mcstructure"
 	"mcproxy/internal/miner"
+	"mcproxy/internal/supervise"
 
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
@@ -51,20 +53,23 @@ func (n *builderNavigator) hold(keys string) {
 	n.mu.Unlock()
 	go func() {
 		defer close(done)
-		n.io.Lock()
-		defer n.io.Unlock()
-		n.mu.Lock()
-		latest := seq == n.seq
-		n.mu.Unlock()
-		if latest {
-			err := n.walker.HoldForwardWith(WalkRequest{On: keys != "", Mode: "keys", Keys: keys})
-			if err != nil {
-				select {
-				case n.errors <- err:
-				default:
+		_ = supervise.Run(slog.Default(), "autobuilder.walk", func() error {
+			n.io.Lock()
+			defer n.io.Unlock()
+			n.mu.Lock()
+			latest := seq == n.seq
+			n.mu.Unlock()
+			if latest {
+				err := n.walker.HoldForwardWith(WalkRequest{On: keys != "", Mode: "keys", Keys: keys})
+				if err != nil {
+					select {
+					case n.errors <- err:
+					default:
+					}
 				}
 			}
-		}
+			return nil
+		})
 	}()
 }
 
@@ -92,11 +97,11 @@ func (b *AutoBuilder) sessionClose() {
 }
 
 func (b *AutoBuilder) movementOwned(w *World) bool {
-	if w.Self.MinerActive() || w.Self.AutoTunnelActive() {
+	if w.Self.Moving() || w.Self.MinerActive() || w.Self.AutoTunnelActive() {
 		return true
 	}
 	if b.mgr != nil {
-		for _, id := range []string{"autowalk", "packetmove", "freecam", "fly"} {
+		for _, id := range []string{"autowalk", "freecam", "fly"} {
 			if mod := b.mgr.byID[id]; mod != nil && mod.Enabled() {
 				return true
 			}

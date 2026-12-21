@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"testing"
 
 	"mcproxy/internal/launcher"
@@ -32,4 +33,30 @@ func TestWireMuMuDeviceSetsWalkerWithoutLauncher(t *testing.T) {
 			t.Fatalf("serial %q: p2.Walker() = %v, want nil", empty, p2.Walker())
 		}
 	}
+}
+
+func TestListenControlBindsSynchronously(t *testing.T) {
+	if ln, err := listenControl("0.0.0.0:0"); err == nil {
+		_ = ln.Close()
+		t.Fatal("expected non-loopback control address to be rejected")
+	}
+
+	ln, err := listenControl("127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listenControl on free port failed: %v", err)
+	}
+	defer ln.Close()
+
+	// Binding the same address again must fail synchronously.
+	if dup, err := listenControl(ln.Addr().String()); err == nil {
+		_ = dup.Close()
+		t.Fatalf("expected second bind on %s to fail synchronously", ln.Addr())
+	}
+
+	// Returned listener must already be bound and accepting connections.
+	conn, err := net.Dial("tcp4", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("dial bound control listener failed: %v", err)
+	}
+	_ = conn.Close()
 }

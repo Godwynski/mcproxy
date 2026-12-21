@@ -25,8 +25,13 @@ export function makeDom() {
     contains(n) { for (let x = n; x; x = x.parent) if (x === this) return true; return false; }
     matches(sel) { return sel === ":hover" && this.hovered; }
     all() { return this.children.flatMap((c) => (c.all ? [c, ...c.all()] : [])); }
-    // ".class" or ".class[data-id="x"]", anywhere below.
+    // ".class", ".class[data-id="x"]", or "[data-attr="val"]", anywhere below.
     querySelector(sel) {
+      const attrMatch = /^\[data-([\w-]+)="(.*)"\]$/.exec(sel);
+      if (attrMatch) {
+        const key = attrMatch[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        return this.all().find((n) => n.dataset[key] === attrMatch[2]) || null;
+      }
       const [, cls, id] = /^\.([\w-]+)(?:\[data-id="(.*)"\])?$/.exec(sel) || [];
       return this.all().find((n) => n.classList.contains(cls) && (id === undefined || n.dataset.id === id)) || null;
     }

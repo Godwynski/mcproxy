@@ -52,7 +52,7 @@ func (b *AutoBuilder) tryTuneState(w *World, p *packet.PlayerAuthInput) bool {
 	return b.eachNearby(p.Position, func(pos mcstructure.Pos) bool {
 		i, exists := b.blueprint.ByPos[pos]
 		if !exists || b.skipCells[pos] || b.attempts[pos] >= b.maxAttempts.Value ||
-			p.Tick < b.backoff[pos] || (!b.job.Config.Replace && !b.tuneOwned[pos]) {
+			b.places.skipped(pos, p.Tick) || (!b.job.Config.Replace && !b.tuneOwned[pos]) {
 			return false
 		}
 		block := b.blueprint.Blocks[i]
@@ -68,7 +68,7 @@ func (b *AutoBuilder) tryTuneState(w *World, p *packet.PlayerAuthInput) bool {
 			mgl32.Vec3(plan.Clicked), slot, w.Inventory[slot]) {
 			return false
 		}
-		b.inFlight[pos] = builderInFlight{sentTick: p.Tick, block: block, adjusting: true}
+		b.places.send(pos, p.Tick, slot, builderPlaceMeta{block: block, adjusting: true})
 		b.attempts[pos]++
 		b.activity = "Adjusting the state of " + block.Name
 		return true

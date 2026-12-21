@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +20,8 @@ import (
 )
 
 const guestRelay = "/data/local/tmp/mumu-relay"
+
+var errADBMissing = errors.New("adb not found in PATH. Install Android Platform-Tools and add adb to PATH, then try again.")
 
 // BridgeHealth summarizes the MuMu ADB, TCP signaling reverse, and UDP gameplay relay state.
 type BridgeHealth struct {
@@ -33,6 +37,9 @@ type MuMu struct {
 	Serial    string
 	RelayPath string
 	run       func(context.Context, ...string) ([]byte, error)
+	lookPath  func(string) (string, error)
+	exePath   func() (string, error)
+	stat      func(string) (os.FileInfo, error)
 
 	serialMu     sync.RWMutex
 	activeSerial string
@@ -77,9 +84,35 @@ func (m *MuMu) setActiveSerial(serial string) {
 	m.serialMu.Unlock()
 }
 
+// Close terminates the persistent ADB key shell subprocess if one is running.
+func (m *MuMu) Close() error {
+	if m == nil {
+		return nil
+	}
+	m.keys.close()
+	return nil
+}
+
+func (m *MuMu) checkADB() error {
+	look := m.lookPath
+	if look == nil {
+		if m.run != nil {
+			return nil // injected runner without injected lookPath: skip host PATH check
+		}
+		look = exec.LookPath
+	}
+	if _, err := look("adb"); err != nil {
+		return errADBMissing
+	}
+	return nil
+}
+
 func (m *MuMu) call(ctx context.Context, args ...string) ([]byte, error) {
 	if m.run != nil {
 		return m.run(ctx, args...)
+	}
+	if err := m.checkADB(); err != nil {
+		return nil, err
 	}
 	return exec.CommandContext(ctx, "adb", args...).Output()
 }
@@ -89,6 +122,9 @@ func (m *MuMu) adb(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 func (m *MuMu) connect(ctx context.Context) error {
+	if err := m.checkADB(); err != nil {
+		return err
+	}
 	ready := func(serial string) bool {
 		if serial == "" {
 			return false
@@ -243,10 +279,17 @@ func (m *MuMu) repairBridge(ctx context.Context, port int) error {
 	case current == want:
 		return nil
 	case current != "":
-		return fmt.Errorf("MuMu is running a relay with different settings. Restart the MuMu bridge for port %d.", port)
+		if _, err := m.adb(ctx, "shell", "-T", "kill $(pidof mumu-relay) 2>/dev/null || true; sleep 0.2"); err != nil {
+			return fmt.Errorf("Could not stop the stale MuMu gameplay relay for port %d.", port)
+		}
 	}
-	if _, err := m.adb(ctx, "push", m.RelayPath, guestRelay); err != nil {
-		return errors.New("Could not install the MuMu gameplay relay. Check that the mumu-relay binary is present.")
+	abiOut, _ := m.adb(ctx, "shell", "getprop", "ro.product.cpu.abi")
+	relayPath, err := m.resolveRelayPath(strings.TrimSpace(string(abiOut)))
+	if err != nil {
+		return err
+	}
+	if _, err := m.adb(ctx, "push", relayPath, guestRelay); err != nil {
+		return fmt.Errorf("Could not install the MuMu gameplay relay from %s.", relayPath)
 	}
 	start := "chmod 755 " + guestRelay + " && (setsid nohup " + want + " >> /data/local/tmp/mumu-relay.log 2>&1 < /dev/null & sleep 0.2)"
 	if _, err := m.adb(ctx, "shell", "-T", start); err != nil {
@@ -256,6 +299,54 @@ func (m *MuMu) repairBridge(ctx context.Context, port int) error {
 		return errors.New("The MuMu gameplay relay did not stay running.")
 	}
 	return nil
+}
+
+func (m *MuMu) resolveRelayPath(abi string) (string, error) {
+	statFn := m.stat
+	if statFn == nil {
+		statFn = os.Stat
+	}
+	exeFn := m.exePath
+	if exeFn == nil {
+		exeFn = os.Executable
+	}
+	exeDir := ""
+	if exe, err := exeFn(); err == nil && exe != "" {
+		exeDir = filepath.Dir(exe)
+	}
+	exists := func(p string) bool {
+		info, err := statFn(p)
+		return err == nil && !info.IsDir()
+	}
+	return resolveRelayBinary(m.RelayPath, abi, exeDir, exists)
+}
+
+func resolveRelayBinary(relayPath, abi, exeDir string, exists func(string) bool) (string, error) {
+	relayPath = strings.TrimSpace(relayPath)
+	if relayPath == "" {
+		relayPath = "mumu-relay"
+	}
+	normABI := strings.ToLower(strings.TrimSpace(abi))
+	isArm64 := normABI == "arm64-v8a" || normABI == "aarch64"
+
+	candidate := relayPath
+	if isArm64 && !strings.Contains(strings.ToLower(filepath.Base(relayPath)), "arm64") {
+		candidate = filepath.Join(filepath.Dir(relayPath), "mumu-relay-arm64")
+	}
+
+	if exists(candidate) {
+		return candidate, nil
+	}
+	if !filepath.IsAbs(candidate) && exeDir != "" {
+		alt := filepath.Join(exeDir, candidate)
+		if exists(alt) {
+			return alt, nil
+		}
+	}
+	if normABI != "" {
+		return "", fmt.Errorf("MuMu relay binary %q not found for device ABI %s. Rebuild with build.ps1.", candidate, normABI)
+	}
+	return "", fmt.Errorf("MuMu relay binary %q not found (device ABI unknown). Rebuild with build.ps1.", candidate)
 }
 
 func (m *MuMu) Open(ctx context.Context, link string) error {
@@ -434,6 +525,19 @@ type evdevKeyboard struct {
 	xiaomi  bool
 }
 
+func isInputEventName(dev string) bool {
+	rest, ok := strings.CutPrefix(dev, "event")
+	if !ok || rest == "" {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		if rest[i] < '0' || rest[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func parseWalkProbe(raw string) walkProbeInfo {
 	info := walkProbeInfo{
 		width:     defaultDispW,
@@ -445,7 +549,7 @@ func parseWalkProbe(raw string) walkProbeInfo {
 		return info
 	}
 	// Legacy/test fallback: a bare "eventN" line with no sections.
-	if !strings.Contains(trimmed, "\n") && strings.HasPrefix(trimmed, "event") {
+	if !strings.Contains(trimmed, "\n") && isInputEventName(trimmed) {
 		info.bareEvent = trimmed
 		return info
 	}
@@ -600,7 +704,7 @@ func parseWalkProbe(raw string) walkProbeInfo {
 			}
 		case strings.HasPrefix(l, "H:"):
 			for _, f := range strings.Fields(l) {
-				if strings.HasPrefix(f, "event") {
+				if isInputEventName(f) {
 					eventNode = f
 					break
 				}
@@ -737,7 +841,7 @@ func (m *MuMu) HoldForwardWith(req hack.WalkRequest) error {
 	}
 
 	dev := info.pickKeyboard()
-	if !strings.HasPrefix(dev, "event") {
+	if !isInputEventName(dev) {
 		return errors.New("no emulator keyboard found for AutoWalk")
 	}
 	node := "/dev/input/" + dev
@@ -765,7 +869,7 @@ func (m *MuMu) releaseWalkLocked(ctx context.Context, probeKeyboardIfIdle bool) 
 		dev := m.walkDev
 		m.walkKind = ""
 		m.walkDev = ""
-		if dev == "" {
+		if !isInputEventName(dev) {
 			return nil
 		}
 		node := "/dev/input/" + dev
@@ -785,7 +889,7 @@ func (m *MuMu) releaseWalkLocked(ctx context.Context, probeKeyboardIfIdle bool) 
 			return err
 		}
 		dev := parseWalkProbe(string(out)).pickKeyboard()
-		if !strings.HasPrefix(dev, "event") {
+		if !isInputEventName(dev) {
 			return errors.New("no emulator keyboard found for AutoWalk")
 		}
 		node := "/dev/input/" + dev

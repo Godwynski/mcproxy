@@ -112,41 +112,18 @@ func (u *builderUses) busy(tick, timeout uint64) bool {
 // flight: the inventory echo travels with the block update, so this only covers packet order.
 const builderUsesGraceTicks = 2
 
-// settleUses forgets the pending uses of a slot that has nothing left in flight. Every unanswered
-// use is a placement in flight, so a count left over (a refusal the server reported with no air
-// refresh, a placement given up on at the timeout) would make every later use carry a wrong count,
-// and each refused retry would keep it alive.
-func (m *AutoBuilder) settleUses(tick uint64) {
-	var live [len(builderUses{}.slots)]bool
-	for _, inf := range m.inFlight {
-		if inf.slot >= 0 && inf.slot < len(live) {
-			live[inf.slot] = true
-		}
-	}
-	for i := range m.uses.slots {
-		s := &m.uses.slots[i]
-		switch {
-		case s.pending == 0 || live[i]:
-			s.idle = 0
-		case s.idle == 0:
-			s.idle = tick
-		case tick >= s.idle+builderUsesGraceTicks:
-			s.pending, s.idle = 0, 0
-		}
-	}
-}
 // pipelineRoom is how many more placements may be sent before the server answers: one batch per
 // tick of round trip plus one (at least two, at most builderMaxPipeline), so a Realm's lag does not
 // idle the builder. A batch of one keeps the classic one-at-a-time pace.
 func (m *AutoBuilder) pipelineRoom() int {
 	if m.blocksPerTick.Value <= 1 {
-		if len(m.inFlight) > 0 || m.uses.pending() > 0 {
+		if m.places.len() > 0 || m.places.uses.pending() > 0 {
 			return 0
 		}
 		return 1
 	}
 	batches := min(max(2, int(m.roundTrip())+1), builderMaxPipeline)
-	return max(0, batches*m.blocksPerTick.Value-len(m.inFlight))
+	return max(0, batches*m.blocksPerTick.Value-m.places.len())
 }
 
 // builderMaxPipeline bounds the batches in flight, and so what one stale count can waste.
@@ -177,19 +154,14 @@ func (m *AutoBuilder) noteRoundTrip(ticks uint64) {
 // dropRefused retries soon, instead of waiting out the timeout, the placements the server re-sent
 // unchanged and did not fill by a later input tick.
 func (m *AutoBuilder) dropRefused(tick uint64) {
-	for pos, inf := range m.inFlight {
-		if inf.refusedAt != 0 && tick >= inf.refusedAt {
-			delete(m.inFlight, pos)
-			m.backoff[pos] = tick + builderRefusedBackoffTicks
-			m.uses.refused(inf.slot)
-			if m.lateDrops == nil {
-				m.lateDrops = make(map[mcstructure.Pos]builderInFlight)
-			}
-			inf.refusedAt = tick
-			m.lateDrops[pos] = inf
-			m.dirty = true
+	m.places.dropRefused(tick, tick+builderRefusedBackoffTicks, func(pos mcstructure.Pos, inf inFlightPlacement[builderPlaceMeta]) {
+		if m.lateDrops == nil {
+			m.lateDrops = make(map[mcstructure.Pos]inFlightPlacement[builderPlaceMeta])
 		}
-	}
+		inf.refusedAt = tick
+		m.lateDrops[pos] = inf
+		m.dirty = true
+	})
 	for pos, inf := range m.lateDrops {
 		if tick > inf.refusedAt+m.inFlightTimeoutTicks() {
 			delete(m.lateDrops, pos)
@@ -209,10 +181,10 @@ func (m *AutoBuilder) landedLate(w *World, pos mcstructure.Pos, rid uint32) {
 		return
 	}
 	delete(m.lateDrops, pos)
-	delete(m.backoff, pos)
+	m.places.clearSkip(pos)
 	delete(m.attempts, pos)
 	m.placedCount++
-	m.uses.unrefuse(inf.slot)
+	m.places.uses.unrefuse(inf.slot)
 }
 
 // batchable reports whether c can go out as a standalone transaction. Those reach the server before
@@ -229,23 +201,23 @@ func (m *AutoBuilder) placeBatch(ctx Ctx, w *World, p *packet.PlayerAuthInput, f
 	if ctx == nil || !m.batchable(first) || slot >= len(w.Inventory) {
 		return false
 	}
-	held := m.uses.held(w, slot)
+	held := m.places.uses.held(w, slot)
 	limit := min(m.blocksPerTick.Value, int(held.Stack.Count), m.pipelineRoom())
 	if limit < 2 {
 		return false
 	}
 	batch := []builderCandidate{first}
-	m.inFlight[first.block.Pos] = builderInFlight{sentTick: p.Tick, block: first.block} // excluded from the next pick
+	m.places.send(first.block.Pos, p.Tick, slot, builderPlaceMeta{block: first.block}) // excluded from the next pick
 	for len(batch) < limit {
 		next, ok := m.pickNextCandidate(w, p.Position, p.Tick)
 		if !ok || next.hotbarSlot != slot || !m.batchable(next) {
 			break
 		}
-		m.inFlight[next.block.Pos] = builderInFlight{sentTick: p.Tick, block: next.block}
+		m.places.send(next.block.Pos, p.Tick, slot, builderPlaceMeta{block: next.block})
 		batch = append(batch, next)
 	}
 	if len(batch) < 2 {
-		delete(m.inFlight, first.block.Pos)
+		m.places.remove(first.block.Pos)
 		return false
 	}
 	for i, c := range batch {
@@ -255,18 +227,20 @@ func (m *AutoBuilder) placeBatch(ctx Ctx, w *World, p *packet.PlayerAuthInput, f
 		clicked := mgl32.Vec3{c.plan.Clicked[0], c.plan.Clicked[1], c.plan.Clicked[2]}
 		use := clickBlockUse(w, sup, c.plan.Face, clicked, slot, item, p.Position)
 		_ = ctx.SendToServer(&packet.InventoryTransaction{TransactionData: &use})
-		m.inFlight[c.block.Pos] = builderInFlight{sentTick: p.Tick, block: c.block, slot: slot,
-			doubleSecond: c.plan.Support == c.block.Pos && c.block.DoublePlace}
+		m.places.send(c.block.Pos, p.Tick, slot, builderPlaceMeta{
+			block:        c.block,
+			doubleSecond: c.plan.Support == c.block.Pos && c.block.DoublePlace,
+		})
 		m.attempts[c.block.Pos]++
 	}
 	if m.realmSafe.Value {
 		_ = ctx.SendToServer(&packet.Animate{ActionType: packet.AnimateActionSwingArm, EntityRuntimeID: w.Self.RuntimeID})
 	}
-	m.uses.note(w, slot, len(batch), p.Tick)
+	m.places.uses.note(w, slot, len(batch), p.Tick)
 	m.activity = fmt.Sprintf("Placed %d blocks; waiting for the server", len(batch))
 	// On a Realm the next stack needs a settle tick after equipping: equip it now, behind this
 	// batch, when the batch used the stack up.
-	if m.realmSafe.Value && m.uses.held(w, slot).Stack.Count == 0 {
+	if m.realmSafe.Value && m.places.uses.held(w, slot).Stack.Count == 0 {
 		if next := m.stockedHotbarSlot(w, first.block); next >= 0 && next != slot {
 			m.borrowBuilderSlot(ctx, w, next)
 			m.swapSettle = 1
@@ -291,7 +265,7 @@ func (m *AutoBuilder) reachable(w *World, eye mgl32.Vec3, plan mcstructure.Place
 // pass moves on to the next stack without waiting for the server's echo.
 func (m *AutoBuilder) stockedHotbarSlot(w *World, b mcstructure.PlacedBlock) int {
 	for i := range min(9, len(w.Inventory)) {
-		it := m.uses.held(w, i)
+		it := m.places.uses.held(w, i)
 		if it.Stack.NetworkID != 0 && it.Stack.Count > 0 && builderStackMatches(w, it, b) {
 			return i
 		}

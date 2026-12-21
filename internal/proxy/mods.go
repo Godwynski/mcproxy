@@ -10,6 +10,7 @@ import (
 
 	"mcproxy/internal/config"
 	"mcproxy/internal/nav"
+	"mcproxy/internal/supervise"
 	"mcproxy/internal/xray"
 
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
@@ -148,22 +149,8 @@ func (s *session) openModsLocked(retries int) error {
 	return s.sendMenuLocked("World Mods", content, buttons, actions, s.openModsLocked, retries)
 }
 
-func xrayModeLabel(throughWalls bool) string {
-	if throughWalls {
-		return "Through Walls"
-	}
-	return "Terrain Only"
-}
-
 func xrayStyleLabel(style string) string {
-	switch style {
-	case xray.StyleOutline:
-		return "Wireframe Outlines"
-	case xray.StyleGlass:
-		return "Glass Only"
-	default:
-		return "Outlines + Glass"
-	}
+	return "Wireframe Outlines"
 }
 
 func (s *session) openVisibilityMenuLocked(retries int) error {
@@ -177,11 +164,7 @@ func (s *session) openVisibilityMenuLocked(retries int) error {
 	content := "Visibility controls for this session."
 	if s.hashed {
 		cfg := s.currentFilter().Config()
-		content += "\n" + xray.MiningLimitationNote
 		add("X-ray · "+onOffLabel(s.xray)+" ("+presetLabel(cfg.Preset)+")", s.toggleXrayLocked)
-		add("X-ray Mode · "+xrayModeLabel(cfg.ThroughWalls), func() error {
-			return s.setXrayThroughWallsLocked(!cfg.ThroughWalls)
-		})
 		add("X-ray Presets · "+presetLabel(cfg.Preset), func() error { return s.openXrayPresetsMenuLocked(0) })
 	} else {
 		content += "\nX-ray is unavailable: server does not use block network ID hashes."
@@ -209,7 +192,7 @@ func (s *session) openXrayPresetsMenuLocked(retries int) error {
 		actions = append(actions, fn)
 	}
 	cur := s.currentFilter().Config().Preset
-	content := "Choose an ore preset or customize individual ores.\n" + xray.MiningLimitationNote
+	content := "Choose an ore preset or customize individual ores."
 	for _, p := range xray.Presets() {
 		id := p.ID
 		mark := ""
@@ -243,29 +226,21 @@ func (s *session) openXrayOresMenuLocked(retries int) error {
 			f, err := xray.NewFilter(xray.Config{
 				Preset:       xray.PresetCustom,
 				SelectedOres: next,
-				ThroughWalls: cur.Config().ThroughWalls,
 			})
 			if err != nil {
 				return s.say("Ore filter error: " + err.Error())
 			}
 			s.xrayFilter = f
 			if s.xray {
-				if s.usesGlassLocked() {
-					if err := s.redrawChunksLocked(); err != nil {
-						return err
-					}
-				}
-				if s.usesOutlinesLocked() {
-					if err := s.syncOutlinesLocked(true); err != nil {
-						return err
-					}
+				if err := s.syncOutlinesLocked(true); err != nil {
+					return err
 				}
 			}
 			return s.openXrayOresMenuLocked(0)
 		})
 	}
 	add("← Back", func() error { return s.openXrayPresetsMenuLocked(0) })
-	return s.sendMenuLocked("World Mods · Select Ores", "Toggle individual ores. Unselected ores become glass while X-ray is on.", buttons, actions, s.openXrayOresMenuLocked, retries)
+	return s.sendMenuLocked("World Mods · Select Ores", "Toggle individual ores to outline while X-ray is on.", buttons, actions, s.openXrayOresMenuLocked, retries)
 }
 
 func (s *session) openNavigationMenuLocked(retries int) error {
@@ -487,7 +462,6 @@ func (s *session) handleNightVisionCommandLocked(args []string) error {
 	if !ok {
 		return s.say("Usage: .nightvision [on|off]")
 	}
-	s.xrayAutoNV = false
 	for _, pk := range s.visuals.SetNightVision(next, s.entityID) {
 		if err := s.client.WritePacket(pk); err != nil {
 			return err
@@ -567,7 +541,6 @@ func (s *session) toggleNightVisionLocked() error {
 	if s.visuals == nil {
 		return nil
 	}
-	s.xrayAutoNV = false
 	next := !s.visuals.NightVision()
 	for _, pk := range s.visuals.SetNightVision(next, s.entityID) {
 		if err := s.client.WritePacket(pk); err != nil {
@@ -582,20 +555,18 @@ func (s *session) saveProfileLocked() error {
 		return s.say("Profile store unavailable.")
 	}
 	cfg := s.currentFilter().Config()
-	throughWalls := cfg.ThroughWalls
 	prof := config.WorldProfile{
-		XrayPreset:       cfg.Preset,
-		XrayOres:         cfg.SelectedOres,
-		XrayStyle:        s.currentXrayStyleLocked(),
-		XrayThroughWalls: &throughWalls,
-		Coordinates:      s.mods.coordinates,
-		HUD:              s.hudEnabled,
-		Favorites:        s.favorites,
+		XrayPreset:  cfg.Preset,
+		XrayOres:    cfg.SelectedOres,
+		XrayStyle:   s.currentXrayStyleLocked(),
+		Coordinates: s.mods.coordinates,
+		HUD:         s.hudEnabled,
+		Favorites:   s.favorites,
 	}
 	if s.visuals != nil {
 		prof.Daylight = s.visuals.Daylight()
 		prof.ClearWeather = s.visuals.ClearWeather()
-		prof.NightVision = s.visuals.NightVision() && !s.xrayAutoNV
+		prof.NightVision = s.visuals.NightVision()
 	}
 	if err := s.profiles.Save(s.target.ID, prof); err != nil {
 		return s.say("Could not save profile: " + err.Error())
@@ -608,28 +579,15 @@ func (s *session) applyProfileLocked() error {
 		return s.say("Profile store unavailable.")
 	}
 	prof := s.profiles.Get(s.target.ID)
-	prevGlass := s.usesGlassLocked()
 	s.xrayStyle = prof.XrayStyleOrDefault()
 	if f, err := xray.NewFilter(xray.Config{
 		Preset:       prof.XrayPreset,
 		SelectedOres: prof.XrayOres,
-		ThroughWalls: prof.ThroughWallsEnabled(),
 	}); err == nil {
 		s.xrayFilter = f
 		if s.xray {
-			if s.usesGlassLocked() || prevGlass {
-				if err := s.redrawChunksLocked(); err != nil {
-					return err
-				}
-			}
-			if s.usesOutlinesLocked() {
-				if err := s.syncOutlinesLocked(true); err != nil {
-					return err
-				}
-			} else {
-				if err := s.clearOutlinesLocked(); err != nil {
-					return err
-				}
+			if err := s.syncOutlinesLocked(true); err != nil {
+				return err
 			}
 		}
 	}
@@ -648,19 +606,9 @@ func (s *session) applyProfileLocked() error {
 				return err
 			}
 		}
-		if prof.NightVision {
-			s.xrayAutoNV = false
-			for _, pk := range s.visuals.SetNightVision(true, s.entityID) {
-				if err := s.client.WritePacket(pk); err != nil {
-					return err
-				}
-			}
-		} else if !s.xray || !s.usesGlassLocked() {
-			s.xrayAutoNV = false
-			for _, pk := range s.visuals.SetNightVision(false, s.entityID) {
-				if err := s.client.WritePacket(pk); err != nil {
-					return err
-				}
+		for _, pk := range s.visuals.SetNightVision(prof.NightVision, s.entityID) {
+			if err := s.client.WritePacket(pk); err != nil {
+				return err
 			}
 		}
 	}
@@ -701,7 +649,7 @@ func (s *session) moduleCatalog() []ModuleInfo {
 	items := []ModuleInfo{
 		{
 			ID: "xray", Name: "X-ray", Category: "Render",
-			Description: "Draws color-coded 3D wireframe outlines + through-wall vein labels around ores, chests, or any searched block. " + xray.MiningLimitationNote,
+			Description: "Draws color-coded 3D wireframe outlines + through-wall vein labels around ores, chests, or any searched block.",
 			State:       onOffLabel(s.xray) + " (" + xrayLabel + ", " + xrayStyleLabel(s.currentXrayStyleLocked()) + ")",
 			Available:   xrayAvail, Reason: xrayReason, Favorite: fav("xray"), ProxyControlled: true, Command: ".xray",
 		},
@@ -783,13 +731,16 @@ func (s *session) formResponse(p *packet.ModalFormResponse) error {
 			// Bedrock can report busy while the player is still closing chat.
 			formID := m.menuID
 			time.AfterFunc(500*time.Millisecond, func() {
-				s.mu.Lock()
-				defer s.mu.Unlock()
-				if m.menuID == formID && s.client.Context().Err() == nil {
-					if err := reopen(m.retries - 1); err != nil {
-						_ = s.client.Close()
+				_ = supervise.Run(s.log, "session.menu_reopen", func() error {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					if m.menuID == formID && s.client.Context().Err() == nil {
+						if err := reopen(m.retries - 1); err != nil {
+							_ = s.client.Close()
+						}
 					}
-				}
+					return nil
+				})
 			})
 		}
 		return nil
