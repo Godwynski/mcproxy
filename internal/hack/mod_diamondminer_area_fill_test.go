@@ -199,14 +199,86 @@ func TestAreaMineKeysModePlugsWaterTopDownFromBorder(t *testing.T) {
 	}
 
 	cands := m.areaCollectPlacements(w, w.Self.Pos, miner.Pos{X: 0, Y: 64, Z: 0})
-	if len(cands) < 3 {
-		t.Fatalf("expected at least 3 water placements, got %d (%+v)", len(cands), cands)
+	if len(cands) < 1 {
+		t.Fatalf("expected at least 1 water placement, got %d (%+v)", len(cands), cands)
 	}
-	// Border source (3,65,0) must be prioritized before interior flowing water (2,65,0) and (2,64,0).
+	// Border source (3,65,0) must be prioritized first; interior flowing water is skipped while source is plugged.
 	if cands[0].pos != (protocol.BlockPos{3, 65, 0}) {
 		t.Fatalf("first water plug = %v, want border source (3,65,0)", cands[0].pos)
 	}
-	if cands[1].pos != (protocol.BlockPos{2, 65, 0}) {
-		t.Fatalf("second water plug = %v, want upper interior (2,65,0)", cands[1].pos)
+	for _, c := range cands {
+		if c.pos == (protocol.BlockPos{2, 65, 0}) || c.pos == (protocol.BlockPos{2, 64, 0}) {
+			t.Fatalf("should not waste blocks plugging interior flowing water %v while border source is plugged", c.pos)
+		}
+	}
+}
+
+func TestAreaMineKillsWaterSourceHoldsPlugWhileWetThenMinesBackOut(t *testing.T) {
+	blocks := map[protocol.BlockPos]string{
+		{0, 63, 0}: "minecraft:stone",
+		{1, 63, 0}: "minecraft:stone",
+		{2, 63, 0}: "minecraft:stone",
+		{3, 63, 0}: "minecraft:stone",
+		{4, 63, 0}: "minecraft:stone",
+		{2, 64, 0}: "minecraft:water",         // interior source 1
+		{3, 64, 0}: "minecraft:water",         // adjacent source 2 (2-block pool)
+		{1, 64, 0}: "minecraft:flowing_water", // flowing toward player
+	}
+	w := areaFillTestWorld(mgl32.Vec3{0.5, 64 + EyeHeight, 0.5}, blocks)
+
+	m := NewDiamondMiner()
+	m.area.setCorners(miner.Pos{X: 0, Y: 64, Z: 0}, miner.Pos{X: 4, Y: 65, Z: 0}, 0)
+	m.area.active = true
+	m.area.fill.ensureInit()
+
+	// Collect placements: only the two source blocks (2,64,0) and (3,64,0), NOT flowing (1,64,0).
+	cands := m.areaCollectPlacements(w, w.Self.Pos, miner.Pos{X: 0, Y: 64, Z: 0})
+	if len(cands) != 2 {
+		t.Fatalf("expected 2 source placements, got %d (%+v)", len(cands), cands)
+	}
+	for _, c := range cands {
+		if c.pos == (protocol.BlockPos{1, 64, 0}) {
+			t.Fatalf("should not plug flowing water (1,64,0) while source blocks exist")
+		}
+	}
+
+	// Simulate placing cobble on source (2,64,0); while neighbor (3,64,0) is still water, hold plug intact.
+	pos1 := protocol.BlockPos{2, 64, 0}
+	mpos1 := miner.Pos{X: 2, Y: 64, Z: 0}
+	m.area.fill.inFlight[pos1] = boreInFlight{sentTick: 1, slot: 1, wasLava: true}
+	blocks[pos1] = "minecraft:cobblestone"
+	m.areaReapFillInFlight(w, 2)
+
+	if !m.area.fill.plugged[mpos1] {
+		t.Fatalf("expected interior fluid plug %v tracked in plugged map", mpos1)
+	}
+	if m.areaSafeToDig(w, mpos1) {
+		t.Fatalf("expected areaSafeToDig(%v) = false while adjacent water still exists (prevents 2x2 regen)", mpos1)
+	}
+
+	// Once adjacent water clears, the temporary plug becomes safe to mine back out.
+	blocks[protocol.BlockPos{3, 64, 0}] = "minecraft:air"
+	blocks[protocol.BlockPos{1, 64, 0}] = "minecraft:air"
+	if !m.areaSafeToDig(w, mpos1) {
+		t.Fatalf("expected areaSafeToDig(%v) = true once adjacent water is gone", mpos1)
+	}
+}
+
+func TestAreaMineUrgentFluidWalkGoalTargetsDistantWaterSource(t *testing.T) {
+	blocks := map[protocol.BlockPos]string{}
+	for x := int32(0); x <= 10; x++ {
+		blocks[protocol.BlockPos{x, 63, 0}] = "minecraft:stone"
+		blocks[protocol.BlockPos{x, 64, 0}] = "minecraft:air"
+		blocks[protocol.BlockPos{x, 65, 0}] = "minecraft:air"
+	}
+	blocks[protocol.BlockPos{8, 64, 0}] = "minecraft:water" // distant source 8 blocks away
+	w := areaFillTestWorld(mgl32.Vec3{0.5, 64 + EyeHeight, 0.5}, blocks)
+
+	m := NewDiamondMiner()
+	m.area.setCorners(miner.Pos{X: 0, Y: 64, Z: 0}, miner.Pos{X: 10, Y: 65, Z: 0}, 0)
+	m.area.active = true
+	goals := m.areaUrgentFluidWalkGoals(w, miner.Pos{X: 0, Y: 64, Z: 0})
+	if len(goals) != 1 || goals[0] != (miner.Pos{X: 7, Y: 64, Z: 0}) {
+		t.Fatalf("areaUrgentFluidWalkGoals = %v, want [(7,64,0)]", goals)
 	}
 }
