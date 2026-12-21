@@ -31,6 +31,7 @@ type areaFillState struct {
 	fails      map[miner.Pos]int
 	sends      map[miner.Pos]int
 	skipUntil  map[miner.Pos]uint64
+	plugged    map[miner.Pos]bool // interior cells placed to kill a fluid source; wait until adjacent water clears before mining back out
 	swapSettle int
 	hasLook    bool
 	look       mgl32.Vec3
@@ -42,6 +43,7 @@ func (f *areaFillState) reset() {
 	f.fails = make(map[miner.Pos]int)
 	f.sends = make(map[miner.Pos]int)
 	f.skipUntil = make(map[miner.Pos]uint64)
+	f.plugged = make(map[miner.Pos]bool)
 	f.swapSettle = 0
 	f.hasLook = false
 	f.look = mgl32.Vec3{}
@@ -60,6 +62,9 @@ func (f *areaFillState) ensureInit() {
 	if f.skipUntil == nil {
 		f.skipUntil = make(map[miner.Pos]uint64)
 	}
+	if f.plugged == nil {
+		f.plugged = make(map[miner.Pos]bool)
+	}
 }
 
 func (m *DiamondMiner) areaFillFloorEnabled() bool {
@@ -76,6 +81,53 @@ func (m *DiamondMiner) areaFillEnabled() bool {
 
 func areaIsFluid(name string) bool {
 	return isLava(name) || miner.Classify(name) == miner.Water
+}
+
+// areaIsFluidSource reports whether p holds a fluid source block (liquid_depth == 0 in Bedrock,
+// or non-flowing water/lava name when block states are unavailable).
+func areaIsFluidSource(w *World, p miner.Pos) bool {
+	if w == nil {
+		return false
+	}
+	name, states, ok := w.BlockState(p.X, p.Y, p.Z)
+	if !ok || !areaIsFluid(name) {
+		return false
+	}
+	if states != nil {
+		if raw, has := states["liquid_depth"]; has {
+			switch d := raw.(type) {
+			case int32:
+				return d == 0
+			case int64:
+				return d == 0
+			case int:
+				return d == 0
+			case int16:
+				return d == 0
+			case int8:
+				return d == 0
+			case uint8:
+				return d == 0
+			}
+		}
+	}
+	short := strings.TrimPrefix(name, "minecraft:")
+	return short == "water" || short == "lava"
+}
+
+// areaHoldPluggedBlock reports whether an interior block placed to kill a fluid source should stay
+// intact until adjacent fluid cells are gone (prevents 2x2 infinite water pools from reforming).
+func (m *DiamondMiner) areaHoldPluggedBlock(w *World, p miner.Pos) bool {
+	if !m.area.active || !m.area.fill.plugged[p] || w == nil {
+		return false
+	}
+	for _, d := range [5]miner.Pos{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}, {Y: 1}} {
+		if nb, ok := w.Block(p.X+d.X, p.Y+d.Y, p.Z+d.Z); ok && areaIsFluid(nb) {
+			return true
+		}
+	}
+	delete(m.area.fill.plugged, p)
+	return false
 }
 
 // areaFillerSlot returns the best hotbar slot (0..8) holding a full-cube solid filler block, or -1.
@@ -193,6 +245,12 @@ func (m *DiamondMiner) areaOnBlockUpdate(w *World, pos protocol.BlockPos, rid ui
 	if boreCanSupportPlace(name) {
 		delete(f.inFlight, pos)
 		delete(f.fails, mpos)
+		if inf.wasLava && m.area.contains(mpos) {
+			f.ensureInit()
+			f.plugged[mpos] = true
+			m.ores.Add(mpos)
+			m.area.left = m.ores.Len()
+		}
 		if m.tickCount >= f.skipUntil[mpos] {
 			delete(f.skipUntil, mpos)
 		}
@@ -217,6 +275,12 @@ func (m *DiamondMiner) areaReapFillInFlight(w *World, tick uint64) {
 		if ok && boreCanSupportPlace(name) {
 			delete(f.inFlight, pos)
 			delete(f.fails, mpos)
+			if inf.wasLava && m.area.contains(mpos) {
+				f.ensureInit()
+				f.plugged[mpos] = true
+				m.ores.Add(mpos)
+				m.area.left = m.ores.Len()
+			}
 			if m.tickCount >= f.skipUntil[mpos] {
 				delete(f.skipUntil, mpos)
 			}
@@ -341,7 +405,8 @@ func (m *DiamondMiner) areaCollectPlacements(w *World, eye mgl32.Vec3, feet mine
 	}
 
 	// Priority 2: Lava & water inside the selected box and 1-block spilling borders (never dry cave air).
-	// Plug border sources first and top-down so waterfalls/springs are sealed at the source before puddles.
+	// Order: (0) border sources, (1) interior sources, (2) border flowing fluids, (3) interior flowing fluids
+	// (only if no sources were found in reach), scanning top-down so springs/waterfalls stop at the source.
 	if m.areaPlugFluidsEnabled() {
 		r := int32(math.Ceil(areaFillReach))
 		minX := max(a.min.X-1, feet.X-r)
@@ -350,18 +415,39 @@ func (m *DiamondMiner) areaCollectPlacements(w *World, eye mgl32.Vec3, feet mine
 		maxY := min(a.max.Y+1, feet.Y+r+1)
 		minZ := max(a.min.Z-1, feet.Z-r)
 		maxZ := min(a.max.Z+1, feet.Z+r)
-		for pass := 0; pass < 2; pass++ {
+		beforeFluids := len(out)
+		for pass := 0; pass < 4; pass++ {
+			if pass == 3 && len(out) > beforeFluids {
+				// Sources or border inflows are already being plugged; let interior flowing water drain naturally.
+				break
+			}
 			for y := maxY; y >= minY; y-- {
 				for x := minX; x <= maxX; x++ {
 					for z := minZ; z <= maxZ; z++ {
 						p := miner.Pos{X: x, Y: y, Z: z}
 						inBox := a.contains(p)
 						border := !inBox && areaBordersBox(a, p)
-						if pass == 0 && !border {
+						if !inBox && !border {
 							continue
 						}
-						if pass == 1 && !inBox {
-							continue
+						src := areaIsFluidSource(w, p)
+						switch pass {
+						case 0:
+							if !border || !src {
+								continue
+							}
+						case 1:
+							if !inBox || !src {
+								continue
+							}
+						case 2:
+							if !border || src {
+								continue
+							}
+						case 3:
+							if !inBox || src {
+								continue
+							}
 						}
 						tryAdd(p, true, false)
 					}
@@ -504,6 +590,9 @@ func (m *DiamondMiner) areaStepFill(ctx Ctx, w *World, p *packet.PlayerAuthInput
 // areaSafeToDig returns whether Area Mine may safely dig p, allowing falling gravel/sand columns
 // and (when fluid plugging is active with filler blocks) solid blocks adjacent to lava/water.
 func (m *DiamondMiner) areaSafeToDig(w *World, p miner.Pos) bool {
+	if m.areaHoldPluggedBlock(w, p) {
+		return false
+	}
 	if miner.SafeToDigWith(liveWorldGrid{w: w}, p, m.isUnsafe()) {
 		return true
 	}
@@ -530,6 +619,62 @@ func (m *DiamondMiner) areaSafeToDig(w *World, p miner.Pos) bool {
 		// Falling gravel/sand above p is allowed in Area Mine (tryClearHead & rescan clear dropped columns).
 	}
 	return true
+}
+
+// areaUrgentFluidWalkGoals returns a walk goal toward a nearby fluid source (border or interior,
+// within 12 blocks) when the player is standing in fluid or a source is actively flooding the area,
+// so the miner plugs the source before trying to dig while being pushed by current.
+func (m *DiamondMiner) areaUrgentFluidWalkGoals(w *World, feet miner.Pos) []miner.Pos {
+	if !m.areaPlugFluidsEnabled() || !areaHasAnyFiller(w, &m.area.fill.uses) || w == nil {
+		return nil
+	}
+	a := &m.area
+	f := &a.fill
+	const scanR = 12
+	minX := max(a.min.X-1, feet.X-scanR)
+	maxX := min(a.max.X+1, feet.X+scanR)
+	minY := max(a.min.Y-1, feet.Y-6)
+	maxY := min(a.max.Y+1, feet.Y+6)
+	minZ := max(a.min.Z-1, feet.Z-scanR)
+	maxZ := min(a.max.Z+1, feet.Z+scanR)
+
+	var goals []miner.Pos
+	bestDist := int32(1 << 30)
+	for y := maxY; y >= minY; y-- {
+		for x := minX; x <= maxX; x++ {
+			for z := minZ; z <= maxZ; z++ {
+				p := miner.Pos{X: x, Y: y, Z: z}
+				if !a.contains(p) && !areaBordersBox(a, p) {
+					continue
+				}
+				if until, skip := f.skipUntil[p]; skip && m.tickCount < until {
+					continue
+				}
+				if !areaIsFluidSource(w, p) {
+					continue
+				}
+				// Find a nearby standable cell (at target Y or Y+1) to bring p inside 5-block placement reach.
+				for _, off := range [8]miner.Pos{
+					{X: 1, Y: 0, Z: 0}, {X: -1, Y: 0, Z: 0}, {X: 0, Y: 0, Z: 1}, {X: 0, Y: 0, Z: -1},
+					{X: 1, Y: 1, Z: 0}, {X: -1, Y: 1, Z: 0}, {X: 0, Y: 1, Z: 1}, {X: 0, Y: 1, Z: -1},
+				} {
+					stand := miner.Pos{X: p.X + off.X, Y: p.Y + off.Y, Z: p.Z + off.Z}
+					if stand == feet {
+						continue
+					}
+					if !miner.StandableWith(liveWorldGrid{w: w}, stand, true) {
+						continue
+					}
+					d := absInt32(stand.X-feet.X) + absInt32(stand.Y-feet.Y) + absInt32(stand.Z-feet.Z)
+					if d < bestDist {
+						bestDist = d
+						goals = append(goals[:0], stand)
+					}
+				}
+			}
+		}
+	}
+	return goals
 }
 
 // areaFillWalkGoals returns standable/nearby targets when the box interior is cleared (or fluid/floor

@@ -775,6 +775,12 @@ func (m *DiamondMiner) areaPlan(ctx Ctx, w *World) bool {
 		m.state = minerStateMining
 		return true
 	}
+	if goals := m.areaUrgentFluidWalkGoals(w, feet); len(goals) > 0 {
+		m.state = minerStateMining
+		req := m.buildPlanRequest(w, minerPlanExplore, feet, nil, goals[0])
+		m.dispatchPlan(ctx, w, req)
+		return true
+	}
 	if ores := m.areaCandidates(w, feet); len(ores) > 0 {
 		m.state = minerStateMining
 		m.requestOrePlan(ctx, w, feet, ores)
