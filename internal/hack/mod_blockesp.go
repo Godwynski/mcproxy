@@ -51,6 +51,7 @@ type blockespCoord struct {
 type blockespFilterKey struct {
 	lava     bool
 	chests   bool
+	furnaces bool
 	ores     bool
 	spawners bool
 	blocks   string
@@ -74,6 +75,7 @@ type BlockESP struct {
 	lavaSurfaceOnly *BoolSetting
 	lavaSkipOcean   *BoolSetting
 	chests          *BoolSetting
+	furnaces        *BoolSetting
 	ores            *BoolSetting
 	spawners        *BoolSetting
 	blocks          *StringSetting
@@ -107,7 +109,7 @@ func init() { Register(func() Module { return NewBlockESP() }) }
 
 // NewBlockESP returns a disabled BlockESP module.
 func NewBlockESP() *BlockESP {
-	b := NewBase("blockesp", "BlockESP", CatRender, "Draws hollow 3D outlines on selectable blocks (lava, chests, ores, spawners, or custom).")
+	b := NewBase("blockesp", "BlockESP", CatRender, "Draws hollow 3D outlines on selectable blocks (lava, chests/storage, furnaces, ores, spawners, or custom).")
 	return &BlockESP{
 		Base:            b,
 		rangeS:          b.Float("range", "Range", 32, 8, 64, 4),
@@ -116,6 +118,7 @@ func NewBlockESP() *BlockESP {
 		lavaSurfaceOnly: b.Bool("lava_surface_only", "Lava Surface Only", true),
 		lavaSkipOcean:   b.Bool("lava_skip_ocean", "Skip Nether Lava Sea", true),
 		chests:          b.Bool("chests", "Chests & Storage", true),
+		furnaces:        b.Bool("furnaces", "Furnaces", false),
 		ores:            b.Bool("ores", "Ores", false),
 		spawners:        b.Bool("spawners", "Spawners & Vaults", true),
 		blocks:          b.textSetting("blocks", "Custom Blocks", ""),
@@ -213,13 +216,15 @@ func (m *BlockESP) HandleCommand(ctx Ctx, _ *World, _ string, args []string) err
 		m.tick = 0
 		return ctx.Say("BlockESP custom blocks cleared.")
 
-	case "lava", "chests", "ores", "spawners":
+	case "lava", "chests", "furnaces", "ores", "spawners":
 		var target *BoolSetting
 		switch sub {
 		case "lava":
 			target = m.lava
 		case "chests":
 			target = m.chests
+		case "furnaces":
+			target = m.furnaces
 		case "ores":
 			target = m.ores
 		case "spawners":
@@ -310,6 +315,7 @@ func (m *BlockESP) ensureFilterCache() (blockespFilterKey, map[uint32]color.RGBA
 	key := blockespFilterKey{
 		lava:     m.lava.Value,
 		chests:   m.chests.Value,
+		furnaces: m.furnaces.Value,
 		ores:     m.ores.Value,
 		spawners: m.spawners.Value,
 		blocks:   strings.TrimSpace(m.blocks.Value),
@@ -351,6 +357,12 @@ func (m *BlockESP) ensureFilterCache() (blockespFilterKey, map[uint32]color.RGBA
 			prios[h] = 1
 		}
 		for h := range xray.ResolveBlockHashes("hopper") {
+			colors[h] = blockespColorHopper
+			prios[h] = 1
+		}
+	}
+	if key.furnaces {
+		for h := range xray.ResolveBlockHashes("furnace") {
 			colors[h] = blockespColorHopper
 			prios[h] = 1
 		}

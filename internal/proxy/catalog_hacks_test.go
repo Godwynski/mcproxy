@@ -62,9 +62,14 @@ func TestWorldToolsShareTheRenderCategory(t *testing.T) {
 			render[m.ID] = true
 		}
 	}
-	for _, id := range []string{"xray", "daylight", "clear_weather", "night_vision", "coordinates", "hud", "waypoints"} {
+	for _, id := range []string{"xray", "daylight", "clear_weather", "coordinates", "hud"} {
 		if !render[id] {
 			t.Errorf("%s is not in Render", id)
+		}
+	}
+	for _, removed := range []string{"night_vision", "waypoints", "addon_nofall", "addon_killaura", "addon_glide"} {
+		if render[removed] {
+			t.Errorf("%s should not be in catalog", removed)
 		}
 	}
 }

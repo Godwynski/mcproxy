@@ -167,8 +167,8 @@
     if (b?.smelting) counts.push(["Furnace batch", b.smelting]);
     metrics(byId("build-metrics"), counts);
     const p = b?.player;
-    metrics(byId("build-player"), [["Position", posLabel(p)], ["Health", outOf20(p?.health)], ["Hunger", outOf20(p?.hunger)]]);
-    listRows(byId("build-events"), (b?.events ?? []).slice(-10).reverse().map((event) => el("li", "", event)), "Activity appears once a job is configured.");
+    if (byId("build-player")) metrics(byId("build-player"), [["Position", posLabel(p)], ["Health", outOf20(p?.health)], ["Hunger", outOf20(p?.hunger)]]);
+    if (byId("build-events")) listRows(byId("build-events"), (b?.events ?? []).slice(-10).reverse().map((event) => el("li", "", event)), "Activity appears once a job is configured.");
 
     const unsupported = Object.entries(b?.total ? (b.unsupported || {}) : (preview?.unsupported || {}));
     const issues = unsupported.map(([name, n]) => el("li", "build-missing", unsupportedNote(name, n, displayName)));

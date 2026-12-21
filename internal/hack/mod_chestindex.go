@@ -71,6 +71,8 @@ func newChestIndexWithDelay(flushDelay time.Duration) *ChestIndex {
 	return m
 }
 
+func (m *ChestIndex) BackgroundService() {}
+
 func (m *ChestIndex) setConfigDir(dir string) {
 	if dir == "" {
 		return

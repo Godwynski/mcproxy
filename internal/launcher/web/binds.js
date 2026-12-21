@@ -151,9 +151,19 @@
     }
     const sel = byId("bind-sneak");
     if (document.activeElement !== sel) {
-      const opts = [["", "nothing"], ...hacksCache.map((m) => [m.hack_id, m.name])];
+      const switches = hacksCache.filter((m) => moduleKind(m) === "switch");
+      const builtIns = [[".xray", "X-ray"], [".daylight", "Local Daylight"], [".weather", "Clear Weather"], [".hud", "Actionbar HUD"], [".panic", "Panic"], [".cut now", "Packet Cut"]];
+      const opts = [["", "nothing"], ...builtIns, ...switches.map((m) => [m.hack_id, m.name])];
       if (state.sneak && !opts.some(([v]) => v === state.sneak)) opts.push([state.sneak, state.sneak]);
       sel.replaceChildren(...opts.map(([v, t]) => { const o = el("option", "", t); o.value = v; o.selected = v === state.sneak; return o; }));
+    }
+    const dl = byId("bind-cmd-list");
+    if (dl) {
+      const vals = [
+        ...COMMANDS.map((c) => c.cmd),
+        ...hacksCache.filter((m) => moduleKind(m) === "switch").map((m) => m.hack_id),
+      ];
+      dl.replaceChildren(...vals.map((v) => { const o = el("option"); o.value = v; return o; }));
     }
   }
 

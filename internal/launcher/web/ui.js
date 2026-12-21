@@ -151,6 +151,12 @@ function showView(name, opts = {}) {
 window.showView = showView;
 window.currentView = currentView;
 window.isViewVisible = isViewVisible;
+window.resetLayout = () => {
+  store.clear("ui.");
+  layout = normalizeLayout(null);
+  renderLayout();
+  syncURL(false);
+};
 
 paneEls.forEach((pane, slot) => {
   pane.querySelector(".pane-nav").addEventListener("click", (e) => {
@@ -242,6 +248,8 @@ function renderConn() {
   connBtn.title = "Connection details" + (lastHealth?.bridge?.detail ? ". " + lastHealth.bridge.detail : "");
   stale.hidden = !(isStale || (!lastHealth && healthFails > 0));
   byId("panic").disabled = !lastHealth || isStale;
+  const cutBtn = byId("quick-cut");
+  if (cutBtn) cutBtn.disabled = !inGameFromHealth(lastHealth);
   const pop = byId("conn-pop");
   if (!pop.hidden) {
     renderChecks(byId("conn-pop-checks"), lastHealth, false);
@@ -539,12 +547,24 @@ function paletteSource() {
   const items = [];
   for (const v of VIEWS) items.push({ kind: "view", icon: VIEW_ICONS[v], label: v[0].toUpperCase() + v.slice(1), run: () => showView(v) });
   for (const id of JOB_PANELS) items.push({ kind: "job", icon: jobById(id).icon, label: jobById(id).label, keywords: "job task " + id, run: () => window.showJob?.(id) });
-  for (const m of hacksCache) {
-    items.push({
-      kind: "module", icon: moduleLook(m).icon, on: m.state === "On", label: m.name, keywords: m.hack_id + " " + (m.description || ""),
-      hint: m.state === "On" ? "Enter: turn off" : "Enter: turn on",
-      run: () => window.toggleModule?.(m.hack_id, m.state !== "On"),
-    });
+  for (const m of (modulesCache?.items || [])) {
+    if (moduleKind(m) !== "switch") continue;
+    if (m.hack_id) {
+      items.push({
+        kind: "module", icon: moduleLook(m).icon, on: m.state === "On", label: m.name, keywords: m.hack_id + " " + (m.description || ""),
+        hint: m.state === "On" ? "Enter: turn off" : "Enter: turn on",
+        run: () => window.toggleModule?.(m.hack_id, m.state !== "On"),
+      });
+    } else {
+      const wt = worldToggle(m);
+      if (wt) {
+        items.push({
+          kind: "module", icon: moduleLook(m).icon, on: wt.on, label: m.name, keywords: m.id + " " + (m.command || "") + " " + (m.description || ""),
+          hint: wt.on ? "Enter: turn off" : "Enter: turn on",
+          run: () => runCommand(wt.command),
+        });
+      }
+    }
   }
   for (const line of [...cmdHistory].reverse().slice(0, 8)) items.push({ kind: "recent command", icon: "clock", label: line, run: () => runCommand(line) });
   for (const c of COMMANDS) items.push({ kind: "command", icon: "script", label: c.cmd + (c.args ? " " + c.args : ""), hint: c.hint, run: () => { cmdInput.value = c.cmd + (c.args ? " " : ""); cmdInput.focus(); } });

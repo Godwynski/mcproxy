@@ -3,6 +3,6 @@
 
 - [AutoBuilder & mcstructure (`hack.AutoBuilder`, `internal/mcstructure`, `proxy.AutoBuildView`)](autobuilder.md) - Survival .mcstructure AutoBuilder module, NBT blueprint parser/library, and session-scoped HTTP control surface (verified)
 - [Diamond Miner (`hack.DiamondMiner`, `internal/miner`)](diamond-miner.md) - Autonomous diamond/ore mining state machine backed by the internal/miner A* pathfinder and chunk grid (verified)
-- [Hack Manager (`hack.Manager`, `hack.Module`, `hack.Base`)](hack-manager.md) - Cheat/survival module registry, 20 Hz tick loop, packet dispatch, ClickGUI forms, and hacks.json presets (verified)
+- [Hack Manager (`hack.Manager`, `hack.Module`, `hack.Base`)](hack-manager.md) - Cheat/survival module registry, 20 Hz tick loop, packet dispatch, ClickGUI forms, and hacks.json presets (current)
 - [Hack World (`hack.World`, `hack.Self`, `hack.Entity`)](hack-world.md) - Live packet-tracked mirror of player state, entities, inventory, containers, and cooperative slot/break locks (verified)
 - [Input Automation (`internal/keybind`, `internal/macro`)](input-automation.md) - Windows PC hotkeys, in-game double-tap-sneak gesture, and deterministic tick-driven macro engine (verified)

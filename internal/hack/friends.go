@@ -136,6 +136,8 @@ func (m *FriendsModule) setConfigDir(dir string) {
 	}
 }
 
+func (m *FriendsModule) BackgroundService() {}
+
 func (m *FriendsModule) Commands() []string { return []string{".friend"} }
 
 func (m *FriendsModule) HandleCommand(ctx Ctx, _ *World, _ string, args []string) error {

@@ -161,6 +161,12 @@ func (m *Manager) Start() {
 			m.setEnabledLocked(mod, true, false)
 		}
 	}
+	// Always-on background services (ChatLog, Social, ChestIndex, Friends) stay enabled.
+	for _, mod := range m.modules {
+		if _, svc := mod.(Service); svc && !mod.Enabled() {
+			m.setEnabledLocked(mod, true, false)
+		}
+	}
 	m.mu.Unlock()
 	go m.tickLoop()
 }
@@ -208,6 +214,9 @@ func (m *Manager) Panic() {
 	}
 	m.mu.Lock()
 	for _, mod := range m.modules {
+		if _, svc := mod.(Service); svc {
+			continue
+		}
 		if mod.Enabled() {
 			m.setEnabledLocked(mod, false, false)
 		}
@@ -538,6 +547,7 @@ type savedModule struct {
 
 type savedFile struct {
 	Modules map[string]savedModule `json:"modules"`
+	World   map[string]bool        `json:"world,omitempty"`
 }
 
 // load applies saved settings and returns the IDs that were enabled. Caller holds mu.
@@ -734,6 +744,7 @@ type Info struct {
 	Description string            `json:"description"`
 	Enabled     bool              `json:"enabled"`
 	Transient   bool              `json:"transient,omitempty"`
+	Service     bool              `json:"service,omitempty"`
 	Settings    map[string]string `json:"settings,omitempty"`
 	Controls    []Control         `json:"controls,omitempty"`
 }
@@ -775,8 +786,9 @@ func DefaultInfos() []Info {
 
 func infoOf(mod Module) Info {
 	_, transient := mod.(Transient)
+	_, service := mod.(Service)
 	in := Info{ID: mod.ID(), Name: mod.Name(), Category: mod.Category(), Description: mod.Description(),
-		Enabled: mod.Enabled(), Transient: transient, Settings: map[string]string{}}
+		Enabled: mod.Enabled(), Transient: transient, Service: service, Settings: map[string]string{}}
 	for _, s := range mod.Settings() {
 		in.Settings[s.ID()] = s.String()
 		c := Control{ID: s.ID(), Name: s.Name(), Value: s.String()}
@@ -886,6 +898,9 @@ func (m *Manager) OpenGUI(retries int) error {
 	m.mu.Lock()
 	counts := map[string][2]int{}
 	for _, mod := range m.modules {
+		if _, svc := mod.(Service); svc {
+			continue
+		}
 		c := counts[mod.Category()]
 		c[1]++
 		if mod.Enabled() {
@@ -926,6 +941,9 @@ func (m *Manager) openCategory(cat string, retries int) error {
 	var mods []Module
 	var buttons []button
 	for _, mod := range m.modules {
+		if _, svc := mod.(Service); svc {
+			continue
+		}
 		if mod.Category() == cat {
 			mods = append(mods, mod)
 			buttons = append(buttons, button{Text: mod.Name() + "\n" + onOff(mod.Enabled())})

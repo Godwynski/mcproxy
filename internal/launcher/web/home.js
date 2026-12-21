@@ -342,8 +342,8 @@
     const mSearch = String(xray?.state || "").match(/Search:\s*([^,)]+)/i);
     if (document.activeElement !== xraySearch) xraySearch.value = mSearch ? mSearch[1].trim() : "";
     byId("xray-search-clear").hidden = !mSearch;
-    for (const id of ["profile-save", "profile-apply"]) byId(id).disabled = !inGame;
   }
+  byId("xray-settings-btn")?.addEventListener("click", () => window.focusModule?.("xray"));
   byId("xray-preset").addEventListener("change", (e) => runCommand(".xray " + e.target.value));
   byId("xray-search-form").addEventListener("submit", (e) => {
     e.preventDefault();
@@ -361,7 +361,7 @@
     const box = byId("preset-quick");
     byId("preset-group").hidden = !presets.length;
     box.replaceChildren(...presets.slice(0, 6).map((p) => {
-      const diff = presetDiff(p, hacksCache);
+      const diff = presetDiff(p, hacksCache, modulesCacheSafe()?.items);
       const b = el("button", "btn sm", p.name);
       b.type = "button";
       b.title = `Load ${p.name}: turns on ${diff.turnOn.length}, off ${diff.turnOff.length}` +
@@ -412,7 +412,26 @@
   function syncChatChip() {
     chatChip.setAttribute("aria-pressed", String(showChat));
     chatChip.classList.toggle("on", showChat);
+    const form = byId("home-chat-form");
+    if (form) form.hidden = !showChat;
   }
+  byId("home-chat-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const input = byId("home-chat-input");
+    const btn = byId("home-chat-send");
+    const message = input?.value.trim();
+    if (!message || !inGame) return;
+    if (btn) btn.disabled = true;
+    try {
+      await request("/api/chat/send", { message });
+      input.value = "";
+      window.pullChat?.(true);
+    } catch (err) {
+      toast(err.message, { error: true });
+    } finally {
+      if (btn) btn.disabled = !inGame;
+    }
+  });
   chatChip.addEventListener("click", () => {
     showChat = !showChat;
     store.set("ui.feedChat", showChat);

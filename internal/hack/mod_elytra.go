@@ -484,7 +484,11 @@ func (m *Elytra) drawHUD(ctx Ctx, w *World) error {
 		m.hudWait = elytraHUDTicks / 2
 	}
 	m.hudShown = true
-	return ctx.SendToClient(&packet.SetTitle{ActionType: packet.TitleActionSetActionBar, Text: text, RemainDuration: 30, FadeOutDuration: 5})
+	prio := ActionbarHUD
+	if m.warning != "" {
+		prio = ActionbarWarn
+	}
+	return w.ShowActionbar(ctx, prio, text, 30, 5)
 }
 
 func (m *Elytra) clearHUD(ctx Ctx) {

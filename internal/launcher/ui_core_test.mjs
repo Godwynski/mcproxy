@@ -378,7 +378,7 @@ test("pinnedModules, activeModules, dimensionBadge, and starterPins helpers", ()
   // starterPins: default priority order filtered to available hacks
   assert.deepEqual(
     core.starterPins(hacks).map((m) => m.hack_id),
-    ["lavaguard", "autotunnel", "fullbright", "killaura"]
+    ["lavaguard", "fullbright", "killaura"]
   );
   assert.deepEqual(
     core.starterPins(hacks, ["fly", "fullbright", "nope"]).map((m) => m.hack_id),
@@ -579,7 +579,7 @@ test("checkRows shows every check, or only the ones that need attention", () => 
 test("every module tile has an icon and something short to say", () => {
   const { icon, hint, name } = core.moduleLook({ hack_id: "killaura", name: "KillAura", description: "Automatically attacks nearby living entities." });
   assert.deepEqual([icon, hint, name], ["sword", "Hits what is near", "KillAura"]);
-  assert.equal(core.moduleLook({ id: "night_vision", name: "Night Vision (Experimental)" }).name, "Night Vision");
+  assert.equal(core.moduleLook({ id: "xray", name: "X-ray" }).name, "X-ray");
   const fresh = core.moduleLook({ hack_id: "brandnew", name: "BrandNew", category: "Hacks · Combat", description: "Does a thing." });
   assert.deepEqual(norm(fresh), { icon: "sword", hint: "Does a thing.", name: "BrandNew" }, "a module added later falls back to its category and description");
   assert.deepEqual(norm(core.moduleLook(undefined)), { icon: "cube", hint: "", name: "" });
@@ -715,14 +715,9 @@ test("jobStartCommand repeats each job's last settings", () => {
   assert.equal(core.jobStartCommand("place", hacks), ".place start hollow");
   assert.equal(core.jobStartCommand("tunnel", hacks), ".autotunnel start debris 40", "debris mode has no direction");
   assert.equal(
-    core.jobStartCommand("tunnel3x3", [{ hack_id: "autotunnel", settings: { mode: "3x3", direction: "ne", length: "120" } }]),
+    core.jobStartCommand("tunnel", [{ hack_id: "autotunnel", settings: { mode: "3x3", direction: "ne", length: "120" } }]),
     ".autotunnel start 3x3 ne 120"
   );
-  assert.equal(
-    core.jobStartCommand("tunnel3x3", [{ hack_id: "autotunnel", settings: { mode: "regular" } }]),
-    ".autotunnel start 3x3 facing 0"
-  );
-  assert.equal(core.jobStartCommand("tunnel", [{ hack_id: "autotunnel", settings: { mode: "3x3" } }]), ".autotunnel start regular facing 0");
   assert.equal(core.jobStartCommand("tunnel", []), ".autotunnel start regular facing 0", "defaults without settings");
   assert.equal(core.jobStartCommand("miner", null), ".miner start");
   assert.equal(core.jobStartCommand("move", hacks), "", "Move has no one-click start");
@@ -735,8 +730,7 @@ test("jobLogMatch routes proxy messages to the right job log", () => {
   assert.ok(!core.jobLogMatch("miner", "Area corner 1: 1 2 3"));
   assert.ok(core.jobLogMatch("place", "Place corner 1: 0 64 0"));
   assert.ok(core.jobLogMatch("tunnel", "AutoTunnel: stopped (pickaxe worn)"));
-  assert.ok(!core.jobLogMatch("tunnel", "AutoTunnel (3×3): reached target (10, 20) (5 blocks)"));
-  assert.ok(core.jobLogMatch("tunnel3x3", "AutoTunnel (3×3): reached target (10, 20) (5 blocks)"));
+  assert.ok(core.jobLogMatch("tunnel", "AutoTunnel (3×3): reached target (10, 20) (5 blocks)"));
   assert.ok(core.jobLogMatch("cut", "Packet cut armed"));
   assert.ok(!core.jobLogMatch("cut", "TreeChop: cutting oak"), "word boundary: 'cutting' is not packet cut");
   assert.ok(!core.jobLogMatch("build", "anything"), "AutoBuild keeps its own activity list");
@@ -797,4 +791,17 @@ test("Elytra is a switch in Modules, and its flights are a job with their own pa
   assert.ok(!core.jobLogMatch("elytra", "VoidRescue: falling into the void at Y=-50, opening elytra and boosting up."), "VoidRescue keeps out of the flight log");
   const nav = core.helpSections(core.COMMANDS).find((s) => s.title === "Navigation");
   assert.ok(nav.items.some((x) => x.cmd === ".efly"), ".efly is listed in Help under Navigation");
+});
+
+test("background services are hidden from switches, tunnel3x3 normalizes to tunnel, and target_name appears in connSummary", () => {
+  assert.equal(core.moduleKind({ id: "hack_friends", hack_id: "friends", service: true, state: "On" }), "service");
+  assert.equal(core.onCount([{ id: "hack_friends", hack_id: "friends", service: true, state: "On" }, { id: "hack_esp", hack_id: "esp", state: "On" }]), 1);
+  assert.deepEqual(core.runningJobs({ running_jobs: ["tunnel3x3"] }).map((j) => j.id), ["tunnel"]);
+  assert.equal(core.connSummary({ active_sessions: 1, upstream_state: "connected", player: "Steve", target_name: "MyRealm", ping_ms: 42 }).text, "Steve, MyRealm, 42 ms");
+  const diff = core.presetDiff(
+    { name: "mine", enabled: ["fullbright"], world: { daylight: true, hud: false } },
+    [{ hack_id: "fullbright", name: "Fullbright", state: "Off" }],
+    [{ id: "daylight", name: "Local Daylight", state: "Off" }, { id: "hud", name: "Actionbar HUD", state: "On" }]
+  );
+  assert.deepEqual(norm(diff), { turnOn: ["Fullbright", "Local Daylight"], turnOff: ["Actionbar HUD"] });
 });

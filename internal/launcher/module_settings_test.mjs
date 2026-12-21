@@ -142,7 +142,7 @@ test("the tray shows the description, a plain risk note, the settings and only t
   assert.deepEqual(p.captured.map((a) => [a[0], a[2]]), [["killaura", "KillAura"]]);
 
   p.gear("coordinates").click();
-  assert.deepEqual(shown(), ["pin", "default", "cmd"]);
+  assert.deepEqual(shown(), ["pin", "key", "default", "cmd"]);
 
   p.gear("hack_diamondminer").click();
   assert.deepEqual(shown(), ["key"]);

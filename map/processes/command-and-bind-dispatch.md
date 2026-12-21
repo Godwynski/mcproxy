@@ -22,13 +22,13 @@ Funneling all four input surfaces through `Proxy.RunCommand` / `Proxy.RunBind` -
 ## Steps
 
 1. Entry triggers:
-   - In-game chat `Text` packet starting with `.` in `session.clientToServer` -> `session.command` (`internal/proxy/session.go:356`).
-   - Web UI `POST /api/command` (`internal/launcher/server.go:120-135`, `internal/launcher/server.go:217`) or `-control` server (`cmd/proxy/control.go`) -> `Proxy.RunCommand` (`internal/proxy/relay.go:432`).
+   - In-game chat `Text` packet starting with `.` in `session.clientToServer` -> `session.command` (`internal/proxy/session.go:358`).
+   - Web UI `POST /api/command` (`internal/launcher/server.go:120-135`, `internal/launcher/server.go:217`) or `-control` server (`cmd/proxy/control.go`) -> `Proxy.RunCommand` (`internal/proxy/relay.go:444`).
    - Windows hotkey (`cmd/proxy/main.go:211-218`) -> `Proxy.RunBind` (`internal/proxy/keybinds.go:108`).
    - Double-tap-sneak in `PlayerAuthInput` -> `session.observeSneakGesture` (`internal/proxy/keybinds.go:127`).
 2. Expand `config.json` `aliases` once via `s.expandAlias` (no recursive alias loops).
-3. If `s.hacks != nil`, try `s.hacks.Command(line)` first (`.gui`, `.t`, `.set`, `.preset`, `.hacks`, `.info`, module `Commander` commands like `.miner`, and direct `.<module>` toggle or `.<module> <setting> <value>`) (`internal/hack/manager.go:600-668`).
-4. Otherwise dispatch built-in session commands (`.xray`, `.hud`, `.daylight`, `.weather`, `.nightvision`, `.coords`, `.profile`, `.pos`, `.ping`, `.xstats`, `.death`, `.wp`, `.cut` incl. `.cut idle`, `.dropcut`, `.help`) (`internal/proxy/session.go:424-497`).
+3. If `s.hacks != nil`, try `s.hacks.Command(line)` first (`.gui`, `.t`, `.set`, `.preset`, `.hacks`, `.info`, module `Commander` commands like `.miner`, and direct `.<module>` toggle or `.<module> <setting> <value>`) (`internal/hack/manager.go:610-678`).
+4. Otherwise dispatch built-in session commands (`.xray`, `.hud`, `.daylight`, `.weather`, `.nightvision`, `.coords`, `.profile`, `.pos`, `.ping`, `.xstats`, `.death`, `.wp`, `.cut` incl. `.cut idle`, `.dropcut`, `.help`) (`internal/proxy/session.go:426-499`).
 5. Append output lines to `Proxy.feed` and write local `packet.Text` to the client (`internal/proxy/session.go:104-110`).
 
 ## If you change this

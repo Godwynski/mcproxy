@@ -97,7 +97,7 @@ func TestModsMenuCategoryNavigationXrayAndUpstreamForms(t *testing.T) {
 	// Open root categorized menu -> navigate into Visibility -> toggle X-ray ON.
 	chat(t, client, ".mods")
 	rootForm, rootData := readModForm(t, client, "World Mods")
-	replyButton(t, client, rootForm.FormID, buttonIndex(t, rootData, "Visibility"))
+	replyButton(t, client, rootForm.FormID, buttonIndex(t, rootData, "Render & X-ray"))
 
 	visForm, visData := readModForm(t, client, "World Mods · Visibility")
 	replyButton(t, client, visForm.FormID, buttonIndex(t, visData, "X-ray · Off"))
@@ -116,7 +116,7 @@ func TestModsMenuCategoryNavigationXrayAndUpstreamForms(t *testing.T) {
 		t.Fatalf("root summary should list active X-ray, got %q", secondRootData.Content)
 	}
 	replyButton(t, client, rootForm.FormID, 0) // stale!
-	replyButton(t, client, secondRoot.FormID, buttonIndex(t, secondRootData, "Visibility"))
+	replyButton(t, client, secondRoot.FormID, buttonIndex(t, secondRootData, "Render & X-ray"))
 	visForm2, visData2 := readModForm(t, client, "World Mods · Visibility")
 	replyButton(t, client, visForm2.FormID, buttonIndex(t, visData2, "X-ray · On"))
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "OFF") {
@@ -154,7 +154,7 @@ func TestModsMenuCoordinatesAndUnsupportedXray(t *testing.T) {
 	// Visibility menu must mark X-ray unavailable on non-hashed server.
 	chat(t, client, ".mods")
 	root, rootData := readModForm(t, client, "World Mods")
-	replyButton(t, client, root.FormID, buttonIndex(t, rootData, "Visibility"))
+	replyButton(t, client, root.FormID, buttonIndex(t, rootData, "Render & X-ray"))
 	vis, visData := readModForm(t, client, "World Mods · Visibility")
 	if !strings.Contains(visData.Content, "unavailable") {
 		t.Fatalf("expected X-ray unavailable note, got %q", visData.Content)
@@ -210,7 +210,7 @@ func TestPanicRestoresOverridesWhilePreservingPendingUpstreamForm(t *testing.T) 
 
 	chat(t, client, ".mods")
 	root, rootData := readModForm(t, client, "World Mods")
-	replyButton(t, client, root.FormID, buttonIndex(t, rootData, "Visibility"))
+	replyButton(t, client, root.FormID, buttonIndex(t, rootData, "Render & X-ray"))
 	vis, visData := readModForm(t, client, "World Mods · Visibility")
 	replyButton(t, client, vis.FormID, buttonIndex(t, visData, "Local Daylight · Off"))
 	if st := next[*packet.SetTime](t, client); st.Time != 6000 {
@@ -270,11 +270,7 @@ func TestProfileSeparationAndWaypointScoping(t *testing.T) {
 		t.Fatalf("wp add = %q", msg)
 	}
 
-	chat(t, c1, ".mods")
-	r1, r1d := readModForm(t, c1, "World Mods")
-	replyButton(t, c1, r1.FormID, buttonIndex(t, r1d, "Profiles"))
-	p1, p1d := readModForm(t, c1, "World Mods · Profiles")
-	replyButton(t, c1, p1.FormID, buttonIndex(t, p1d, "Save Session"))
+	chat(t, c1, ".profile save")
 	if msg := next[*packet.Text](t, c1).Message; !strings.Contains(msg, "realm:101") {
 		t.Fatalf("save profile msg = %q", msg)
 	}
@@ -401,11 +397,7 @@ func TestModsXrayModeToggleAndManualNightVisionPrecedence(t *testing.T) {
 	next[*packet.Text](t, client)
 
 	// Save profile while X-ray is active: outline X-ray never turns Night Vision on, so it must not save as on.
-	chat(t, client, ".mods")
-	r2, r2d := readModForm(t, client, "World Mods")
-	replyButton(t, client, r2.FormID, buttonIndex(t, r2d, "Profiles"))
-	p2, p2d := readModForm(t, client, "World Mods · Profiles")
-	replyButton(t, client, p2.FormID, buttonIndex(t, p2d, "Save Session"))
+	chat(t, client, ".profile save")
 	next[*packet.Text](t, client)
 
 	saved := profiles.Get("realm:777")
@@ -413,44 +405,29 @@ func TestModsXrayModeToggleAndManualNightVisionPrecedence(t *testing.T) {
 		t.Fatal("X-ray must not persist as manual NightVision=true")
 	}
 
-	// Turn X-ray OFF, then manually enable Night Vision via .mods.
+	// Turn X-ray OFF, then enable Fullbright via .nightvision alias.
 	chat(t, client, ".xray off")
 	next[*packet.Text](t, client)
 
-	chat(t, client, ".mods")
-	r3, r3d := readModForm(t, client, "World Mods")
-	replyButton(t, client, r3.FormID, buttonIndex(t, r3d, "Visibility"))
-	v3, v3d := readModForm(t, client, "World Mods · Visibility")
-	replyButton(t, client, v3.FormID, buttonIndex(t, v3d, "Night Vision"))
+	chat(t, client, ".nightvision on")
 	if eff := next[*packet.MobEffect](t, client); eff.Operation != packet.MobEffectAdd {
-		t.Fatalf("expected manual Night Vision add, got %+v", eff)
+		t.Fatalf("expected Fullbright Night Vision add, got %+v", eff)
 	}
 	next[*packet.Text](t, client)
 
-	// Now toggle X-ray ON and OFF: manual Night Vision must stay ON!
-	chat(t, client, ".xray on")
-	next[*packet.Text](t, client)
-	chat(t, client, ".xray off")
-	next[*packet.Text](t, client)
-
-	// Open Visibility menu and confirm Night Vision still reports On (no dead X-ray Style button).
+	// Open Render & X-ray menu and confirm removed Night Vision (Exp) and X-ray Style buttons are gone.
 	chat(t, client, ".mods")
 	r4, r4d := readModForm(t, client, "World Mods")
-	replyButton(t, client, r4.FormID, buttonIndex(t, r4d, "Visibility"))
+	replyButton(t, client, r4.FormID, buttonIndex(t, r4d, "Render & X-ray"))
 	_, v4d := readModForm(t, client, "World Mods · Visibility")
-	buttonIndex(t, v4d, "Night Vision (Exp) · On")
 	for _, b := range v4d.Buttons {
-		if strings.Contains(b.Text, "X-ray Style") {
-			t.Fatalf("removed X-ray Style button should not appear, got %+v", v4d.Buttons)
+		if strings.Contains(b.Text, "X-ray Style") || strings.Contains(b.Text, "Night Vision") {
+			t.Fatalf("removed button should not appear, got %+v", v4d.Buttons)
 		}
 	}
 
 	// Save profile and verify XrayStyle persisted as "outline".
-	chat(t, client, ".mods")
-	r5, r5d := readModForm(t, client, "World Mods")
-	replyButton(t, client, r5.FormID, buttonIndex(t, r5d, "Profiles"))
-	p5, p5d := readModForm(t, client, "World Mods · Profiles")
-	replyButton(t, client, p5.FormID, buttonIndex(t, p5d, "Save Session"))
+	chat(t, client, ".profile save")
 	next[*packet.Text](t, client)
 	if got := profiles.Get("realm:777").XrayStyleOrDefault(); got != xray.StyleOutline {
 		t.Fatalf("saved XrayStyle = %q, want %q", got, xray.StyleOutline)
@@ -478,7 +455,7 @@ func TestWorldToolDirectCommandsAndCatalog(t *testing.T) {
 		t.Fatalf("weather reply = %q", msg)
 	}
 	chat(t, client, ".nightvision on")
-	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Night Vision") || !strings.Contains(msg, "On") {
+	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Fullbright") || !strings.Contains(msg, "ON") {
 		t.Fatalf("nightvision reply = %q", msg)
 	}
 	chat(t, client, ".coords on")
@@ -501,8 +478,9 @@ func TestWorldToolDirectCommandsAndCatalog(t *testing.T) {
 	for id, want := range map[string]string{
 		"daylight":      ".daylight",
 		"clear_weather": ".weather",
-		"night_vision":  ".nightvision",
 		"coordinates":   ".coords",
+		"hud":           ".hud",
+		"xray":          ".xray",
 	} {
 		if cmds[id] != want {
 			t.Fatalf("catalog[%q].Command = %q, want %q", id, cmds[id], want)

@@ -24,7 +24,7 @@ Every module needs consistent player coordinates, health, entity positions, and 
 - `World.moveToHotbar` (`world_inventory.go`): moves an inventory stack to a hotbar slot for a module (VoidRescue and Elytra rockets).
 - Live snapshot: `livestate.go` exports `LiveState` (including `Area`/`AreaActive`, `Placer`/`PlacerActive`, `Elytra` flight status and `Corrections`, the server's movement corrections since joining) for World Launcher's `/api/live` HUD.
 
-Citations: `internal/hack/world.go:17-38`, `internal/hack/world.go:86-170`, `internal/hack/world.go:338`, `internal/hack/livestate.go`, `internal/hack/world_actions.go`, `internal/hack/invscreen.go`.
+Citations: `internal/hack/world.go:17-38`, `internal/hack/world.go:86-170`, `internal/hack/world.go:345`, `internal/hack/livestate.go`, `internal/hack/world_actions.go`, `internal/hack/invscreen.go`.
 
 ## Connected to
 

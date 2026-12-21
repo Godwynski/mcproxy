@@ -315,7 +315,7 @@ test("Chunkbase asks for the link once, then opens at the spot on show", async (
   assert.deepEqual([at(1).x, at(1).dimension], ["-100", "end"], "the dimension you look at, not the one you are in");
 });
 
-test("an item found in a chest opens as a spot where the chest is", async () => {
+test("an item found in a chest opens in the place tray with save-as-waypoint option", async () => {
   const chest = { x: 4, y: 70, z: 9, dimension: 1, count: 3, items: [{ name: "minecraft:diamond", count: 3 }] };
   const p = await open(world(), { chests: [chest, { ...chest, x: -110, z: -1264, dimension: 0 }] });
   p.get("chest-search-input").value = "diamond";
@@ -324,5 +324,8 @@ test("an item found in a chest opens as a spot where the chest is", async () => 
   const found = p.get("chest-search-list").children;
   assert.deepEqual(found.map((li) => li.querySelector(".far").textContent), ["2m E", "Nether"], "yours first, the others say where they are");
   opener(found[1]).click();
-  assert.deepEqual([p.shown(), p.trays(), p.get("spot-name").value, p.get("spot-coords").value], [1, ["spot-sheet"], "Chest: diamond", "4, 70, 9"]);
+  assert.deepEqual([p.shown(), p.trays(), p.get("place-name").textContent, p.get("place-where").textContent], [1, ["place-sheet"], "diamond ×3", "4, 70, 9"]);
+  assert.equal(p.get("place-save-wp").hidden, false);
+  p.get("place-save-wp").click();
+  assert.deepEqual([p.trays(), p.get("spot-name").value, p.get("spot-coords").value], [["spot-sheet"], "Chest: diamond", "4, 70, 9"]);
 });

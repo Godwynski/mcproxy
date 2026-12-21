@@ -14,7 +14,7 @@ description: Frame-based X-ray ore/storage outlines, bounded ChunkCache, and blo
 
 ## Why this shape
 
-`ChunkCache` (starts at `512` columns, LRU eviction; `PrunePublisher` grows it to the server view radius, capped at 4096 columns, so the nearest chunks, which load first, are not the first evicted) serves double duty: it indexes ore and container coordinates for instant X-ray outline toggling and serves block lookups (`blockat.go`) to `DiamondMiner` and `AutoBuilder`. Glass X-ray mode was removed (`internal/proxy/session.go:486-487`: `"Glass X-ray was removed. X-ray now always uses frames: .xray outline or .xray storage"`). `fillerBlocks` and `restoreClickedBlock` are gone; only `StyleGlass` and `StyleBoth` constants remain in `internal/xray/outline.go:64-76` to normalize legacy profiles and reject old commands.
+`ChunkCache` (starts at `512` columns, LRU eviction; `PrunePublisher` grows it to the server view radius, capped at 4096 columns, so the nearest chunks, which load first, are not the first evicted) serves double duty: it indexes ore and container coordinates for instant X-ray outline toggling and serves block lookups (`blockat.go`) to `DiamondMiner` and `AutoBuilder`. Glass X-ray mode was removed (`internal/proxy/session.go:488-489`: `"Glass X-ray was removed. X-ray now always uses frames: .xray outline or .xray storage"`). `fillerBlocks` and `restoreClickedBlock` are gone; only `StyleGlass` and `StyleBoth` constants remain in `internal/xray/outline.go:64-76` to normalize legacy profiles and reject old commands.
 
 ## Shape
 
@@ -22,7 +22,7 @@ description: Frame-based X-ray ore/storage outlines, bounded ChunkCache, and blo
 - `ChunkCache`: thread-safe LRU of `ChunkKey` columns + `SubChunkKey` sub-chunks + indexed `targets` map; also answers `SubChunkRequest` replays and provides `BlockAt` lookups.
 - `OutlineTracker` & `Visuals`: manages client-side 3D debug-shape wireframe boxes and auto night-vision visuals, synced on chunk/block updates and dimension changes.
 
-Citations: `internal/xray/xray.go:26-84`, `internal/xray/cache.go:13-83`, `internal/xray/cache.go:546-564`, `internal/xray/outline.go:64-76`, `internal/xray/outline.go:355-366`, `internal/xray/visuals.go:18-36`, `internal/proxy/session.go:486-487`, `internal/proxy/session.go:503-544`.
+Citations: `internal/xray/xray.go:26-84`, `internal/xray/cache.go:13-83`, `internal/xray/cache.go:546-564`, `internal/xray/outline.go:64-76`, `internal/xray/outline.go:355-366`, `internal/xray/visuals.go:18-36`, `internal/proxy/session.go:488-489`, `internal/proxy/session.go:505-546`.
 
 ## Connected to
 
