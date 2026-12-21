@@ -3,24 +3,10 @@ package mcstructure
 import (
 	"sync"
 
-	"github.com/helix-bedrock/helix-data/blockstate"
+	"mcproxy/internal/xray"
+
 	"github.com/helix-bedrock/helix-data/data"
 )
-
-var vanillaStates = sync.OnceValue(func() map[uint32]blockstate.State {
-	states, err := data.BlockStates()
-	if err != nil {
-		return nil
-	}
-	index := make(map[uint32]blockstate.State, len(states))
-	for _, entry := range states {
-		id, err := blockstate.NetworkHash(entry.State)
-		if err == nil {
-			index[id] = entry.State
-		}
-	}
-	return index
-})
 
 var vanillaStackSizes = sync.OnceValue(func() map[string]int {
 	items, err := data.Items()
@@ -41,6 +27,6 @@ func VanillaStackSize(name string) int {
 
 // VanillaState identifies a known vanilla Bedrock block hash. Returned properties are read-only.
 func VanillaState(id uint32) (name string, properties map[string]any, found bool) {
-	state, ok := vanillaStates()[id]
+	state, ok := xray.VanillaBlockStates()[id]
 	return state.Name, state.Properties, ok
 }

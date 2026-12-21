@@ -27,6 +27,7 @@ type Engine struct {
 	mu            sync.Mutex
 	clock         func() time.Time
 	order         []string
+	rr            int
 	macros        map[string]Macro
 	running       map[string]*instance
 	runs          map[string]int
@@ -58,6 +59,7 @@ func (e *Engine) Load(f *File) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.order = nil
+	e.rr = 0
 	e.macros = map[string]Macro{}
 	e.running = map[string]*instance{}
 	e.healthLatched = map[string]bool{}
@@ -200,7 +202,15 @@ func (e *Engine) Tick(env Env) {
 	canAct := e.lastActionAt.IsZero() || now.Sub(e.lastActionAt) >= TickInterval
 	var pending *pendingStep
 
-	for _, key := range e.order {
+	n := len(e.order)
+	start := 0
+	if n > 0 {
+		start = e.rr % n
+	}
+	actedIdx := -1
+	for i := range n {
+		idx := (start + i) % n
+		key := e.order[idx]
 		inst, ok := e.running[key]
 		if !ok {
 			continue
@@ -214,7 +224,11 @@ func (e *Engine) Tick(env Env) {
 		if p := e.stepInstanceLocked(key, inst, now, env, canAct); p != nil {
 			pending = p
 			canAct = false
+			actedIdx = idx
 		}
+	}
+	if actedIdx >= 0 && n > 0 {
+		e.rr = (actedIdx + 1) % n
 	}
 	e.mu.Unlock()
 

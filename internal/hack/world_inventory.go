@@ -285,57 +285,116 @@ func (w *World) observeStackResponseServer(p *packet.ItemStackResponse) {
 	}
 }
 
+// hotbarMoveOpts customizes destination selection, tracking, and callbacks for moveToHotbarWith.
+type hotbarMoveOpts struct {
+	pickDest func(*World) (int, bool) // nil picks the first empty hotbar slot, else slot 8
+	onSend   func(reqID int32)
+	active   func(reqID int32) bool // optional guard to ignore late replies after caller reset
+	onOK     func(reqID int32, r protocol.ItemStackResponse)
+	onFail   func(reqID int32, why string)
+	quiet    bool // suppress default chat notice on server refusal
+}
+
 // moveToHotbar moves the stack in main-inventory slot src into the hotbar: into an empty slot when
 // there is one, else swapped with the last hotbar slot. It updates the local copy and the client
 // right away and rolls both back if the server refuses; who names the module in that message.
 // It returns the hotbar slot the stack goes to.
 func (w *World) moveToHotbar(ctx Ctx, src int, who string) (int, error) {
-	if src < 9 || src >= len(w.Inventory) {
-		return -1, fmt.Errorf("slot %d is not in the main inventory", src)
+	dst, _, err := w.moveToHotbarWith(ctx, src, who, hotbarMoveOpts{})
+	return dst, err
+}
+
+// moveToHotbarWith moves main-inventory slot src into a hotbar slot selected by opts.pickDest
+// (or the default empty/slot-8 rule), applies the change optimistically to w.Inventory and the
+// client, rolls both back on refusal/cancel, and invokes opts.onOK / opts.onFail.
+func (w *World) moveToHotbarWith(ctx Ctx, src int, who string, opts hotbarMoveOpts) (int, int32, error) {
+	if w == nil || ctx == nil || src < 9 || src >= len(w.Inventory) {
+		return -1, 0, fmt.Errorf("slot %d is not in the main inventory", src)
 	}
 	dst := -1
-	for i := 0; i < 9 && i < len(w.Inventory); i++ {
-		if w.ItemName(w.Inventory[i]) == "" {
-			dst = i
-			break
+	swap := false
+	if opts.pickDest != nil {
+		var ok bool
+		dst, ok = opts.pickDest(w)
+		if !ok || dst < 0 || dst >= len(w.Inventory) {
+			return -1, 0, fmt.Errorf("no free hotbar slot")
+		}
+		swap = w.Inventory[dst].Stack.Count > 0 && w.Inventory[dst].Stack.NetworkID != 0
+	} else {
+		for i := 0; i < 9 && i < len(w.Inventory); i++ {
+			if w.ItemName(w.Inventory[i]) == "" {
+				dst = i
+				break
+			}
+		}
+		swap = dst < 0
+		if swap {
+			dst = 8
 		}
 	}
-	swap := dst < 0
-	if swap {
-		dst = 8
-	}
 	from, to := w.Inventory[src], w.Inventory[dst]
+	if from.Stack.Count == 0 {
+		return -1, 0, fmt.Errorf("slot %d is empty", src)
+	}
 	srcInfo := protocol.StackRequestSlotInfo{Container: protocol.FullContainerName{ContainerID: protocol.ContainerInventory}, Slot: byte(src), StackNetworkID: from.StackNetworkID}
 	dstInfo := protocol.StackRequestSlotInfo{Container: protocol.FullContainerName{ContainerID: protocol.ContainerHotBar}, Slot: byte(dst), StackNetworkID: to.StackNetworkID}
 	var act protocol.StackRequestAction
+	newSrc := to
 	if swap {
 		act = &protocol.SwapStackRequestAction{Source: srcInfo, Destination: dstInfo}
 	} else {
 		place := &protocol.PlaceStackRequestAction{}
 		place.Count, place.Source, place.Destination = byte(from.Stack.Count), srcInfo, dstInfo
 		act = place
+		newSrc = protocol.ItemInstance{}
 	}
+	reqID := w.Inv.NextRequestID()
+	restored := false
 	restore := func() {
+		if restored {
+			return
+		}
+		if opts.active != nil && !opts.active(reqID) {
+			return
+		}
+		restored = true
 		w.Inventory[src], w.Inventory[dst] = from, to
 		_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(src), NewItem: from})
 		_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(dst), NewItem: to})
+		if opts.onFail != nil {
+			opts.onFail(reqID, "refused")
+		}
 	}
-	reqID := w.Inv.NextRequestID()
 	done := func(r protocol.ItemStackResponse) {
+		if opts.active != nil && !opts.active(reqID) {
+			return
+		}
 		if r.Status != protocol.ItemStackResponseStatusOK {
 			restore()
-			_ = ctx.Say(who + ": the server refused moving " + itemLabelOf(w, from) + " to the hotbar.")
+			if !opts.quiet && who != "" {
+				_ = ctx.Say(who + ": the server refused moving " + itemLabelOf(w, from) + " to the hotbar.")
+			}
 			return
 		}
 		w.applyStackSlots(ctx, r)
+		if opts.onOK != nil {
+			opts.onOK(reqID, r)
+		}
+	}
+	if opts.onSend != nil {
+		opts.onSend(reqID)
 	}
 	if err := w.Inv.Send(ctx, w.Self.RuntimeID, protocol.ItemStackRequest{RequestID: reqID, Actions: []protocol.StackRequestAction{act}}, restore, done); err != nil {
-		return -1, fmt.Errorf("could not move %s to the hotbar: %v", itemLabelOf(w, from), err)
+		if opts.onFail != nil {
+			restored = true
+			opts.onFail(reqID, err.Error())
+		}
+		return -1, 0, fmt.Errorf("could not move %s to the hotbar: %v", itemLabelOf(w, from), err)
 	}
-	w.Inventory[src], w.Inventory[dst] = to, from
-	_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(src), NewItem: to})
+	w.Inventory[src], w.Inventory[dst] = newSrc, from
+	_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(src), NewItem: newSrc})
 	_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(dst), NewItem: from})
-	return dst, nil
+	return dst, reqID, nil
 }
 
 // itemLabelOf is an item's plain name for chat ("firework rocket").

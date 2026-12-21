@@ -452,3 +452,74 @@ func TestClimbReRequestsTheGlideOnlyRarely(t *testing.T) {
 			3*voidRescueRedeploy, deploys, voidRescueRedeploy)
 	}
 }
+
+func TestVoidRescueCommandWhileDisabledEnablesAndDeploys(t *testing.T) {
+	w := rescueWorld()
+	w.Inventory[2] = item(idRescueRocket, 8)
+	w.Self.HeldSlot = 0
+	ctx := &fakeCtx{}
+	vr := NewVoidRescue()
+	mgr := NewManager(ctx, w, "", []Module{vr})
+
+	if vr.Enabled() {
+		t.Fatal("VoidRescue should start disabled")
+	}
+	handled, err := mgr.Command(".rescue")
+	if !handled || err != nil {
+		t.Fatalf("Command(.rescue): handled=%v err=%v", handled, err)
+	}
+	if !vr.Enabled() || vr.state != voidRescueDeploy || !w.Self.SlotBorrowed() {
+		t.Fatalf("expected module enabled and deploying with slot borrowed: enabled=%v state=%d borrowed=%v",
+			vr.Enabled(), vr.state, w.Self.SlotBorrowed())
+	}
+
+	// First input through Manager must rewrite pitch and set StartGliding because module is now enabled.
+	in := authInput(mgl32.Vec3{0.5, 50 + EyeHeight, 0.5}, 1)
+	in.Pitch = 10
+	out, drop := mgr.HandleClient(in)
+	if drop {
+		t.Fatal("input dropped")
+	}
+	p := out.(*packet.PlayerAuthInput)
+	if !p.InputData.Load(packet.InputFlagStartGliding) || p.Pitch != voidRescueClimbPitch {
+		t.Fatalf("expected deploy input with climb pitch, got gliding=%v pitch=%v",
+			p.InputData.Load(packet.InputFlagStartGliding), p.Pitch)
+	}
+	mgr.tickOnce()
+
+	// Confirm glide and advance ticks through Manager until a rocket fires.
+	md := protocol.NewEntityMetadata()
+	md.SetFlag(protocol.EntityDataKeyFlags, protocol.EntityDataFlagGliding)
+	mgr.HandleServer(&packet.SetActorData{EntityRuntimeID: w.Self.RuntimeID, EntityMetadata: md})
+	fired := false
+	for tick := uint64(2); tick <= 8 && !fired; tick++ {
+		next := authInput(mgl32.Vec3{0.5, 50 + EyeHeight, 0.5}, tick)
+		res, _ := mgr.HandleClient(next)
+		_, fired = rocketUses(res.(*packet.PlayerAuthInput))
+		mgr.tickOnce()
+	}
+	if !fired {
+		t.Fatal("expected rocket to fire via Manager after .rescue while disabled")
+	}
+
+	// Stopping releases slotBorrowVoidRescue.
+	if handled, err := mgr.Command(".rescue stop"); !handled || err != nil {
+		t.Fatalf("Command(.rescue stop): handled=%v err=%v", handled, err)
+	}
+	if w.Self.SlotBorrowed() {
+		t.Fatal("slot borrow leaked after .rescue stop")
+	}
+
+	// Running .rescue while disabled without an elytra must leave the module disabled and slot unborrowed.
+	vr2 := NewVoidRescue()
+	w2 := rescueWorld()
+	w2.Armour[1] = protocol.ItemInstance{}
+	w2.Inventory[0] = item(idRescueRocket, 8)
+	mgr2 := NewManager(&fakeCtx{}, w2, "", []Module{vr2})
+	if handled, err := mgr2.Command(".rescue"); !handled || err != nil {
+		t.Fatalf("Command(.rescue) without elytra: handled=%v err=%v", handled, err)
+	}
+	if vr2.Enabled() || w2.Self.SlotBorrowed() {
+		t.Fatalf("failed .rescue enabled module or borrowed slot: enabled=%v borrowed=%v", vr2.Enabled(), w2.Self.SlotBorrowed())
+	}
+}

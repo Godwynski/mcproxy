@@ -74,8 +74,21 @@ func TestMacroAPIWorkflowAndValidation(t *testing.T) {
 	if rec := putReq(origin, `{"macros":[{"name":"bad","steps":[{"type":"cmd","cmd":"nodot"}]}]}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "must start with '.'") {
 		t.Fatalf("invalid PUT: %d %s", rec.Code, rec.Body.String())
 	}
+	for _, emptyWrapped := range []string{`{"raw":""}`, `{"raw":"   \n\t  "}`} {
+		if rec := putReq(origin, emptyWrapped); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "empty") {
+			t.Fatalf("whitespace wrapped PUT %s: got %d %s, want 400 empty", emptyWrapped, rec.Code, rec.Body.String())
+		}
+	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("invalid PUT should not have created file")
+	}
+
+	// Wrapped valid {"raw": "..."} unwraps and saves.
+	if rec := putReq(origin, `{"raw":"{\"macros\":[]}"}`); rec.Code != http.StatusOK {
+		t.Fatalf("wrapped valid PUT: %d %s", rec.Code, rec.Body.String())
+	}
+	if rt.reloads != 1 {
+		t.Fatalf("reloads after wrapped PUT = %d, want 1", rt.reloads)
 	}
 
 	// PUT valid macros.json saves atomically and reloads engine.
@@ -83,8 +96,8 @@ func TestMacroAPIWorkflowAndValidation(t *testing.T) {
 	if rec := putReq(origin, valid); rec.Code != http.StatusOK {
 		t.Fatalf("valid PUT: %d %s", rec.Code, rec.Body.String())
 	}
-	if rt.reloads != 1 {
-		t.Fatalf("reloads = %d, want 1", rt.reloads)
+	if rt.reloads != 2 {
+		t.Fatalf("reloads = %d, want 2", rt.reloads)
 	}
 
 	// POST run -> GET shows running=true -> POST stop -> GET shows running=false.

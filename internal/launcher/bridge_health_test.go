@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -71,14 +73,20 @@ func TestHealthRequestsShareBridgeSnapshotUntilExpiry(t *testing.T) {
 }
 
 func TestBridgeRecoverySharesWorkAcrossWatchdogAndLauncher(t *testing.T) {
+	relayFile := filepath.Join(t.TempDir(), "relay")
+	if err := os.WriteFile(relayFile, []byte("bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	synctest.Test(t, func(t *testing.T) {
 		var pushes, writes atomic.Int32
 		var reverse, relay atomic.Bool
 		started, release := make(chan struct{}), make(chan struct{})
-		m := &MuMu{Serial: "device", RelayPath: "relay", run: func(_ context.Context, args ...string) ([]byte, error) {
+		m := &MuMu{Serial: "device", RelayPath: relayFile, run: func(_ context.Context, args ...string) ([]byte, error) {
 			switch cmd := strings.Join(args[2:], " "); {
 			case cmd == "get-state":
 				return []byte("device"), nil
+			case cmd == "shell getprop ro.product.cpu.abi":
+				return []byte("x86_64\n"), nil
 			case cmd == "reverse --list":
 				if reverse.Load() {
 					return []byte("host-1 tcp:19135 tcp:19135\n"), nil
@@ -149,14 +157,20 @@ func TestBridgeRecoverySharesWorkAcrossWatchdogAndLauncher(t *testing.T) {
 }
 
 func TestCanceledBridgeCallerDoesNotCancelSharedRepair(t *testing.T) {
+	relayFile := filepath.Join(t.TempDir(), "mumu-relay")
+	if err := os.WriteFile(relayFile, []byte("bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	synctest.Test(t, func(t *testing.T) {
 		started, release := make(chan struct{}), make(chan struct{})
 		var writes atomic.Int32
 		var relay atomic.Bool
-		m := &MuMu{Serial: "device", run: func(ctx context.Context, args ...string) ([]byte, error) {
+		m := &MuMu{Serial: "device", RelayPath: relayFile, run: func(ctx context.Context, args ...string) ([]byte, error) {
 			switch cmd := strings.Join(args[2:], " "); {
 			case cmd == "get-state":
 				return []byte("device"), nil
+			case cmd == "shell getprop ro.product.cpu.abi":
+				return []byte("x86_64\n"), nil
 			case cmd == "reverse tcp:19135 tcp:19135":
 				if writes.Add(1) == 1 {
 					close(started)
@@ -198,11 +212,17 @@ func TestCanceledBridgeCallerDoesNotCancelSharedRepair(t *testing.T) {
 }
 
 func TestBridgeRepairRefreshesHealthAndFailedRepairCanRetry(t *testing.T) {
+	relayFile := filepath.Join(t.TempDir(), "mumu-relay")
+	if err := os.WriteFile(relayFile, []byte("bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	reverse, relay, allow := false, false, false
-	m := &MuMu{Serial: "device", run: func(_ context.Context, args ...string) ([]byte, error) {
+	m := &MuMu{Serial: "device", RelayPath: relayFile, run: func(_ context.Context, args ...string) ([]byte, error) {
 		switch cmd := strings.Join(args[2:], " "); {
 		case cmd == "get-state":
 			return []byte("device"), nil
+		case cmd == "shell getprop ro.product.cpu.abi":
+			return []byte("x86_64\n"), nil
 		case cmd == "reverse --list":
 			if reverse {
 				return []byte("host-1 tcp:19135 tcp:19135\n"), nil

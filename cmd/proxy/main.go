@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/sandertv/gophertunnel/minecraft/realms"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -33,6 +34,7 @@ func main() {
 	targetName := flag.String("target", "", "named target from config targets list")
 	debug := flag.Bool("debug", false, "log connection handshake details")
 	showVersion := flag.Bool("version", false, "print version information and exit")
+	doctor := flag.Bool("doctor", false, "run read-only preflight environment checks and exit")
 	logFile := flag.String("log-file", logging.DefaultFile, "path to rotating log file (empty disables file logging)")
 	logLevel := flag.String("log-level", "info", "log level: debug, info, warn, error")
 	logJSON := flag.Bool("log-json", false, "emit logs as JSON")
@@ -46,6 +48,18 @@ func main() {
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(version.String())
+		return
+	}
+	if *doctor {
+		checks, ok := runDoctor(doctorOptions{
+			ConfigPath: *path,
+			TargetName: *targetName,
+			MumuRelay:  *mumuRelay,
+		})
+		fmt.Print(formatDoctorReport(checks))
+		if !ok {
+			os.Exit(1)
+		}
 		return
 	}
 	levelName := *logLevel
@@ -62,11 +76,13 @@ func main() {
 		os.Exit(1)
 	}
 	defer logCloser.Close()
+	var crashCloser io.Closer
 	if strings.TrimSpace(*logFile) != "" {
 		crashPath := filepath.Join(filepath.Dir(*logFile), logging.CrashFileName)
 		if crashFile, err := logging.CaptureCrashes(crashPath); err != nil {
 			log.Warn("crash log unavailable", "path", crashPath, "err", err)
 		} else {
+			crashCloser = crashFile
 			defer crashFile.Close()
 		}
 	}
@@ -256,15 +272,29 @@ func main() {
 		}
 		log.Info("World Launcher ready", "url", "http://"+*launcherAddr+"/")
 	}
+	var ctl *http.Server
 	if *controlAddr != "" {
-		if err := checkControlAddr(*controlAddr); err != nil {
+		ctlListener, err := listenControl(*controlAddr)
+		if err != nil {
+			if launcherServer != nil {
+				_ = launcherServer.Close()
+			}
+			if device != nil {
+				_ = device.Close()
+			}
 			p.Close()
-			log.Error(err.Error())
+			log.Error("control endpoint", "err", err)
 			os.Exit(1)
 		}
-		ctl := &http.Server{Addr: *controlAddr, Handler: controlHandler(p), ReadHeaderTimeout: 5 * time.Second}
+		ctl = &http.Server{
+			Addr:              *controlAddr,
+			Handler:           controlHandler(p),
+			ReadHeaderTimeout: 5 * time.Second,
+			WriteTimeout:      15 * time.Second,
+			IdleTimeout:       time.Minute,
+		}
 		go func() {
-			if err := ctl.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			if err := ctl.Serve(ctlListener); err != nil && err != http.ErrServerClosed {
 				log.Error("control endpoint", "err", err)
 			}
 		}()
@@ -281,8 +311,14 @@ func main() {
 		log.Info("shutdown signal received")
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if ctl != nil {
+			_ = ctl.Shutdown(shutCtx)
+		}
 		if launcherServer != nil {
 			_ = launcherServer.Shutdown(shutCtx)
+		}
+		if device != nil {
+			_ = device.Close()
 		}
 		if err := p.Shutdown(shutCtx); err != nil {
 			log.Warn("shutdown incomplete", "err", err)
@@ -290,6 +326,14 @@ func main() {
 	}()
 	if err := p.Serve(); err != nil {
 		log.Error("serve", "err", err)
+		stop()
+		<-shutdownDone
+		_ = os.Stdout.Sync()
+		_ = os.Stderr.Sync()
+		if crashCloser != nil {
+			_ = crashCloser.Close()
+		}
+		_ = logCloser.Close()
 		os.Exit(1)
 	}
 	stop()
@@ -297,6 +341,13 @@ func main() {
 	log.Info("stopped")
 	_ = os.Stdout.Sync()
 	_ = os.Stderr.Sync()
+}
+
+func listenControl(addr string) (net.Listener, error) {
+	if err := checkControlAddr(addr); err != nil {
+		return nil, err
+	}
+	return net.Listen("tcp4", addr)
 }
 
 // wireMuMuDevice creates a MuMu device when serial is non-empty and wires it as p's
@@ -313,9 +364,12 @@ func wireMuMuDevice(p *proxy.Proxy, serial, relayPath string) *launcher.MuMu {
 	return device
 }
 
+// wsaeAddrInUse is Windows WSAEADDRINUSE (10048), checked alongside syscall.EADDRINUSE for cross-platform matching.
+const wsaeAddrInUse syscall.Errno = 10048
+
 func isAddrInUse(err error) bool {
 	var errno syscall.Errno
-	return errors.As(err, &errno) && (errno == syscall.EADDRINUSE || errno == 10048)
+	return errors.As(err, &errno) && (errno == syscall.EADDRINUSE || errno == wsaeAddrInUse)
 }
 
 func ensurePortsFree(listenAddr, launcherAddr string) error {

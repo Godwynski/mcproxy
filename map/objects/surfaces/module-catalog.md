@@ -23,7 +23,7 @@ Players interact with both built-in proxy features (X-ray, HUD, Waypoints, Cut) 
 - `DefaultModuleCatalog` / `moduleCatalogWithHacks`: builds the catalog offline or live.
 - `evaluatePrivateAccess`: verifies `authenticated`, `clientID`/`serverID` (`login.IdentityData`), and non-empty `target.ID`.
 
-Citations: `internal/proxy/access.go:16-60`, `internal/proxy/access.go:101-105`, `internal/launcher/server.go:342-388`.
+Citations: `internal/proxy/access.go:16-60`, `internal/proxy/access.go:101-105`, `internal/launcher/server.go:348-394`.
 
 ## Connected to
 

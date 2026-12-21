@@ -106,7 +106,15 @@ public static int Start(string exe, string cmdLine, string dir) {
 }
 '@
 }
-$quoted = @($argList | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } })
+$quoted = @($argList | ForEach-Object {
+    if ($_ -eq '') {
+        '""'
+    } elseif ($_ -match '[\s"]') {
+        '"' + (($_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
+    } else {
+        $_
+    }
+})
 $cmdLine = '"' + $resolvedExe + '" ' + ($quoted -join ' ')
 $procId = [McProxy.Launch]::Start($resolvedExe, $cmdLine, $root)
 $proc = Get-Process -Id $procId -ErrorAction SilentlyContinue
@@ -117,7 +125,8 @@ $ready = $false
 
 while ((Get-Date) -lt $deadline) {
     if (-not $proc -or $proc.HasExited) {
-        $msg = "proxy.exe exited early with code $($proc.ExitCode)."
+        $code = if ($proc) { $proc.ExitCode } else { 'unknown' }
+        $msg = "proxy.exe exited early with code $code."
         if ($LogFile) {
             $logFull = if ([System.IO.Path]::IsPathRooted($LogFile)) { $LogFile } else { Join-Path $root $LogFile }
             if (Test-Path -LiteralPath $logFull) {

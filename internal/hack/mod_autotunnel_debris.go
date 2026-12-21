@@ -539,57 +539,25 @@ func tunnelAnyBridgeSlot(w *World) int {
 
 // stageBridgeToHotbar moves a lava-plugging/bridging block stack from main inventory into a hotbar slot.
 func (m *AutoTunnel) stageBridgeToHotbar(ctx Ctx, w *World, src int) bool {
-	dst, ok := minerHotbarDest(w)
-	if !ok || ctx == nil {
+	if ctx == nil || w == nil {
 		return false
 	}
-	srcItem, dstItem := w.Inventory[src], w.Inventory[dst]
-	if srcItem.Stack.Count == 0 {
-		return false
-	}
-	var act protocol.StackRequestAction
-	if dstItem.Stack.Count == 0 {
-		act = &protocol.PlaceStackRequestAction{
-			Count:       byte(srcItem.Stack.Count),
-			Source:      minerSlotInfo(src, srcItem),
-			Destination: minerSlotInfo(dst, dstItem),
-		}
-	} else {
-		act = &protocol.SwapStackRequestAction{
-			Source:      minerSlotInfo(src, srcItem),
-			Destination: minerSlotInfo(dst, dstItem),
-		}
-	}
-	reqID := w.Inv.NextRequestID()
 	m.stageBusy = true
 	m.walking = false
 	m.statusNote = "pulling blocks to hotbar"
-	w.Inventory[src], w.Inventory[dst] = dstItem, srcItem
-	_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(src), NewItem: dstItem})
-	_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(dst), NewItem: srcItem})
-
-	undo := func() {
-		w.Inventory[src], w.Inventory[dst] = srcItem, dstItem
-		_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(src), NewItem: srcItem})
-		_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(dst), NewItem: dstItem})
-		m.stageBusy = false
-		m.stageFails++
-	}
-	done := func(r protocol.ItemStackResponse) {
-		m.stageBusy = false
-		if r.Status != protocol.ItemStackResponseStatusOK {
-			undo()
-			return
-		}
-		w.applyStackSlots(ctx, r)
-		m.lastProgressTick = m.tickCount
-	}
-	req := protocol.ItemStackRequest{RequestID: reqID, Actions: []protocol.StackRequestAction{act}}
-	if err := w.Inv.Send(ctx, w.Self.RuntimeID, req, undo, done); err != nil {
-		undo()
-		return false
-	}
-	return true
+	_, _, err := w.moveToHotbarWith(ctx, src, "AutoTunnel", hotbarMoveOpts{
+		pickDest: minerHotbarDest,
+		quiet:    true,
+		onOK: func(_ int32, _ protocol.ItemStackResponse) {
+			m.stageBusy = false
+			m.lastProgressTick = m.tickCount
+		},
+		onFail: func(_ int32, _ string) {
+			m.stageBusy = false
+			m.stageFails++
+		},
+	})
+	return err == nil
 }
 
 // skipDebris stops heading for the debris at g: for good when why says it is unsafe, otherwise for a while.

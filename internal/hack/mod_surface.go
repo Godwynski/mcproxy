@@ -95,27 +95,16 @@ func (m *Surface) Commands() []string { return []string{".surface", ".mineup"} }
 
 func (m *Surface) setManager(mgr *Manager) { m.mgr = mgr }
 
-func (m *Surface) movementConflict() string {
-	if m.mgr == nil {
-		return ""
-	}
-	if mod, ok := m.mgr.byID["diamondminer"]; ok {
-		if dm, ok := mod.(*DiamondMiner); ok && dm.Enabled() && dm.state != minerStateHalted {
-			return "DiamondMiner"
+func (m *Surface) movementConflict(w *World) string {
+	if w != nil {
+		if name := w.Self.MoveConflictName(moveOwnerSurface); name != "" {
+			return name
 		}
 	}
-	if mod, ok := m.mgr.byID["autotunnel"]; ok {
-		if at, ok := mod.(*AutoTunnel); ok && at.active() {
-			return "AutoTunnel"
+	if m.mgr != nil {
+		if mod, ok := m.mgr.byID["freecam"]; ok && mod.Enabled() {
+			return "Freecam"
 		}
-	}
-	if mod, ok := m.mgr.byID["packetmove"]; ok {
-		if pm, ok := mod.(*PacketMove); ok && pm.Enabled() && pm.busy() {
-			return "PacketMove"
-		}
-	}
-	if mod, ok := m.mgr.byID["freecam"]; ok && mod.Enabled() {
-		return "Freecam"
 	}
 	return ""
 }
@@ -128,6 +117,7 @@ func (m *Surface) syncWorldState(w *World) {
 	w.Self.setBreaking(breakOwnerSurface, on && m.breaker.active)
 	w.Self.setToolJob(toolJobSurface, on)
 	w.Self.setSlotBorrow(slotBorrowSurface, on && m.invBusy)
+	w.Self.setMoveOwner(moveOwnerSurface, on)
 }
 
 func (m *Surface) effectiveTargetY() (int32, bool) {
@@ -141,7 +131,7 @@ func (m *Surface) effectiveTargetY() (int32, bool) {
 }
 
 func (m *Surface) resetRun(w *World) error {
-	if c := m.movementConflict(); c != "" {
+	if c := m.movementConflict(w); c != "" {
 		return fmt.Errorf("stop %s before starting Surface", c)
 	}
 	if w != nil && w.Self.Dead {
@@ -758,54 +748,22 @@ func (m *Surface) trySidestep(ctx Ctx, w *World, feet miner.Pos, hazard string) 
 }
 
 func (m *Surface) stageBlockToHotbar(ctx Ctx, w *World, src int) bool {
-	dst, ok := minerHotbarDest(w)
-	if !ok || ctx == nil {
+	if ctx == nil || w == nil {
 		return false
 	}
-	srcItem, dstItem := w.Inventory[src], w.Inventory[dst]
-	if srcItem.Stack.Count == 0 {
-		return false
-	}
-	var act protocol.StackRequestAction
-	if dstItem.Stack.Count == 0 {
-		act = &protocol.PlaceStackRequestAction{
-			Count:       byte(srcItem.Stack.Count),
-			Source:      minerSlotInfo(src, srcItem),
-			Destination: minerSlotInfo(dst, dstItem),
-		}
-	} else {
-		act = &protocol.SwapStackRequestAction{
-			Source:      minerSlotInfo(src, srcItem),
-			Destination: minerSlotInfo(dst, dstItem),
-		}
-	}
-	reqID := w.Inv.NextRequestID()
 	m.invBusy = true
-	w.Inventory[src], w.Inventory[dst] = dstItem, srcItem
-	_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(src), NewItem: dstItem})
-	_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(dst), NewItem: srcItem})
-
-	undo := func() {
-		w.Inventory[src], w.Inventory[dst] = srcItem, dstItem
-		_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(src), NewItem: srcItem})
-		_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(dst), NewItem: dstItem})
-		m.invBusy = false
-		m.invFails++
-	}
-	done := func(r protocol.ItemStackResponse) {
-		m.invBusy = false
-		if r.Status != protocol.ItemStackResponseStatusOK {
-			undo()
-			return
-		}
-		w.applyStackSlots(ctx, r)
-	}
-	req := protocol.ItemStackRequest{RequestID: reqID, Actions: []protocol.StackRequestAction{act}}
-	if err := w.Inv.Send(ctx, w.Self.RuntimeID, req, undo, done); err != nil {
-		undo()
-		return false
-	}
-	return true
+	_, _, err := w.moveToHotbarWith(ctx, src, "Surface", hotbarMoveOpts{
+		pickDest: minerHotbarDest,
+		quiet:    true,
+		onOK: func(_ int32, _ protocol.ItemStackResponse) {
+			m.invBusy = false
+		},
+		onFail: func(_ int32, _ string) {
+			m.invBusy = false
+			m.invFails++
+		},
+	})
+	return err == nil
 }
 
 // surfaceInWater reports whether the player's feet or head cell is currently in water.

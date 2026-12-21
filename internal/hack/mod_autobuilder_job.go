@@ -612,7 +612,7 @@ func (b *AutoBuilder) controlJob(ctx Ctx, w *World, command BuilderCommand) erro
 	case "verify", "recalculate":
 		if command.Action == "recalculate" {
 			clear(b.attempts)
-			clear(b.backoff)
+			clear(b.places.skipUntil)
 			clear(b.excavation.tries)
 			clear(b.craftRejected)
 		}

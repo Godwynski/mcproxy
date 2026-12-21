@@ -30,4 +30,10 @@ func TestFeedStripsColoursAndKeepsNewest(t *testing.T) {
 	}
 	var nilFeed *feed
 	nilFeed.add("ignored") // sessions built in tests have no feed
+	if got := nilFeed.latest(); got != 0 {
+		t.Fatalf("nilFeed.latest() = %d, want 0", got)
+	}
+	if got := nilFeed.since(0); len(got) != 0 {
+		t.Fatalf("nilFeed.since(0) = %+v, want empty", got)
+	}
 }

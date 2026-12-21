@@ -263,7 +263,7 @@
   }
 
   async function fetchView() {
-    if (polling || busy || !window.isJobVisible?.("build")) return;
+    if (polling || busy || document.hidden || !window.isJobVisible?.("build")) return;
     polling = true;
     try {
       view = await request("/api/autobuild");
@@ -358,7 +358,6 @@
     if (document.hidden) {
       if (frame) cancelAnimationFrame(frame);
       frame = 0;
-      drawPreview();
       return;
     }
     if (frame) return;
@@ -369,6 +368,7 @@
   }
 
   function drawPreview() {
+    if (document.hidden) return;
       const box = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
       if (!box.width || !box.height) return;
       canvas.width = Math.round(box.width * dpr);
@@ -669,6 +669,11 @@
     window.showJob?.("build");
     toast("AutoBuild anchor set to " + [x, y, z].map(Math.floor).join(" ") + ". Apply or Show hologram to use it.");
   };
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    fetchView();
+    if (window.isJobVisible?.("build") && preview?.cells?.length) scheduleDraw();
+  });
   setInterval(fetchView, 1500);
   fetchView();
   renderStatus();

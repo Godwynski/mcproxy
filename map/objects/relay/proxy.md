@@ -23,12 +23,12 @@ description: Top-level Bedrock listener, session registry, reconnect policy, and
 - Auto-reconnect: bounded per XUID (`maxAutoReconnects = 3` per 2 min window) using `supervise.Backoff`.
 - Runtime bridges: exposes `RunCommand`, `RunBind`, `HealthSnapshot`, `ActiveModuleCatalog`, `WorldWaypoints`, and `AutoBuildStatus`/`AutoBuildControl` to `internal/launcher`.
 
-Citations: `internal/proxy/relay.go:45-85`, `internal/proxy/relay.go:259-302`, `internal/proxy/relay.go:409`, `internal/proxy/relay.go:517`, `internal/proxy/relay.go:583`, `internal/proxy/nethernet.go:17-58`, `internal/proxy/world_bridge.go:16-52`.
+Citations: `internal/proxy/relay.go:45-85`, `internal/proxy/relay.go:282-325`, `internal/proxy/relay.go:432`, `internal/proxy/relay.go:540`, `internal/proxy/relay.go:606`, `internal/proxy/nethernet.go:17-58`, `internal/proxy/world_bridge.go:16-52`.
 
 ## Connected to
 
 - **owns:** [session.md](session.md), [../world-view/navigation.md](../world-view/navigation.md) (`WaypointStore` ref), [../modules/input-automation.md](../modules/input-automation.md) (`keybind.Store` ref)
-- **owned-by:** `cmd/proxy/main.go:137-173`
+- **owned-by:** `cmd/proxy/main.go:153-189`
 - **joins:** [target.md](target.md), [config.md](config.md), [../surfaces/world-launcher.md](../surfaces/world-launcher.md), [../surfaces/module-catalog.md](../surfaces/module-catalog.md), [../modules/autobuilder.md](../modules/autobuilder.md)
 - **looks-like-but-is-not:** [session.md](session.md) (one player connection, not the process-wide listener)
 

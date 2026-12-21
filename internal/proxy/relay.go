@@ -129,14 +129,9 @@ func (p *Proxy) nextAutoReconnect(xuid string) (int, bool) {
 		limit = maxAutoReconnects
 	}
 	now := time.Now()
-	var recent []time.Time
-	for _, t := range p.reconnects[xuid] {
-		if now.Sub(t) < autoReconnectWindow {
-			recent = append(recent, t)
-		}
-	}
+	p.pruneReconnectsLocked(now)
+	recent := p.reconnects[xuid]
 	if len(recent) >= limit {
-		p.reconnects[xuid] = recent
 		return len(recent), false
 	}
 	if p.reconnects == nil {
@@ -145,6 +140,22 @@ func (p *Proxy) nextAutoReconnect(xuid string) (int, bool) {
 	recent = append(recent, now)
 	p.reconnects[xuid] = recent
 	return len(recent), true
+}
+
+func (p *Proxy) pruneReconnectsLocked(now time.Time) {
+	for id, times := range p.reconnects {
+		kept := times[:0]
+		for _, t := range times {
+			if now.Sub(t) < autoReconnectWindow {
+				kept = append(kept, t)
+			}
+		}
+		if len(kept) == 0 {
+			delete(p.reconnects, id)
+		} else {
+			p.reconnects[id] = kept
+		}
+	}
 }
 
 // isReconnectableError distinguishes transport failures (reconnect) from deliberate kicks,
@@ -223,22 +234,34 @@ func carryKey(xuid, targetID string) string { return xuid + "|" + targetID }
 func (p *Proxy) putXrayCarry(xuid, targetID string, c xrayCarry) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	now := time.Now()
+	p.pruneCarryLocked(now)
 	if p.carry == nil {
 		p.carry = map[string]xrayCarry{}
 	}
-	c.until = time.Now().Add(2 * time.Minute)
+	c.until = now.Add(2 * time.Minute)
 	p.carry[carryKey(xuid, targetID)] = c
 }
 
 func (p *Proxy) takeXrayCarry(xuid, targetID string) (xrayCarry, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	now := time.Now()
 	c, found := p.carry[carryKey(xuid, targetID)]
 	delete(p.carry, carryKey(xuid, targetID))
-	if !found || time.Now().After(c.until) {
+	p.pruneCarryLocked(now)
+	if !found || now.After(c.until) {
 		return xrayCarry{}, false
 	}
 	return c, true
+}
+
+func (p *Proxy) pruneCarryLocked(now time.Time) {
+	for k, v := range p.carry {
+		if now.After(v.until) {
+			delete(p.carry, k)
+		}
+	}
 }
 
 // port returns the listening port (19132 if unknown).
@@ -590,11 +613,14 @@ func (p *Proxy) Serve() error {
 			return err
 		}
 		conn := c.(*minecraft.Conn)
+		p.mu.Lock()
 		if p.shuttingDown.Load() {
+			p.mu.Unlock()
 			_ = p.listener.Disconnect(conn, "Proxy is shutting down.")
 			continue
 		}
 		p.wg.Add(1)
+		p.mu.Unlock()
 		go func(mc *minecraft.Conn) {
 			defer p.wg.Done()
 			_ = supervise.Run(p.log, "session.handle", func() error {
@@ -751,7 +777,6 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 		if f, err := xray.NewFilter(xray.Config{
 			Preset:       saved.XrayPreset,
 			SelectedOres: saved.XrayOres,
-			ThroughWalls: saved.ThroughWallsEnabled(),
 		}); err == nil {
 			s.xrayFilter = f
 		}
@@ -760,21 +785,42 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 	}
 
 	if c, ok := p.takeXrayCarry(conn.IdentityData().XUID, target.ID); ok && s.privateAllowed && s.hashed {
-		// The previous session reconnected us to apply X-ray glass: chunks are filtered from the first load,
-		// with the style, preset and ores the player had just picked (not the saved defaults).
+		// Carried X-ray state across auto-reconnect after an upstream drop.
 		s.xray = c.on
-		if c.style != "" {
-			s.xrayStyle = c.style
+		if norm, ok := xray.NormalizeStyle(c.style); ok {
+			s.xrayStyle = norm
 		}
 		if f, err := xray.NewFilter(c.cfg); err == nil && c.style != "" {
 			s.xrayFilter = f
 		}
 	}
-	s.reconnect = func(xrayOn bool) error {
-		// Callers hold s.mu.
-		p.putXrayCarry(conn.IdentityData().XUID, target.ID, xrayCarry{on: xrayOn, style: s.xrayStyle, cfg: s.currentFilter().Config()})
-		return conn.WritePacket(&packet.Transfer{Address: "127.0.0.1", Port: uint16(p.port())})
+	var hudDone chan struct{}
+	var sessionRegistered bool
+	var teardownOnce sync.Once
+	teardown := func() {
+		teardownOnce.Do(func() {
+			s.mu.Lock()
+			s.disarmIdleCutLocked()
+			s.mu.Unlock()
+			close(s.hudStop)
+			if hudDone != nil {
+				<-hudDone
+			}
+			if s.hacks != nil {
+				s.hacks.Stop()
+			}
+			p.releaseAutoBuild(s)
+			if sessionRegistered {
+				p.mu.Lock()
+				delete(p.sessions, s)
+				if len(p.sessions) == 0 && p.upstreamState == "connected" && !p.shuttingDown.Load() {
+					p.upstreamState = "idle"
+				}
+				p.mu.Unlock()
+			}
+		})
 	}
+	defer teardown()
 	if s.privateAllowed {
 		p.mu.RLock()
 		hacksPath := p.hacksPath
@@ -857,9 +903,7 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 		if err := p.bindAutoBuild(s, conn.IdentityData()); err != nil && log != nil {
 			log.Warn("AutoBuild job recovery", "err", err)
 		}
-		defer p.releaseAutoBuild(s)
 		p.applyAutoPreset(s)
-		defer s.hacks.Stop()
 	}
 
 	p.mu.Lock()
@@ -875,57 +919,12 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 		return
 	}
 	p.sessions[s] = struct{}{}
+	sessionRegistered = true
 	p.mu.Unlock()
-	defer func() {
-		close(s.hudStop)
-		if s.hacks != nil {
-			s.hacks.Stop()
-		}
-		p.mu.Lock()
-		delete(p.sessions, s)
-		if len(p.sessions) == 0 && p.upstreamState == "connected" && !p.shuttingDown.Load() {
-			p.upstreamState = "idle"
-		}
-		p.mu.Unlock()
-	}()
 
-	s.mu.Lock()
-	if s.xray && s.usesGlassLocked() {
-		_ = s.enableAutoNightVisionLocked() // carried X-ray: light up ores like a live toggle would
-	}
-	s.mu.Unlock()
-
-	type result struct {
-		err      error
-		upstream bool
-		hud      bool
-	}
-	done := make(chan result, 3)
-	go func() {
-		if err := supervise.Run(log, "session.hud", func() error {
-			s.runHUDLoop()
-			return nil
-		}); err != nil {
-			done <- result{err: err, hud: true}
-		}
-	}()
-	go func() {
-		done <- result{err: supervise.Run(log, "session.client_to_server", s.clientToServer)}
-	}()
-	go func() {
-		done <- result{err: supervise.Run(log, "session.server_to_client", s.serverToClient), upstream: true}
-	}()
-	first := <-done
-	err = first.err
-
-	drain := func() {
-		if first.hud {
-			<-done
-			<-done
-		} else {
-			<-done
-		}
-	}
+	var firstUpstream bool
+	var drain func()
+	err, firstUpstream, drain, hudDone = runSessionLoops(log, s.runHUDLoop, s.clientToServer, s.serverToClient)
 
 	s.mu.Lock()
 	wasCut := s.cutTriggered
@@ -972,7 +971,7 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 		msg = kick.Error() // show the server's kick reason to the player
 	}
 
-	isUpstream := first.upstream || errors.As(err, &upstreamError{})
+	isUpstream := firstUpstream || errors.As(err, &upstreamError{})
 	// A dead upstream transport (not a server kick) with a healthy client: back off with jitter
 	// and send the player back through the proxy so it dials the Realm fresh.
 	if isUpstream && isReconnectableError(err) && conn.Context().Err() == nil {
@@ -995,6 +994,7 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 				Message:  fmt.Sprintf("§7[proxy]§r Realm connection dropped, reconnecting in %s (attempt %d/%d)…", delay.Round(100*time.Millisecond), attempt, limit),
 			})
 			_ = conn.Flush()
+			teardown()
 
 			if p.waitReconnectBackoff(conn.Context(), delay) {
 				if e := conn.WritePacket(&packet.Transfer{Address: "127.0.0.1", Port: uint16(p.port())}); e == nil {
@@ -1034,6 +1034,37 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 	_ = server.Close()
 	drain()
 	log.Info("disconnected", "reason", err)
+}
+
+func runSessionLoops(log *slog.Logger, hudFn func(), c2sFn, s2cFn func() error) (err error, upstream bool, drain func(), hudDone chan struct{}) {
+	type result struct {
+		err      error
+		upstream bool
+		hud      bool
+	}
+	done := make(chan result, 3)
+	hudDone = make(chan struct{})
+	go func() {
+		defer close(hudDone)
+		if err := supervise.Run(log, "session.hud", func() error {
+			hudFn()
+			return nil
+		}); err != nil {
+			done <- result{err: err, hud: true}
+		}
+	}()
+	var ioWG sync.WaitGroup
+	ioWG.Add(2)
+	go func() {
+		defer ioWG.Done()
+		done <- result{err: supervise.Run(log, "session.client_to_server", c2sFn)}
+	}()
+	go func() {
+		defer ioWG.Done()
+		done <- result{err: supervise.Run(log, "session.server_to_client", s2cFn), upstream: true}
+	}()
+	first := <-done
+	return first.err, first.upstream, ioWG.Wait, hudDone
 }
 
 func (p *Proxy) waitReconnectBackoff(clientCtx context.Context, d time.Duration) bool {

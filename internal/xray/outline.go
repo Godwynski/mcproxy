@@ -80,16 +80,6 @@ func NormalizeStyle(style string) (string, bool) {
 	}
 }
 
-// StyleUsesGlass reports whether style rewrites terrain blocks to glass.
-func StyleUsesGlass(style string) bool {
-	return style == StyleBoth || style == StyleGlass || style == ""
-}
-
-// StyleUsesOutlines reports whether style emits 3D PrimitiveShapes outlines and vein labels.
-func StyleUsesOutlines(style string) bool {
-	return style == StyleBoth || style == StyleOutline || style == ""
-}
-
 // TargetKind identifies an ore family or container type for 3D outline coloring and labeling.
 type TargetKind uint8
 
@@ -295,37 +285,9 @@ func scanOneSubChunk(r *bytes.Buffer, chunkX, fallbackSubY, chunkZ int32, forceS
 }
 
 func scanStorage(r *bytes.Buffer, chunkX, subY, chunkZ int32, collect bool) ([]TargetBlock, error) {
-	head, err := r.ReadByte()
+	bits, perWord, n, rawWords, err := ReadStoragePrefix(r)
 	if err != nil {
 		return nil, err
-	}
-	if head&1 == 0 {
-		return nil, fmt.Errorf("palette is NBT, not network IDs")
-	}
-	bits := int(head >> 1)
-	words := 0
-	perWord := 0
-	switch bits {
-	case 0:
-	case 1, 2, 3, 4, 5, 6, 8, 16:
-		perWord = 32 / bits
-		words = (4096 + perWord - 1) / perWord
-	default:
-		return nil, fmt.Errorf("invalid bits per block %d", bits)
-	}
-	rawWords := r.Next(words * 4)
-	if len(rawWords) != words*4 {
-		return nil, fmt.Errorf("truncated block data")
-	}
-
-	n := int32(1)
-	if bits != 0 {
-		if err := protocol.Varint32(r, &n); err != nil {
-			return nil, fmt.Errorf("palette size: %w", err)
-		}
-		if n <= 0 || n > 4096 {
-			return nil, fmt.Errorf("invalid palette size %d", n)
-		}
 	}
 
 	paletteKinds := make([]TargetKind, n)

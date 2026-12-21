@@ -673,14 +673,22 @@ func (m *DiamondMiner) stackFailed(ctx Ctx, w *World, id int32, why string) {
 	if !ok {
 		return
 	}
-	delete(s.pending, id)
-	slog.Debug("miner stack request failed", "id", id, "why", why)
 	for _, u := range undo {
 		w.Inventory[u.slot] = u.item
 		if ctx != nil {
 			_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(u.slot), NewItem: u.item})
 		}
 	}
+	m.noteStackFail(ctx, id, why)
+}
+
+func (m *DiamondMiner) noteStackFail(ctx Ctx, id int32, why string) {
+	s := &m.sup
+	if _, ok := s.pending[id]; !ok {
+		return
+	}
+	delete(s.pending, id)
+	slog.Debug("miner stack request failed", "id", id, "why", why)
 	s.fails++
 	s.cooldown = minerInvRetryTicks
 	if s.fails >= minerInvMaxFails && !s.saidFail && ctx != nil {
@@ -691,21 +699,29 @@ func (m *DiamondMiner) stackFailed(ctx Ctx, w *World, id int32, why string) {
 
 // stageToHotbar moves an inventory item (slot 9-35) into the hotbar.
 func (m *DiamondMiner) stageToHotbar(ctx Ctx, w *World, src int) bool {
-	dst, ok := minerHotbarDest(w)
-	if !ok || src < 9 || src >= len(w.Inventory) {
-		return false
-	}
-	from, to := w.Inventory[src], w.Inventory[dst]
-	var act protocol.StackRequestAction
-	if to.Stack.Count == 0 || to.Stack.NetworkID == 0 {
-		place := &protocol.PlaceStackRequestAction{}
-		place.Count = byte(from.Stack.Count)
-		place.Source, place.Destination = minerSlotInfo(src, from), minerSlotInfo(dst, to)
-		act, to = place, protocol.ItemInstance{}
-	} else {
-		act = &protocol.SwapStackRequestAction{Source: minerSlotInfo(src, from), Destination: minerSlotInfo(dst, to)}
-	}
-	return m.sendStackRequest(ctx, w, act, map[int]protocol.ItemInstance{dst: from, src: to})
+	s := &m.sup
+	_, _, err := w.moveToHotbarWith(ctx, src, "DiamondMiner", hotbarMoveOpts{
+		pickDest: minerHotbarDest,
+		quiet:    true,
+		onSend: func(id int32) {
+			if s.pending == nil {
+				s.pending = map[int32][]minerSlotUndo{}
+			}
+			s.pending[id] = nil
+		},
+		active: func(id int32) bool {
+			_, mine := s.pending[id]
+			return mine
+		},
+		onOK: func(id int32, _ protocol.ItemStackResponse) {
+			delete(s.pending, id)
+			s.fails = 0
+		},
+		onFail: func(id int32, why string) {
+			m.noteStackFail(ctx, id, why)
+		},
+	})
+	return err == nil
 }
 
 func (m *DiamondMiner) consolidateStack(ctx Ctx, w *World, src, dst int, moveCount uint16) bool {

@@ -399,9 +399,11 @@ ol.chat .ic, .job-log b { display: none; } /* the list already says whose lines 
   .cockpit > .split .feed-box { order: -1; }
   .cockpit > .split .feed { max-height: 260px; }
 }
-@container (max-width: 640px) {
+@container (max-width: 700px) {
   .map-layout { grid-template-columns: minmax(0, 1fr); }
   .map-main { position: static; }
+}
+@container (max-width: 640px) {
   .spot-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .dims .tab { flex: 1; justify-content: center; padding-inline: 6px; gap: 6px; }
   .jobs-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }

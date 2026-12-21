@@ -142,7 +142,7 @@ try {
     }
 
     Write-Host "Building proxy.exe ($Version, $commit, $buildDate)"
-    & go build -ldflags $ldflags -o $tmpPath ./cmd/proxy
+    & go build -trimpath -ldflags $ldflags -o $tmpPath ./cmd/proxy
     if ($LASTEXITCODE -ne 0) {
         if (Test-Path -LiteralPath $tmpPath) {
             Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
@@ -198,24 +198,30 @@ try {
 
     $relayCmdDir = Join-Path (Join-Path $root 'cmd') 'mumu-relay'
     if (Test-Path -LiteralPath $relayCmdDir) {
-        $relayOut = Join-Path $root 'mumu-relay'
-        $relayTmp = Join-Path $root 'mumu-relay.tmp'
         $prevGOOS = $env:GOOS
         $prevGOARCH = $env:GOARCH
         $prevCGO = $env:CGO_ENABLED
         try {
             $env:GOOS = 'linux'
-            $env:GOARCH = 'amd64'
             $env:CGO_ENABLED = '0'
-            Write-Host 'Cross-building mumu-relay (linux/amd64)...'
-            & go build -o $relayTmp ./cmd/mumu-relay
-            if ($LASTEXITCODE -ne 0) {
-                if (Test-Path -LiteralPath $relayTmp) {
-                    Remove-Item -LiteralPath $relayTmp -Force -ErrorAction SilentlyContinue
+            $relayTargets = @(
+                @{ Arch = 'amd64'; Name = 'mumu-relay' },
+                @{ Arch = 'arm64'; Name = 'mumu-relay-arm64' }
+            )
+            foreach ($target in $relayTargets) {
+                $relayOut = Join-Path $root $target.Name
+                $relayTmp = Join-Path $root "$($target.Name).tmp"
+                $env:GOARCH = $target.Arch
+                Write-Host "Cross-building $($target.Name) (linux/$($target.Arch))..."
+                & go build -trimpath -ldflags '-s -w' -o $relayTmp ./cmd/mumu-relay
+                if ($LASTEXITCODE -ne 0) {
+                    if (Test-Path -LiteralPath $relayTmp) {
+                        Remove-Item -LiteralPath $relayTmp -Force -ErrorAction SilentlyContinue
+                    }
+                    Fail "go build ./cmd/mumu-relay (linux/$($target.Arch)) failed with exit code $LASTEXITCODE"
                 }
-                Fail "go build ./cmd/mumu-relay failed with exit code $LASTEXITCODE"
+                Move-Item -LiteralPath $relayTmp -Destination $relayOut -Force
             }
-            Move-Item -LiteralPath $relayTmp -Destination $relayOut -Force
         } finally {
             $env:GOOS = $prevGOOS
             $env:GOARCH = $prevGOARCH

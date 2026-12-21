@@ -1,8 +1,11 @@
 package hack
 
 import (
+	"log/slog"
 	"sync"
 	"time"
+
+	"mcproxy/internal/supervise"
 
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
@@ -122,31 +125,34 @@ func (m *AutoWalk) hold(ctx Ctx, req WalkRequest, enableGen uint64) {
 	m.seqMu.Unlock()
 	go func() {
 		defer close(done)
-		m.ioMu.Lock()
-		defer m.ioMu.Unlock()
-		m.seqMu.Lock()
-		latest := seq == m.seq
-		m.seqMu.Unlock()
-		if !latest {
-			return // a newer request supersedes this one
-		}
-		var err error
-		if cw, ok := m.walker.(ConfiguredWalker); ok {
-			err = cw.HoldForwardWith(req)
-		} else {
-			err = m.walker.HoldForward(req.On)
-		}
-		if err != nil {
-			if m.onErr != nil {
-				m.onErr(err)
+		_ = supervise.Run(slog.Default(), "autowalk.hold", func() error {
+			m.ioMu.Lock()
+			defer m.ioMu.Unlock()
+			m.seqMu.Lock()
+			latest := seq == m.seq
+			m.seqMu.Unlock()
+			if !latest {
+				return nil // a newer request supersedes this one
 			}
-			if req.On {
-				if ctx != nil {
-					_ = ctx.Say("AutoWalk error: " + err.Error())
+			var err error
+			if cw, ok := m.walker.(ConfiguredWalker); ok {
+				err = cw.HoldForwardWith(req)
+			} else {
+				err = m.walker.HoldForward(req.On)
+			}
+			if err != nil {
+				if m.onErr != nil {
+					m.onErr(err)
 				}
-				m.stopSelfGen(enableGen)
+				if req.On {
+					if ctx != nil {
+						_ = ctx.Say("AutoWalk error: " + err.Error())
+					}
+					m.stopSelfGen(enableGen)
+				}
 			}
-		}
+			return nil
+		})
 	}()
 }
 
@@ -209,13 +215,16 @@ func (m *AutoWalk) stopSelfGen(gen uint64) {
 		return
 	}
 	go func() {
-		m.seqMu.Lock()
-		same := m.gen == gen
-		m.seqMu.Unlock()
-		if !same {
-			return
-		}
-		_ = m.mgr.SetEnabled(m.ID(), false) // hooks run under the manager lock
+		_ = supervise.Run(slog.Default(), "autowalk.stopSelf", func() error {
+			m.seqMu.Lock()
+			same := m.gen == gen
+			m.seqMu.Unlock()
+			if !same {
+				return nil
+			}
+			_ = m.mgr.SetEnabled(m.ID(), false) // hooks run under the manager lock
+			return nil
+		})
 	}()
 }
 

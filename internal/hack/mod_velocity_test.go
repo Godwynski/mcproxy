@@ -77,3 +77,34 @@ func TestVelocityScaleComponents(t *testing.T) {
 		t.Fatalf("unexpected partially zeroed velocity: %v", out.(*packet.SetActorMotion).Velocity)
 	}
 }
+
+func TestVelTrackerPrunesSinglePositionAndDespawnedEntities(t *testing.T) {
+	w := testWorld()
+	var vt velTracker
+
+	// Entity 10 gets only a single MoveActorAbsolute (stored in prev, not vel).
+	vt.observe(w, &packet.MoveActorAbsolute{EntityRuntimeID: 10, Position: mgl32.Vec3{1, 2, 3}})
+	if _, ok := vt.prev[10]; !ok {
+		t.Fatal("expected entity 10 in prev")
+	}
+	if _, ok := vt.vel[10]; ok {
+		t.Fatal("did not expect entity 10 in vel after single position packet")
+	}
+
+	// Entity 20 spawns via AddActor (stored in both prev and vel).
+	w.ObserveServer(&packet.AddActor{EntityRuntimeID: 20, EntityUniqueID: 200, Position: mgl32.Vec3{4, 5, 6}, Velocity: mgl32.Vec3{0.1, 0, 0}})
+	vt.observe(w, &packet.AddActor{EntityRuntimeID: 20, EntityUniqueID: 200, Position: mgl32.Vec3{4, 5, 6}, Velocity: mgl32.Vec3{0.1, 0, 0}})
+
+	// Entity 30 gets only SetActorMotion (stored in vel, not prev).
+	vt.observe(w, &packet.SetActorMotion{EntityRuntimeID: 30, Velocity: mgl32.Vec3{0, 0.2, 0}})
+
+	// Despawn entity 20 through World first (matching Manager.HandleServer order).
+	rm := &packet.RemoveActor{EntityUniqueID: 200}
+	w.ObserveServer(rm)
+	vt.observe(w, rm)
+
+	vt.prune(w)
+	if len(vt.prev) != 0 || len(vt.vel) != 0 {
+		t.Fatalf("expected empty tracker after prune, got prev=%v vel=%v", vt.prev, vt.vel)
+	}
+}

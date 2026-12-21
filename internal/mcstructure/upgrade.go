@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 
+	"mcproxy/internal/xray"
+
 	"github.com/helix-bedrock/helix-data/data"
 )
 
@@ -15,13 +17,13 @@ import (
 // maps such a palette entry onto the closest real state.
 
 var vanillaByName = sync.OnceValue(func() map[string][]map[string]any {
-	states, err := data.BlockStates()
-	if err != nil {
+	states := xray.VanillaBlockStates()
+	if states == nil {
 		return nil
 	}
 	index := make(map[string][]map[string]any)
-	for _, entry := range states {
-		index[entry.State.Name] = append(index[entry.State.Name], entry.State.Properties)
+	for _, st := range states {
+		index[st.Name] = append(index[st.Name], st.Properties)
 	}
 	return index
 })

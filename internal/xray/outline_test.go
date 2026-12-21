@@ -55,32 +55,24 @@ func roundTripPrimitiveShapes(t *testing.T, pk *packet.PrimitiveShapes) *packet.
 
 func TestNormalizeStyle(t *testing.T) {
 	cases := []struct {
-		in       string
-		want     string
-		ok       bool
-		glass    bool
-		outlines bool
+		in   string
+		want string
+		ok   bool
 	}{
-		{"", StyleOutline, true, false, true},
-		{"both", StyleOutline, true, false, true}, // glass removed: old saved styles fall back to frames
-		{"outline", StyleOutline, true, false, true},
-		{"esp", StyleOutline, true, false, true},
-		{"box", StyleOutline, true, false, true},
-		{"boxes", StyleOutline, true, false, true},
-		{"wireframe", StyleOutline, true, false, true},
-		{"glass", StyleOutline, true, false, true},
-		{"invalid", "", false, false, false},
+		{"", StyleOutline, true},
+		{"both", StyleOutline, true}, // glass removed: old saved styles fall back to frames
+		{"outline", StyleOutline, true},
+		{"esp", StyleOutline, true},
+		{"box", StyleOutline, true},
+		{"boxes", StyleOutline, true},
+		{"wireframe", StyleOutline, true},
+		{"glass", StyleOutline, true},
+		{"invalid", "", false},
 	}
 	for _, tc := range cases {
 		got, ok := NormalizeStyle(tc.in)
 		if ok != tc.ok || got != tc.want {
 			t.Errorf("NormalizeStyle(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
-		}
-		if ok {
-			if StyleUsesGlass(got) != tc.glass || StyleUsesOutlines(got) != tc.outlines {
-				t.Errorf("style %q flags = (glass:%v outlines:%v), want (%v %v)",
-					got, StyleUsesGlass(got), StyleUsesOutlines(got), tc.glass, tc.outlines)
-			}
 		}
 	}
 }

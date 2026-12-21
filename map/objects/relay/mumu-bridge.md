@@ -3,7 +3,7 @@ type: object
 cluster: relay
 universe: live
 status: verified
-verified_date: 2026-12-14
+verified_date: 2026-12-21
 entity: internal/launcher/mumu.go
 description: MuMu Android ADB bridge, TCP signaling reverse, UDP gameplay relay binary, watchdog, and input walker
 ---
@@ -18,18 +18,18 @@ NetherNet requires both HTTP/TCP signaling and WebRTC/UDP gameplay on the same l
 
 ## Shape
 
-- `MuMu.connect` / `serial()`: tries the cached `activeSerial`, then the configured `Serial`, then online `adb devices` (loopback, then `emulator-*`, then others), then MuMu 12 default ports `16384/16416/16448/16480`; the first ready one becomes `activeSerial` (under `serialMu`) and every later `adb -s` call uses it.
+- `MuMu.connect` / `serial()`: checks ADB in `PATH` (`checkADB`), tries the cached `activeSerial`, then the configured `Serial`, `adb connect` for loopback serials, online `adb devices` (`parseOnlineADBDevices`), then MuMu 12 default ports `16384/16416/16448/16480`; the first ready one becomes `activeSerial` (under `serialMu`) and every later `adb -s` call uses it.
 - `MuMu`: serializes bridge checks/repairs via `bridgeMu`/`bridgeOp`; checks three probes (`ADBConnected`, `TCPReverse`, `UDPRelay`) returning `BridgeHealth`.
 - `BridgeWatchdog`: polls bridge health on `-mumu-watchdog` (default `15s`) and auto-repairs only when `CanRecover()` is true (`ActiveSessions() == 0`).
-- Input injection (`mumu_keys.go`): holds keyboard/touch input inside MuMu via persistent ADB shell for `AutoWalk` and `DiamondMiner` (`p.SetWalker(device)` even when `-launcher` is off).
-- `cmd/mumu-relay` + `internal/udprelay`: minimal UDP forwarder deployed to `/data/local/tmp/mumu-relay`.
+- Input injection (`mumu_keys.go`): holds keyboard/touch input inside MuMu via persistent ADB shell (`keyShell`, closed by `MuMu.Close()`) for `AutoWalk` and `DiamondMiner` (`p.SetWalker(device)` even when `-launcher` is off).
+- `cmd/mumu-relay` + `internal/udprelay`: minimal UDP forwarder cross-built for `linux/amd64` (`mumu-relay`) and `linux/arm64` (`mumu-relay-arm64`), deployed to `/data/local/tmp/mumu-relay`.
 
-Citations: `internal/launcher/mumu.go:20-78`, `internal/launcher/mumu.go:91-164`, `internal/launcher/mumu.go:337`, `internal/launcher/bridge_health.go:18-95`, `cmd/mumu-relay/main.go:13-27`, `internal/udprelay/relay.go:17`, `cmd/proxy/main.go:248-256`, `cmd/proxy/main.go:304-314`.
+Citations: `internal/launcher/mumu.go:22-79`, `internal/launcher/mumu.go:88-176`, `internal/launcher/mumu.go:428`, `internal/launcher/bridge_health.go:18-95`, `cmd/mumu-relay/main.go:13-27`, `internal/udprelay/relay.go:17`, `cmd/proxy/main.go:264-272`, `cmd/proxy/main.go:355-365`.
 
 ## Connected to
 
 - **owns:** `BridgeHealth` probe/repair state, MuMu input shell (`keyShell`), `/data/local/tmp/mumu-relay` deployment
-- **owned-by:** `cmd/proxy/main.go:209` (wired to both `Proxy` as `hack.Walker` and `launcher` as `device`)
+- **owned-by:** `cmd/proxy/main.go:225` (wired to both `Proxy` as `hack.Walker` and `launcher` as `device`)
 - **joins:** [../surfaces/world-launcher.md](../surfaces/world-launcher.md), [../modules/diamond-miner.md](../modules/diamond-miner.md) (via `hack.Walker`)
 - **looks-like-but-is-not:** [proxy.md](proxy.md) (`mumu-relay` is a raw UDP byte forwarder, not a Bedrock protocol proxy)
 
@@ -45,7 +45,7 @@ Citations: `internal/launcher/mumu.go:20-78`, `internal/launcher/mumu.go:91-164`
 | MuMu Player ADB (`127.0.0.1:16416`) | external Android emulator controlled via `adb` |
 | `/data/local/tmp/mumu-relay` (inside Android guest) | pushed and executed by `PrepareRealm` |
 | World Launcher (`/api/status`, `/api/health`, `/api/bridge/recover`, `/api/play/*`) | reads `BridgeHealth`, triggers repair and deep links |
-| `build.ps1` | cross-builds `./cmd/mumu-relay` (`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`) |
+| `build.ps1` | cross-builds `./cmd/mumu-relay` (`GOOS=linux GOARCH=amd64/arm64 CGO_ENABLED=0`) |
 
 ## See
 

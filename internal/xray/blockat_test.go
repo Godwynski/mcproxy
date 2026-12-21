@@ -75,32 +75,33 @@ func TestBlockAtReadsColumnsSubChunksAndUpdates(t *testing.T) {
 	}
 }
 
-func TestRealClickedBlockOnlyUndoesXrayGlass(t *testing.T) {
+func TestBlockAtUsesDecodedCacheAndEdits(t *testing.T) {
 	c := NewChunkCache(8)
 	payload := join([]byte{9, 1, 4}, buildPalettedLayer(1, []uint32{stone, diamond}, map[[3]int]int{{0, 0, 1}: 1}))
 	c.Put(makeLevelChunk(packet.DimensionOverworld, 0, 0, payload, 1))
-	f := DefaultFilter()
-	if f.Block(stone) != glass || f.Block(diamond) != diamond {
-		t.Fatal("test assumes the default filter hides stone and keeps diamond")
-	}
 
-	// The client clicked what it was shown as glass: the server must hear "stone".
-	if got := c.RealClickedBlock(f, 0, 64, 0, glass); got != stone {
-		t.Fatalf("glass click on stone = %#x, want stone", got)
+	// Populate decoded cache.
+	ids, ok := c.SubChunkIDs(packet.DimensionOverworld, 0, 4, 0)
+	if !ok || ids == nil {
+		t.Fatal("SubChunkIDs failed")
 	}
-	// Visible blocks are reported as they are.
-	if got := c.RealClickedBlock(f, 0, 64, 1, diamond); got != diamond {
-		t.Fatalf("diamond click changed to %#x", got)
+	// Mutate raw payload bytes in place inside cache entry to prove BlockAt serves from c.decoded,
+	// not by re-parsing the raw sub-chunk bytes.
+	c.mu.Lock()
+	entry := c.entries[ChunkKey{Dimension: packet.DimensionOverworld, X: 0, Z: 0}].Value.(*cacheEntry)
+	entry.pk.RawPayload[0] = 0xFF
+	c.mu.Unlock()
+
+	if got, ok := c.BlockAt(0, 64, 1); !ok || got != diamond {
+		t.Fatalf("BlockAt(decoded clean) = (%#x, %v), want diamond", got, ok)
 	}
-	// Uncached positions, unrelated IDs and a nil filter leave the click unchanged.
-	if got := c.RealClickedBlock(f, 200, 64, 200, glass); got != glass {
-		t.Fatalf("uncached click changed to %#x", got)
+	// Edit a different coordinate in the same sub-chunk (clears dec.ids while leaving dec.base intact).
+	c.Observe(&packet.UpdateBlock{Position: protocol.BlockPos{2, 64, 2}, NewBlockRuntimeID: glass})
+	if got, ok := c.BlockAt(2, 64, 2); !ok || got != glass {
+		t.Fatalf("BlockAt(edited) = (%#x, %v), want glass", got, ok)
 	}
-	if got := c.RealClickedBlock(f, 0, 64, 0, water); got != water {
-		t.Fatalf("mismatched client block changed to %#x", got)
-	}
-	if got := c.RealClickedBlock(nil, 0, 64, 0, glass); got != glass {
-		t.Fatalf("nil filter changed click to %#x", got)
+	if got, ok := c.BlockAt(0, 64, 1); !ok || got != diamond {
+		t.Fatalf("BlockAt(decoded base after sibling edit) = (%#x, %v), want diamond", got, ok)
 	}
 }
 

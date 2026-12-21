@@ -107,7 +107,7 @@ func (b *AutoBuilder) tryScaffold(ctx Ctx, w *World, p *packet.PlayerAuthInput) 
 					EntityRuntimeID: w.Self.RuntimeID,
 				})
 			}
-			b.inFlight[pos] = builderInFlight{sentTick: p.Tick, block: block, scaffold: true}
+			b.places.send(pos, p.Tick, slot, builderPlaceMeta{block: block, scaffold: true})
 			b.activity = fmt.Sprintf("Placing temporary support at %d %d %d", pos.X, pos.Y, pos.Z)
 			return true
 		}

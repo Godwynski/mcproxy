@@ -26,10 +26,11 @@ const modules = () => [
   { id: "coordinates", name: "Coordinates", category: "Render", state: "Off", available: true, description: "Shows your coordinates.", command: ".coords", controls: [] },
 ];
 
-function load({ inGame = true, refuse = "" } = {}) {
+function load({ inGame = true, refuse = "", initialPresets = [] } = {}) {
   const { document, get } = modulesDom();
   const posts = [], commands = [], opened = [], captured = [], stored = {}, timers = [];
   const listeners = [];
+  let presetItems = initialPresets.map((p) => ({ ...p }));
   const window = Object.assign(new EventTarget(), {
     holdModules: (fn) => fn(), refreshModules() {}, bindKeyFor: (id) => (id === "killaura" ? "F6" : ""),
     captureKey: (...a) => captured.push(a), showJob: (j) => opened.push(j),
@@ -41,7 +42,12 @@ function load({ inGame = true, refuse = "" } = {}) {
     runCommand: (line) => commands.push(line), setInterval() {}, setTimeout: (fn) => timers.push(fn), clearTimeout() {},
     store: { get: (k, d) => (k in stored ? stored[k] : d), set: (k, v) => { stored[k] = v; } },
     request: async (url, body) => {
-      if (url === "/api/presets") return { details: [] };
+      if (url === "/api/presets") {
+        if (!body) return { details: presetItems };
+        posts.push([url, { ...body }]);
+        if (body.action === "delete") presetItems = presetItems.filter((p) => p.name !== body.name);
+        return {};
+      }
       if (refuse) throw new Error(refuse);
       posts.push([url, { ...body }]);
       return {};
@@ -239,4 +245,28 @@ test("focusModule opens a module by hack id, and an unknown one opens nothing", 
   const q = load();
   q.ctx.window.focusModule("gone");
   assert.equal(q.sheet.hidden, true);
+});
+
+test("two-step preset delete disarms before deleting and removes the chip on re-render", async () => {
+  const p = load({ initialPresets: [{ name: "mining", enabled: ["killaura"] }] });
+  await settle();
+  const list = p.get("preset-list");
+  assert.equal(list.children.length, 1);
+  assert.equal(list.querySelector(".chip-main").textContent, "mining");
+
+  const del = list.querySelector(".ic-x");
+  del.click();
+  assert.equal(del.dataset.armed, "true");
+  assert.equal(del.textContent, "Delete?");
+  assert.deepEqual(p.posts, [], "first click only arms delete");
+
+  // Second click must clear data-armed, disable the button, delete, and re-render without the chip.
+  del.click();
+  assert.equal(del.dataset.armed, "false");
+  assert.equal(del.disabled, true);
+  await settle();
+  await settle();
+  assert.deepEqual(p.posts, [["/api/presets", { action: "delete", name: "mining" }]]);
+  assert.equal(list.querySelector(".chip-main"), null, "deleted chip must be removed after re-render");
+  assert.match(list.textContent, /None yet\./);
 });

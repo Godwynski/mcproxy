@@ -16,6 +16,9 @@ import (
 // is the EYE position (feet + 1.62); World.Self.Pos stores that raw value.
 const EyeHeight = 1.62
 
+// MaxTrackedEntities caps World.Entities / byUnique so long single-dimension sessions stay bounded.
+const MaxTrackedEntities = 2048
+
 // Entity is one tracked actor (mob, player, item, projectile...).
 type Entity struct {
 	RuntimeID uint64
@@ -119,6 +122,16 @@ const (
 	toolJobSurface
 )
 
+type moveOwner uint8
+
+const (
+	moveOwnerMiner moveOwner = 1 << iota
+	moveOwnerAutoTunnel
+	moveOwnerSurface
+	moveOwnerPacketMove
+	moveOwnerElytra
+)
+
 // Self is the local player's state, updated from both directions.
 type Self struct {
 	RuntimeID uint64
@@ -150,6 +163,7 @@ type Self struct {
 	slotBorrows        slotBorrow // modules currently borrowing the hotbar slot temporarily
 	activeBreaks       breakOwner // modules currently mid-break (multi-tick blockBreaker active)
 	toolJobs           toolJob    // modules currently running a tool-dependent job
+	activeMoves        moveOwner  // modules currently owning player movement
 	syntheticBreakTick uint64     // PlayerAuthInput tick carrying a module-injected StartBreak (e.g. AutoFarm)
 	hasSyntheticBreak  bool
 	equipEchoes        []equipEcho // slots we switched the client to, oldest first, until it echoes them
@@ -253,6 +267,43 @@ func (s *Self) MinerActive() bool { return s.toolJobs&toolJobMiner != 0 }
 // AutoTunnelActive reports whether AutoTunnel currently owns digging/movement.
 func (s *Self) AutoTunnelActive() bool { return s.toolJobs&toolJobAutoTunnel != 0 }
 
+func (s *Self) setMoveOwner(owner moveOwner, on bool) {
+	if on {
+		s.activeMoves |= owner
+	} else {
+		s.activeMoves &^= owner
+	}
+}
+
+// Moving reports whether any module currently owns player movement.
+func (s *Self) Moving() bool {
+	return s.activeMoves != 0
+}
+
+// MovingByOther reports whether another module currently owns player movement.
+func (s *Self) MovingByOther(self moveOwner) bool {
+	return (s.activeMoves &^ self) != 0
+}
+
+// MoveConflictName returns the name of another module currently owning player movement, or "".
+func (s *Self) MoveConflictName(self moveOwner) string {
+	others := s.activeMoves &^ self
+	switch {
+	case others&moveOwnerMiner != 0:
+		return "DiamondMiner"
+	case others&moveOwnerAutoTunnel != 0:
+		return "AutoTunnel"
+	case others&moveOwnerSurface != 0:
+		return "Surface"
+	case others&moveOwnerPacketMove != 0:
+		return "PacketMove"
+	case others&moveOwnerElytra != 0:
+		return "Elytra"
+	default:
+		return ""
+	}
+}
+
 func (s *Self) markSyntheticBreak(tick uint64) {
 	s.syntheticBreakTick = tick
 	s.hasSyntheticBreak = true
@@ -267,6 +318,7 @@ func (s *Self) clearModuleClaims() {
 	s.slotBorrows = 0
 	s.activeBreaks = 0
 	s.toolJobs = 0
+	s.activeMoves = 0
 	s.hasSyntheticBreak = false
 	s.syntheticBreakTick = 0
 	s.equipEchoes = nil
@@ -547,8 +599,46 @@ func (w *World) upsert(e *Entity) {
 	if rt, ok := w.byUnique[e.UniqueID]; ok && rt != e.RuntimeID {
 		delete(w.Entities, rt) // same entity respawned with a new runtime ID: drop the ghost
 	}
+	if _, exists := w.Entities[e.RuntimeID]; !exists {
+		for len(w.Entities) >= MaxTrackedEntities {
+			if !w.evictFarthestEntity() {
+				break
+			}
+		}
+	}
 	w.Entities[e.RuntimeID] = e
 	w.byUnique[e.UniqueID] = e.RuntimeID
+}
+
+// evictFarthestEntity removes the farthest tracked non-player entity (falling back to the
+// farthest entity only if no non-player candidate exists), keeping Entities and byUnique in sync.
+func (w *World) evictFarthestEntity() bool {
+	var victim, anyVictim *Entity
+	var victimDist, anyDist float32 = -1, -1
+	selfPos := w.Self.Pos
+	for _, cur := range w.Entities {
+		if cur.RuntimeID == w.Self.RuntimeID {
+			continue
+		}
+		d := selfPos.Sub(cur.Pos).LenSqr()
+		if !cur.IsPlayer && (victim == nil || d > victimDist) {
+			victim, victimDist = cur, d
+		}
+		if anyVictim == nil || d > anyDist {
+			anyVictim, anyDist = cur, d
+		}
+	}
+	if victim == nil {
+		victim = anyVictim
+	}
+	if victim == nil {
+		return false
+	}
+	delete(w.Entities, victim.RuntimeID)
+	if rt, ok := w.byUnique[victim.UniqueID]; ok && rt == victim.RuntimeID {
+		delete(w.byUnique, victim.UniqueID)
+	}
+	return true
 }
 
 func metaName(m protocol.EntityMetadata) string {

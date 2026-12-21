@@ -1,12 +1,9 @@
-// Package xray hides common filler blocks and unselected ores client-side by rewriting chunk palettes.
-//
-// Hidden blocks become glass: see-through, but still solid (so the client doesn't
-// fall through the floor and fight the server) and transparent to skylight, so ores are lit.
-// It needs block network ID hashes (StartGame.UseBlockNetworkIDHashes; BDS default).
+// Package xray indexes ores, containers, and searched blocks from chunk payloads and emits
+// 3D PrimitiveShapes outlines and through-wall labels. It needs block network ID hashes
+// (StartGame.UseBlockNetworkIDHashes; BDS default).
 package xray
 
 import (
-	"bytes"
 	"encoding/binary"
 	"fmt"
 	"hash/fnv"
@@ -19,22 +16,18 @@ import (
 
 	"github.com/helix-bedrock/helix-data/blockstate"
 	"github.com/helix-bedrock/helix-data/data"
-	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
 const (
-	// PresetAll leaves all cataloged Overworld and Nether ores visible.
+	// PresetAll highlights all cataloged Overworld and Nether ores.
 	PresetAll = "all"
-	// PresetOverworld leaves Overworld ores visible and hides Nether ores as glass.
+	// PresetOverworld highlights Overworld ores only.
 	PresetOverworld = "overworld"
-	// PresetNether leaves Nether ores visible and hides Overworld ores as glass.
+	// PresetNether highlights Nether ores only.
 	PresetNether = "nether"
-	// PresetCustom uses only SelectedOres to determine which cataloged ores remain visible.
+	// PresetCustom uses only SelectedOres to determine which cataloged ores are highlighted.
 	PresetCustom = "custom"
-
-	// MiningLimitationNote documents the client-side glass replacement caveat for UI controls.
-	MiningLimitationNote = "Hidden blocks render as glass client-side; server-side collision and mining speed still match the real block."
 )
 
 // PresetInfo describes a starter ore preset for UI menus.
@@ -58,59 +51,19 @@ type OreGroup struct {
 // If Preset is empty and SelectedOres is non-nil, it behaves like PresetCustom.
 // If Preset is PresetAll, PresetOverworld, or PresetNether and SelectedOres is non-empty,
 // SelectedOres entries override individual ore groups on top of that preset.
-//
-// When ThroughWalls is true, the filter runs in allowlist mode: every block except
-// air, glass, selected ores, chests/containers/spawners/portals/key utility blocks,
-// and liquids is replaced with glass so ores and chests are visible through walls.
-// When ThroughWalls is false, only terrain filler blocks and unselected cataloged ores
-// are replaced with glass.
 type Config struct {
 	Preset       string
 	SelectedOres map[string]bool
-	ThroughWalls bool
 	SearchBlock  string
 }
 
-// Filter rewrites block network IDs and sub-chunk palettes according to a Config.
+// Filter selects which ores (or searched block) 3D X-ray outlines highlight.
 type Filter struct {
 	cfg          Config
 	selected     map[string]bool
-	throughWalls bool
-	hide         map[uint32]bool
-	keep         map[uint32]bool
 	searchBlock  string
 	searchHashes map[uint32]bool
 	searchMeta   TargetMeta
-}
-
-type blockState struct {
-	name   string
-	states map[string]any
-}
-
-// fillerBlocks lists common terrain filler block states that map to glass in terrain-only mode.
-var fillerBlocks = []blockState{
-	{"minecraft:stone", nil}, {"minecraft:granite", nil}, {"minecraft:diorite", nil}, {"minecraft:andesite", nil},
-	{"minecraft:tuff", nil}, {"minecraft:calcite", nil}, {"minecraft:dripstone_block", nil}, {"minecraft:smooth_basalt", nil},
-	{"minecraft:cobblestone", nil}, {"minecraft:cobbled_deepslate", nil},
-	{"minecraft:bedrock", nil},
-	{"minecraft:bedrock", map[string]any{"infiniburn_bit": false}},
-	{"minecraft:bedrock", map[string]any{"infiniburn_bit": true}},
-	{"minecraft:dirt", nil}, {"minecraft:coarse_dirt", nil}, {"minecraft:dirt_with_roots", nil},
-	{"minecraft:grass_block", nil}, {"minecraft:podzol", nil}, {"minecraft:mycelium", nil},
-	{"minecraft:mud", nil}, {"minecraft:packed_mud", nil}, {"minecraft:clay", nil}, {"minecraft:moss_block", nil},
-	{"minecraft:gravel", nil}, {"minecraft:sand", nil}, {"minecraft:red_sand", nil},
-	{"minecraft:sandstone", nil}, {"minecraft:red_sandstone", nil}, {"minecraft:terracotta", nil},
-	{"minecraft:snow", nil}, {"minecraft:ice", nil}, {"minecraft:packed_ice", nil}, {"minecraft:blue_ice", nil},
-	{"minecraft:netherrack", nil}, {"minecraft:blackstone", nil}, {"minecraft:soul_sand", nil}, {"minecraft:soul_soil", nil},
-	{"minecraft:crimson_nylium", nil}, {"minecraft:warped_nylium", nil}, {"minecraft:end_stone", nil},
-	{"minecraft:infested_stone", nil}, {"minecraft:infested_deepslate", nil},
-	{"minecraft:deepslate", map[string]any{"pillar_axis": "x"}},
-	{"minecraft:deepslate", map[string]any{"pillar_axis": "y"}},
-	{"minecraft:deepslate", map[string]any{"pillar_axis": "z"}},
-	{"minecraft:basalt", map[string]any{"pillar_axis": "x"}},
-	{"minecraft:basalt", map[string]any{"pillar_axis": "y"}},
-	{"minecraft:basalt", map[string]any{"pillar_axis": "z"}},
 }
 
 var starterPresets = []PresetInfo{
@@ -149,6 +102,12 @@ var vanillaBlockStates = sync.OnceValue(func() map[uint32]blockstate.State {
 	}
 	return index
 })
+
+// VanillaBlockStates returns the bundled vanilla Bedrock block-state catalog keyed by
+// network block ID hash. Callers must treat the returned map and property maps as read-only.
+func VanillaBlockStates() map[uint32]blockstate.State {
+	return vanillaBlockStates()
+}
 
 // BlockName returns the "minecraft:..." block name for a known network block ID hash.
 // Falls back to the full bundled Bedrock vanilla state table (e.g. stateful blocks like
@@ -292,21 +251,13 @@ var oreCatalog = []OreGroup{
 }
 
 var (
-	glass      = regHash("minecraft:glass", nil)
-	fillerHide = func() map[uint32]bool {
-		m := make(map[uint32]bool, len(fillerBlocks))
-		for _, b := range fillerBlocks {
-			m[regHash(b.name, b.states)] = true
-		}
-		return m
-	}()
-	baseThroughWallsKeep = buildBaseThroughWallsKeep()
-	_                    = registerExtraBlockNames()
-	defaultFilter        = mustNewFilter(Config{Preset: PresetAll})
+	_             = registerExtraBlockNames()
+	defaultFilter = mustNewFilter(Config{Preset: PresetAll})
 )
 
 func registerExtraBlockNames() struct{} {
 	axes := []string{"x", "y", "z"}
+	cardinalDirs := []string{"north", "south", "east", "west"}
 	woods := []string{
 		"oak", "spruce", "birch", "jungle", "acacia", "dark_oak",
 		"mangrove", "cherry", "pale_oak",
@@ -360,6 +311,19 @@ func registerExtraBlockNames() struct{} {
 		regHash("minecraft:hay_block", map[string]any{"pillar_axis": a})
 	}
 	for _, name := range []string{
+		"minecraft:air", "minecraft:cave_air", "minecraft:void_air", "minecraft:glass",
+		"minecraft:stone", "minecraft:granite", "minecraft:diorite", "minecraft:andesite",
+		"minecraft:tuff", "minecraft:calcite", "minecraft:dripstone_block", "minecraft:smooth_basalt",
+		"minecraft:cobblestone", "minecraft:cobbled_deepslate", "minecraft:bedrock",
+		"minecraft:dirt", "minecraft:coarse_dirt", "minecraft:dirt_with_roots",
+		"minecraft:grass_block", "minecraft:podzol", "minecraft:mycelium",
+		"minecraft:mud", "minecraft:packed_mud", "minecraft:clay", "minecraft:moss_block",
+		"minecraft:gravel", "minecraft:sand", "minecraft:red_sand",
+		"minecraft:sandstone", "minecraft:red_sandstone", "minecraft:terracotta",
+		"minecraft:snow", "minecraft:ice", "minecraft:packed_ice", "minecraft:blue_ice",
+		"minecraft:netherrack", "minecraft:blackstone", "minecraft:soul_sand", "minecraft:soul_soil",
+		"minecraft:crimson_nylium", "minecraft:warped_nylium", "minecraft:end_stone",
+		"minecraft:infested_stone", "minecraft:infested_deepslate",
 		"minecraft:web", "minecraft:cobweb",
 		"minecraft:grass_path", "minecraft:farmland", "minecraft:snow_layer", "minecraft:concrete_powder",
 		"minecraft:rooted_dirt", "minecraft:mangrove_roots", "minecraft:muddy_mangrove_roots",
@@ -371,8 +335,40 @@ func registerExtraBlockNames() struct{} {
 		"minecraft:sculk_catalyst", "minecraft:sculk_sensor", "minecraft:calibrated_sculk_sensor",
 		"minecraft:end_gateway", "minecraft:suspicious_sand", "minecraft:suspicious_gravel",
 		"minecraft:beehive", "minecraft:bee_nest", "minecraft:lectern", "minecraft:bell", "minecraft:crafter",
+		"minecraft:crafting_table", "minecraft:enchanting_table", "minecraft:beacon", "minecraft:lodestone", "minecraft:bookshelf",
+		"minecraft:obsidian", "minecraft:crying_obsidian", "minecraft:end_portal",
+		"minecraft:budding_amethyst", "minecraft:amethyst_block",
+		"minecraft:diamond_block", "minecraft:emerald_block", "minecraft:gold_block",
+		"minecraft:iron_block", "minecraft:netherite_block", "minecraft:lapis_block", "minecraft:redstone_block",
+		"minecraft:glowstone", "minecraft:sea_lantern", "minecraft:shroomlight",
+		"minecraft:smithing_table", "minecraft:cartography_table",
 	} {
 		regHash(name, nil)
+	}
+	for _, b := range []bool{false, true} {
+		regHash("minecraft:bedrock", map[string]any{"infiniburn_bit": b})
+	}
+	for _, a := range axes {
+		regHash("minecraft:deepslate", map[string]any{"pillar_axis": a})
+		regHash("minecraft:basalt", map[string]any{"pillar_axis": a})
+	}
+	for _, name := range []string{"minecraft:water", "minecraft:flowing_water"} {
+		for depth := int32(0); depth <= 15; depth++ {
+			regHash(name, map[string]any{"liquid_depth": depth})
+		}
+	}
+	for _, name := range []string{
+		"minecraft:furnace", "minecraft:lit_furnace",
+		"minecraft:blast_furnace", "minecraft:lit_blast_furnace",
+		"minecraft:smoker", "minecraft:lit_smoker",
+	} {
+		regHash(name, nil)
+		for _, dir := range cardinalDirs {
+			regHash(name, map[string]any{"minecraft:cardinal_direction": dir})
+		}
+		for dir := int32(0); dir <= 5; dir++ {
+			regHash(name, map[string]any{"facing_direction": dir})
+		}
 	}
 	for dir := int32(0); dir <= 5; dir++ {
 		for _, toggle := range []bool{false, true} {
@@ -399,109 +395,23 @@ func registerExtraBlockNames() struct{} {
 	for m := int32(0); m <= 7; m++ {
 		regHash("minecraft:farmland", map[string]any{"moisturized_amount": m})
 	}
-	return struct{}{}
-}
-
-func buildBaseThroughWallsKeep() map[uint32]bool {
-	m := make(map[uint32]bool, 512)
-	add := func(name string, states map[string]any) {
-		m[regHash(name, states)] = true
-	}
-
-	// Air and glass itself must always pass through untouched.
-	for _, name := range []string{
-		"minecraft:air", "minecraft:cave_air", "minecraft:void_air", "minecraft:glass",
-	} {
-		add(name, nil)
-	}
-
-	// Liquids (all depths 0..15) so lava/water hazards stay visible.
-	for _, name := range []string{
-		"minecraft:water", "minecraft:flowing_water",
-		"minecraft:lava", "minecraft:flowing_lava",
-	} {
-		for depth := int32(0); depth <= 15; depth++ {
-			add(name, map[string]any{"liquid_depth": depth})
-		}
-	}
-
-	// Chests, furnaces, and cardinal-facing containers (Bedrock 1.20.40–1.26.x + legacy facing).
-	cardinalDirs := []string{"north", "south", "east", "west"}
-	cardinalBlocks := []string{
-		"minecraft:chest", "minecraft:trapped_chest", "minecraft:ender_chest",
-		"minecraft:copper_chest", "minecraft:exposed_copper_chest", "minecraft:weathered_copper_chest", "minecraft:oxidized_copper_chest",
-		"minecraft:waxed_copper_chest", "minecraft:waxed_exposed_copper_chest", "minecraft:waxed_weathered_copper_chest", "minecraft:waxed_oxidized_copper_chest",
-		"minecraft:furnace", "minecraft:lit_furnace",
-		"minecraft:blast_furnace", "minecraft:lit_blast_furnace",
-		"minecraft:smoker", "minecraft:lit_smoker",
-	}
-	for _, name := range cardinalBlocks {
-		add(name, nil)
-		for _, dir := range cardinalDirs {
-			add(name, map[string]any{"minecraft:cardinal_direction": dir})
-		}
-		for dir := int32(0); dir <= 5; dir++ {
-			add(name, map[string]any{"facing_direction": dir})
-		}
-	}
-
-	// Barrels (facing_direction 0..5 x open_bit bool).
-	for dir := int32(0); dir <= 5; dir++ {
-		add("minecraft:barrel", map[string]any{"facing_direction": dir, "open_bit": false})
-		add("minecraft:barrel", map[string]any{"facing_direction": dir, "open_bit": true})
-	}
-
-	// Shulker boxes (undyed, legacy, and all 16 colors).
-	shulkerColors := []string{
-		"white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
-		"light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black",
-	}
-	add("minecraft:undyed_shulker_box", nil)
-	add("minecraft:shulker_box", nil)
-	for _, c := range shulkerColors {
-		add("minecraft:"+c+"_shulker_box", nil)
-	}
-
-	// Spawners, vaults, portals, and valuable utility / dungeon blocks.
-	for _, name := range []string{
-		"minecraft:mob_spawner", "minecraft:crafting_table", "minecraft:enchanting_table",
-		"minecraft:beacon", "minecraft:lodestone", "minecraft:bookshelf",
-		"minecraft:obsidian", "minecraft:crying_obsidian",
-		"minecraft:end_portal", "minecraft:budding_amethyst", "minecraft:amethyst_block",
-		"minecraft:diamond_block", "minecraft:emerald_block", "minecraft:gold_block",
-		"minecraft:iron_block", "minecraft:netherite_block", "minecraft:lapis_block", "minecraft:redstone_block",
-		"minecraft:glowstone", "minecraft:sea_lantern", "minecraft:shroomlight",
-		"minecraft:smithing_table", "minecraft:cartography_table",
-	} {
-		add(name, nil)
-	}
-	for state := int32(0); state <= 5; state++ {
-		add("minecraft:trial_spawner", map[string]any{"trial_spawner_state": state, "ominous": false})
-		add("minecraft:trial_spawner", map[string]any{"trial_spawner_state": state, "ominous": true})
-	}
-	for _, dir := range cardinalDirs {
-		for _, vs := range []string{"inactive", "active", "unlocking", "ejecting"} {
-			add("minecraft:vault", map[string]any{"minecraft:cardinal_direction": dir, "vault_state": vs, "ominous": false})
-			add("minecraft:vault", map[string]any{"minecraft:cardinal_direction": dir, "vault_state": vs, "ominous": true})
-		}
-	}
 	for dir := int32(0); dir <= 3; dir++ {
-		add("minecraft:end_portal_frame", map[string]any{"direction": dir, "end_portal_eye_bit": false})
-		add("minecraft:end_portal_frame", map[string]any{"direction": dir, "end_portal_eye_bit": true})
-		add("minecraft:decorated_pot", map[string]any{"direction": dir})
+		regHash("minecraft:end_portal_frame", map[string]any{"direction": dir, "end_portal_eye_bit": false})
+		regHash("minecraft:end_portal_frame", map[string]any{"direction": dir, "end_portal_eye_bit": true})
+		regHash("minecraft:decorated_pot", map[string]any{"direction": dir})
 	}
 	for _, axis := range []string{"unknown", "x", "z"} {
-		add("minecraft:portal", map[string]any{"portal_axis": axis})
+		regHash("minecraft:portal", map[string]any{"portal_axis": axis})
 	}
 	for charge := int32(0); charge <= 4; charge++ {
-		add("minecraft:respawn_anchor", map[string]any{"respawn_anchor_charge": charge})
+		regHash("minecraft:respawn_anchor", map[string]any{"respawn_anchor_charge": charge})
 	}
-	add("minecraft:tnt", map[string]any{"explode_bit": false})
-	add("minecraft:tnt", map[string]any{"explode_bit": true})
+	regHash("minecraft:tnt", map[string]any{"explode_bit": false})
+	regHash("minecraft:tnt", map[string]any{"explode_bit": true})
 	for _, s0 := range []bool{false, true} {
 		for _, s1 := range []bool{false, true} {
 			for _, s2 := range []bool{false, true} {
-				add("minecraft:brewing_stand", map[string]any{
+				regHash("minecraft:brewing_stand", map[string]any{
 					"brewing_stand_slot_a_bit": s0,
 					"brewing_stand_slot_b_bit": s1,
 					"brewing_stand_slot_c_bit": s2,
@@ -510,14 +420,14 @@ func buildBaseThroughWallsKeep() map[uint32]bool {
 		}
 	}
 	for _, dir := range []string{"unknown", "west", "east", "north", "south", "top"} {
-		add("minecraft:torch", map[string]any{"torch_facing_direction": dir})
-		add("minecraft:soul_torch", map[string]any{"torch_facing_direction": dir})
+		regHash("minecraft:torch", map[string]any{"torch_facing_direction": dir})
+		regHash("minecraft:soul_torch", map[string]any{"torch_facing_direction": dir})
 	}
 	for _, hanging := range []bool{false, true} {
-		add("minecraft:lantern", map[string]any{"hanging": hanging})
-		add("minecraft:soul_lantern", map[string]any{"hanging": hanging})
+		regHash("minecraft:lantern", map[string]any{"hanging": hanging})
+		regHash("minecraft:soul_lantern", map[string]any{"hanging": hanging})
 	}
-	return m
+	return struct{}{}
 }
 
 func mustNewFilter(cfg Config) *Filter {
@@ -583,30 +493,6 @@ func NewFilter(cfg Config) (*Filter, error) {
 		}
 	}
 
-	var hide map[uint32]bool
-	var keep map[uint32]bool
-	if cfg.ThroughWalls {
-		keep = make(map[uint32]bool, len(baseThroughWallsKeep)+len(oreCatalog)*4)
-		maps.Copy(keep, baseThroughWallsKeep)
-		for _, g := range oreCatalog {
-			if selected[g.ID] {
-				for _, h := range g.Hashes {
-					keep[h] = true
-				}
-			}
-		}
-	} else {
-		hide = make(map[uint32]bool, len(fillerHide)+len(oreCatalog)*3)
-		maps.Copy(hide, fillerHide)
-		for _, g := range oreCatalog {
-			if !selected[g.ID] {
-				for _, h := range g.Hashes {
-					hide[h] = true
-				}
-			}
-		}
-	}
-
 	searchBlock := normalizeSearchQuery(cfg.SearchBlock)
 	var searchHashes map[uint32]bool
 	var searchMeta TargetMeta
@@ -617,15 +503,11 @@ func NewFilter(cfg Config) (*Filter, error) {
 	normCfg := Config{
 		Preset:       preset,
 		SelectedOres: maps.Clone(cfg.SelectedOres),
-		ThroughWalls: cfg.ThroughWalls,
 		SearchBlock:  searchBlock,
 	}
 	return &Filter{
 		cfg:          normCfg,
 		selected:     selected,
-		throughWalls: cfg.ThroughWalls,
-		hide:         hide,
-		keep:         keep,
 		searchBlock:  searchBlock,
 		searchHashes: searchHashes,
 		searchMeta:   searchMeta,
@@ -637,7 +519,6 @@ func (f *Filter) Config() Config {
 	return Config{
 		Preset:       f.cfg.Preset,
 		SelectedOres: maps.Clone(f.cfg.SelectedOres),
-		ThroughWalls: f.throughWalls,
 		SearchBlock:  f.searchBlock,
 	}
 }
@@ -805,149 +686,8 @@ func (f *Filter) SelectedOres() map[string]bool {
 	return maps.Clone(f.selected)
 }
 
-// Block maps one block network ID:
-//   - In ThroughWalls (allowlist) mode, any block not in the keep-list (air, glass, selected ores,
-//     chests/containers/spawners/portals/key utilities, liquids) becomes glass.
-//   - In terrain-only mode, filler blocks and unselected cataloged ores become glass while
-//     selected ores, liquids, chests, doors, air, and custom/unrecognized block IDs pass through untouched.
-func (f *Filter) Block(id uint32) uint32 {
-	if f.throughWalls {
-		if f.keep[id] {
-			return id
-		}
-		return glass
-	}
-	if f.hide[id] {
-		return glass
-	}
-	return id
-}
-
-// SubChunks rewrites the block palettes of the first count network-encoded sub-chunks
-// in payload and copies the rest (biomes, block entities) unchanged. payload is not modified.
-func (f *Filter) SubChunks(payload []byte, count int) ([]byte, error) {
-	if count < 0 {
-		return nil, fmt.Errorf("invalid sub-chunk count %d", count)
-	}
-	r := bytes.NewBuffer(payload)
-	w := bytes.NewBuffer(make([]byte, 0, len(payload)+64))
-	for i := 0; i < count; i++ {
-		if _, err := f.subChunkInto(r, w, i); err != nil {
-			return nil, err
-		}
-	}
-	w.Write(r.Bytes())
-	return w.Bytes(), nil
-}
-
-// subChunkInto copies one sub-chunk from r to w, mapping palettes through f.Block.
-func (f *Filter) subChunkInto(r, w *bytes.Buffer, i int) (int, error) {
-	raw := r.Bytes()
-	_, layers, err := ReadSubChunkHeader(r, 0)
-	if err != nil {
-		return 0, fmt.Errorf("sub-chunk %d: %w", i, err)
-	}
-	w.Write(raw[:len(raw)-r.Len()]) // the header passes through unchanged
-	for l := byte(0); l < layers; l++ {
-		if err := f.storage(r, w); err != nil {
-			return 0, fmt.Errorf("sub-chunk %d layer %d: %w", i, l, err)
-		}
-	}
-	return int(layers), nil
-}
-
-// FilterPacket returns a copy of pk with hidden blocks replaced by glass, never mutating pk.
-// Supports *packet.LevelChunk, *packet.SubChunk, *packet.UpdateBlock, and *packet.UpdateSubChunkBlocks.
-// When a chunk or sub-chunk payload cannot be parsed, that payload passes through unchanged and an error is returned.
-func (f *Filter) FilterPacket(pk packet.Packet) (packet.Packet, error) {
-	switch p := pk.(type) {
-	case *packet.LevelChunk:
-		if p.CacheEnabled {
-			return p, nil
-		}
-		if p.SubChunkCount == 0 {
-			cp := *p
-			cp.RawPayload = bytes.Clone(p.RawPayload)
-			return &cp, nil
-		}
-		payload, err := f.SubChunks(p.RawPayload, int(p.SubChunkCount))
-		if err != nil {
-			return p, err
-		}
-		cp := *p
-		cp.RawPayload = payload
-		return &cp, nil
-	case *packet.SubChunk:
-		if p.CacheEnabled {
-			return p, nil
-		}
-		cp := *p
-		cp.SubChunkEntries = append([]protocol.SubChunkEntry(nil), p.SubChunkEntries...)
-		var firstErr error
-		for i, e := range cp.SubChunkEntries {
-			raw, ok := e.RawPayload.Value()
-			if !ok || e.Result != protocol.SubChunkResultSuccess {
-				continue
-			}
-			payload, err := f.SubChunks(raw, 1)
-			if err != nil {
-				if firstErr == nil {
-					firstErr = fmt.Errorf("sub-chunk entry %d: %w", i, err)
-				}
-				cp.SubChunkEntries[i].RawPayload = protocol.Option(bytes.Clone(raw))
-				continue
-			}
-			cp.SubChunkEntries[i].RawPayload = protocol.Option(payload)
-		}
-		return &cp, firstErr
-	case *packet.UpdateBlock:
-		cp := *p
-		cp.NewBlockRuntimeID = f.Block(p.NewBlockRuntimeID)
-		return &cp, nil
-	case *packet.UpdateSubChunkBlocks:
-		cp := *p
-		cp.Blocks = f.mapBlockChanges(p.Blocks)
-		cp.Extra = f.mapBlockChanges(p.Extra)
-		return &cp, nil
-	default:
-		return pk, nil
-	}
-}
-
-func (f *Filter) mapBlockChanges(in []protocol.BlockChangeEntry) []protocol.BlockChangeEntry {
-	if len(in) == 0 {
-		return nil
-	}
-	out := append([]protocol.BlockChangeEntry(nil), in...)
-	for i := range out {
-		out[i].BlockRuntimeID = f.Block(out[i].BlockRuntimeID)
-	}
-	return out
-}
-
-// storage copies one paletted block storage, mapping its palette through f.Block.
-func (f *Filter) storage(r, w *bytes.Buffer) error {
-	bits, _, n, data, err := readStoragePrefix(r)
-	if err != nil {
-		return err
-	}
-	w.WriteByte(byte(bits<<1 | 1)) // network-ID palette flag
-	w.Write(data)
-	if bits != 0 {
-		_ = protocol.WriteVarint32(w, n)
-	}
-	for range n {
-		var id int32
-		if err := protocol.Varint32(r, &id); err != nil {
-			return fmt.Errorf("palette entry: %w", err)
-		}
-		_ = protocol.WriteVarint32(w, int32(f.Block(uint32(id))))
-	}
-	return nil
-}
-
-// Hash returns the network block ID hash of a block state: FNV-1a 32 of its
-// little-endian NBT {name, states} with state keys sorted. Only string/int32/bool states are needed here.
+// Hash returns the Bedrock FNV-1a 32 network block ID hash of {name, states} with sorted
+// state keys. Supports string, bool, and integer/byte NBT state types.
 func Hash(name string, states map[string]any) uint32 {
 	var b []byte
 	str := func(s string) {
@@ -971,10 +711,6 @@ func Hash(name string, states map[string]any) uint32 {
 			b = append(b, 8)
 			str(k)
 			str(v)
-		case int32:
-			b = append(b, 3)
-			str(k)
-			b = binary.LittleEndian.AppendUint32(b, uint32(v))
 		case bool:
 			b = append(b, 1)
 			str(k)
@@ -983,8 +719,46 @@ func Hash(name string, states map[string]any) uint32 {
 			} else {
 				b = append(b, 0)
 			}
-		default:
-			panic(fmt.Sprintf("xray: unsupported state type %T", v))
+		case uint8:
+			b = append(b, 1)
+			str(k)
+			if v != 0 {
+				b = append(b, 1)
+			} else {
+				b = append(b, 0)
+			}
+		case int8:
+			b = append(b, 1)
+			str(k)
+			if v != 0 {
+				b = append(b, 1)
+			} else {
+				b = append(b, 0)
+			}
+		case int32:
+			b = append(b, 3)
+			str(k)
+			b = binary.LittleEndian.AppendUint32(b, uint32(v))
+		case int16:
+			b = append(b, 3)
+			str(k)
+			b = binary.LittleEndian.AppendUint32(b, uint32(int32(v)))
+		case int64:
+			b = append(b, 3)
+			str(k)
+			b = binary.LittleEndian.AppendUint32(b, uint32(int32(v)))
+		case int:
+			b = append(b, 3)
+			str(k)
+			b = binary.LittleEndian.AppendUint32(b, uint32(int32(v)))
+		case uint16:
+			b = append(b, 3)
+			str(k)
+			b = binary.LittleEndian.AppendUint32(b, uint32(int32(v)))
+		case uint32:
+			b = append(b, 3)
+			str(k)
+			b = binary.LittleEndian.AppendUint32(b, v)
 		}
 	}
 	b = append(b, 0, 0) // end states, end root

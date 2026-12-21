@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	gtauth "github.com/sandertv/gophertunnel/minecraft/auth"
 	"golang.org/x/oauth2"
@@ -34,7 +35,11 @@ func TokenSource(path string, w io.Writer) (oauth2.TokenSource, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &cachingSource{src: gtauth.RefreshTokenSourceWriter(tok, w), path: path}, nil
+	var last string
+	if tok != nil {
+		last = tok.AccessToken
+	}
+	return &cachingSource{src: gtauth.RefreshTokenSourceWriter(tok, w), path: path, last: last}, nil
 }
 
 // Load returns the cached token, or nil if path does not exist yet.
@@ -77,10 +82,23 @@ func Save(path string, tok *oauth2.Token) error {
 	if err := errors.Join(writeErr, syncErr, closeErr); err != nil {
 		return fmt.Errorf("write token cache: %w", err)
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := renameRetry(tmp, path); err != nil {
 		return fmt.Errorf("write token cache: %w", err)
 	}
 	return nil
+}
+
+// renameRetry retries for up to about a quarter second: on Windows, antivirus or the search indexer
+// can hold either file open for a moment, which makes a rename fail that would otherwise succeed.
+func renameRetry(from, to string) error {
+	var err error
+	for i := range 10 {
+		if err = os.Rename(from, to); err == nil {
+			return nil
+		}
+		time.Sleep(time.Duration(i+1) * 5 * time.Millisecond)
+	}
+	return err
 }
 
 type cachingSource struct {
@@ -91,12 +109,12 @@ type cachingSource struct {
 }
 
 func (c *cachingSource) Token() (*oauth2.Token, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	tok, err := c.src.Token()
 	if err != nil {
 		return nil, err
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if tok.AccessToken != c.last {
 		if err := Save(c.path, tok); err != nil {
 			return nil, err

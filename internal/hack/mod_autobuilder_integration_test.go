@@ -412,7 +412,7 @@ func TestAutoBuilderTogglesKnownRedstoneStateAndConfirmsIt(t *testing.T) {
 	}
 	id := grid.set(2, 64, 0, "minecraft:lever", map[string]any{"lever_direction": "down_east_west", "open_bit": true})
 	b.OnServerPacket(ctx, w, &packet.UpdateBlock{Position: protocol.BlockPos{2, 64, 0}, NewBlockRuntimeID: id})
-	if status := b.computeStats(w, w.Self.Pos); status.done != 1 || len(b.inFlight) != 0 || b.placedCount != 0 {
+	if status := b.computeStats(w, w.Self.Pos); status.done != 1 || len(b.places.inFlight) != 0 || b.placedCount != 0 {
 		t.Fatalf("verification missed the toggle or counted an existing lever as a new placement: %+v", status)
 	}
 }

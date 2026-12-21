@@ -16,7 +16,6 @@ const subChunksPerColumnBudget = 24
 
 // maxPublisherColumns caps how far PrunePublisher may grow the cache (a 31-chunk view radius).
 const maxPublisherColumns = 64 * 64
-const maxRedrawEntriesPerSubChunkPacket = 64
 const maxBlockEdits = 50000
 
 // ChunkKey uniquely identifies a cached chunk column within a dimension.
@@ -43,8 +42,6 @@ type CacheStats struct {
 	PeakSubChunks   int
 	Evictions       uint64
 	DimensionClears uint64
-	ParseFailures   uint64
-	Redraws         uint64
 }
 
 type cacheEntry struct {
@@ -92,8 +89,6 @@ type ChunkCache struct {
 	peakSubChunks   int
 	evictions       uint64
 	dimensionClears uint64
-	parseFailures   uint64
-	redraws         uint64
 }
 
 // NewChunkCache creates a ChunkCache bounded to maxColumns (defaults to DefaultMaxColumns if <= 0).
@@ -211,6 +206,7 @@ func (c *ChunkCache) Put(pk *packet.LevelChunk) {
 		evicted := c.order.Remove(back).(*cacheEntry)
 		delete(c.entries, evicted.key)
 		c.invalidateDecodedColumnLocked(evicted.key)
+		c.dropColumnAuxLocked(evicted.key)
 		c.evictions++
 	}
 	elem := c.order.PushFront(&cacheEntry{key: key, pk: stored})
@@ -269,7 +265,7 @@ func (c *ChunkCache) PutSubChunk(pk *packet.SubChunk) {
 				delete(c.subEntries, key)
 			}
 			delete(c.targets, key)
-			c.subStatus[key] = e
+			c.setSubStatusLocked(key, e)
 			continue
 		}
 		if e.Result != protocol.SubChunkResultSuccess {
@@ -308,6 +304,33 @@ func (c *ChunkCache) PutSubChunk(pk *packet.SubChunk) {
 			c.peakSubChunks = n
 		}
 	}
+}
+
+func (c *ChunkCache) dropColumnAuxLocked(key ChunkKey) {
+	c.dropEditsLocked(key.Dimension, key.X, key.Z, nil)
+	for sk := range c.subStatus {
+		if sk.Dimension == key.Dimension && sk.X == key.X && sk.Z == key.Z {
+			delete(c.subStatus, sk)
+		}
+	}
+	for sk := range c.targets {
+		if sk.Dimension == key.Dimension && sk.X == key.X && sk.Z == key.Z {
+			delete(c.targets, sk)
+		}
+	}
+}
+
+func (c *ChunkCache) setSubStatusLocked(key SubChunkKey, e protocol.SubChunkEntry) {
+	if _, exists := c.subStatus[key]; !exists {
+		for len(c.subStatus) >= c.maxSubChunks {
+			for k := range c.subStatus {
+				delete(c.subStatus, k)
+				c.invalidateDecodedLocked(k)
+				break
+			}
+		}
+	}
+	c.subStatus[key] = e
 }
 
 func (c *ChunkCache) shadowInlineLocked(key SubChunkKey) {
@@ -440,6 +463,22 @@ func (c *ChunkCache) TargetsNear(dim int32, px, py, pz, radius float32) []Target
 	defer c.mu.Unlock()
 
 	var out []TargetBlock
+	dx := int64(maxCX) - int64(minCX) + 1
+	dy := int64(maxCY) - int64(minCY) + 1
+	dz := int64(maxCZ) - int64(minCZ) + 1
+	if dx > 0 && dy > 0 && dz > 0 && dx <= 256 && dy <= 256 && dz <= 256 && dx*dy*dz <= int64(len(c.targets))+4096 {
+		for cx := minCX; cx <= maxCX; cx++ {
+			for cz := minCZ; cz <= maxCZ; cz++ {
+				for cy := minCY; cy <= maxCY; cy++ {
+					sk := SubChunkKey{Dimension: dim, X: cx, Y: cy, Z: cz}
+					for coord, kind := range c.targets[sk] {
+						out = append(out, TargetBlock{X: coord.X, Y: coord.Y, Z: coord.Z, Kind: kind})
+					}
+				}
+			}
+		}
+		return out
+	}
 	for sk, m := range c.targets {
 		if sk.Dimension != dim {
 			continue
@@ -456,9 +495,9 @@ func (c *ChunkCache) TargetsNear(dim int32, px, py, pz, radius float32) []Target
 
 // AnswerSubChunkRequest attempts to fulfill req completely from cached sub-chunks (including
 // cached all-air / out-of-bounds statuses). When all requested offsets are cached, it returns
-// a filtered (or raw if filter == nil) *packet.SubChunk and true so the proxy can answer Bedrock
-// locally without waiting on or spamming the upstream Realm.
-func (c *ChunkCache) AnswerSubChunkRequest(req *packet.SubChunkRequest, filter *Filter) (*packet.SubChunk, bool) {
+// a raw *packet.SubChunk and true so the proxy can answer Bedrock locally without waiting on
+// or spamming the upstream Realm.
+func (c *ChunkCache) AnswerSubChunkRequest(req *packet.SubChunkRequest) (*packet.SubChunk, bool) {
 	if req == nil || len(req.Offsets) == 0 {
 		return nil, false
 	}
@@ -494,23 +533,12 @@ func (c *ChunkCache) AnswerSubChunkRequest(req *packet.SubChunkRequest, filter *
 	}
 	c.mu.Unlock()
 
-	resp := &packet.SubChunk{
+	return &packet.SubChunk{
 		CacheEnabled:    false,
 		Dimension:       req.Dimension,
 		Position:        req.Position,
 		SubChunkEntries: entries,
-	}
-	if filter == nil {
-		return resp, true
-	}
-	filtered, err := filter.FilterPacket(resp)
-	if err != nil {
-		c.RecordParseFailure()
-	}
-	if sc, ok := filtered.(*packet.SubChunk); ok {
-		return sc, true
-	}
-	return resp, true
+	}, true
 }
 
 // PrunePublisher evicts cached columns, sub-chunks, statuses, and targets outside the publisher's chunk radius (+2 chunk margin).
@@ -596,130 +624,6 @@ func (c *ChunkCache) Clear() {
 	c.dimensionClears++
 }
 
-// RedrawPackets builds the slice of LevelChunk (and fallback SubChunk) packets to re-send to the client
-// on toggle or preset change.
-//
-// For inline columns (SubChunkCount > 0), packets are filtered on the fly (or raw if filter == nil).
-// For Bedrock sub-chunk request-mode columns (SubChunkCount == 0), re-sending the request-mode LevelChunk
-// shell instructs the Bedrock client to mark the column as NeedsRequest and issue SubChunkRequest packets,
-// which the proxy answers instantly via AnswerSubChunkRequest.
-func (c *ChunkCache) RedrawPackets(filter *Filter) []packet.Packet {
-	c.mu.Lock()
-	rawCols := make([]*packet.LevelChunk, 0, len(c.entries))
-	colKeys := make(map[ChunkKey]bool, len(c.entries))
-	for elem := c.order.Front(); elem != nil; elem = elem.Next() {
-		pk := elem.Value.(*cacheEntry).pk
-		rawCols = append(rawCols, pk)
-		colKeys[ChunkKey{Dimension: pk.Dimension, X: pk.Position.X(), Z: pk.Position.Z()}] = true
-	}
-	orphanSubs := make([]subChunkCacheEntry, 0)
-	for elem := c.subOrder.Front(); elem != nil; elem = elem.Next() {
-		se := elem.Value.(*subChunkCacheEntry)
-		if !colKeys[ChunkKey{Dimension: se.key.Dimension, X: se.key.X, Z: se.key.Z}] {
-			orphanSubs = append(orphanSubs, *se)
-		}
-	}
-	c.mu.Unlock()
-
-	out := make([]packet.Packet, 0, len(rawCols)+len(orphanSubs)/8+1)
-	var failures uint64
-
-	for _, pk := range rawCols {
-		if pk.SubChunkCount == 0 {
-			// Request-mode shell: re-sending triggers Bedrock to issue SubChunkRequest for fresh blocks.
-			out = append(out, cloneLevelChunk(pk))
-			continue
-		}
-		if filter == nil {
-			out = append(out, cloneLevelChunk(pk))
-			continue
-		}
-		filtered, err := filter.FilterPacket(pk)
-		if err != nil {
-			failures++
-			out = append(out, cloneLevelChunk(pk))
-			continue
-		}
-		out = append(out, filtered)
-	}
-
-	if len(orphanSubs) > 0 {
-		for _, batch := range batchSubChunks(orphanSubs) {
-			if filter == nil {
-				out = append(out, batch)
-				continue
-			}
-			filtered, err := filter.FilterPacket(batch)
-			if err != nil {
-				failures++
-			}
-			out = append(out, filtered)
-		}
-	}
-
-	c.mu.Lock()
-	c.parseFailures += failures
-	c.redraws += uint64(len(out))
-	c.mu.Unlock()
-	return out
-}
-
-func batchSubChunks(entries []subChunkCacheEntry) []*packet.SubChunk {
-	var batches []*packet.SubChunk
-	for _, item := range entries {
-		var target *packet.SubChunk
-		for i := len(batches) - 1; i >= 0; i-- {
-			b := batches[i]
-			if b.Dimension != item.key.Dimension || len(b.SubChunkEntries) >= maxRedrawEntriesPerSubChunkPacket {
-				continue
-			}
-			dx := item.key.X - b.Position.X()
-			dy := item.key.Y - b.Position.Y()
-			dz := item.key.Z - b.Position.Z()
-			if dx >= -120 && dx <= 120 && dy >= -120 && dy <= 120 && dz >= -120 && dz <= 120 {
-				target = b
-				break
-			}
-		}
-		if target == nil {
-			target = &packet.SubChunk{
-				CacheEnabled: false,
-				Dimension:    item.key.Dimension,
-				Position:     protocol.SubChunkPos{item.key.X, item.key.Y, item.key.Z},
-			}
-			batches = append(batches, target)
-		}
-		e := cloneSubChunkEntry(item.entry)
-		e.Offset = protocol.SubChunkOffset{
-			int8(item.key.X - target.Position.X()),
-			int8(item.key.Y - target.Position.Y()),
-			int8(item.key.Z - target.Position.Z()),
-		}
-		target.SubChunkEntries = append(target.SubChunkEntries, e)
-	}
-	return batches
-}
-
-// FilterPacket filters a live server-to-client packet with filter and records any parse failure.
-// When filter is nil, pk is returned unchanged.
-func (c *ChunkCache) FilterPacket(filter *Filter, pk packet.Packet) packet.Packet {
-	if filter == nil {
-		return pk
-	}
-	out, err := filter.FilterPacket(pk)
-	if err != nil {
-		c.RecordParseFailure()
-	}
-	return out
-}
-
-// RecordParseFailure increments the parse-failure counter.
-func (c *ChunkCache) RecordParseFailure() {
-	c.mu.Lock()
-	c.parseFailures++
-	c.mu.Unlock()
-}
-
 // Revision returns a monotonically increasing counter bumped on chunk, sub-chunk, and block updates.
 func (c *ChunkCache) Revision() uint64 {
 	c.mu.Lock()
@@ -760,8 +664,6 @@ func (c *ChunkCache) Stats() CacheStats {
 		PeakSubChunks:   c.peakSubChunks,
 		Evictions:       c.evictions,
 		DimensionClears: c.dimensionClears,
-		ParseFailures:   c.parseFailures,
-		Redraws:         c.redraws,
 	}
 }
 

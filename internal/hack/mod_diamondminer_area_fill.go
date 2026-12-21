@@ -26,11 +26,7 @@ const (
 
 // areaFillState tracks in-flight floor and fluid-plug placements for Area Mine.
 type areaFillState struct {
-	inFlight   map[protocol.BlockPos]boreInFlight
-	uses       builderUses
-	fails      map[miner.Pos]int
-	sends      map[miner.Pos]int
-	skipUntil  map[miner.Pos]uint64
+	places     placementTracker[protocol.BlockPos, borePlaceMeta]
 	plugged    map[miner.Pos]bool // interior cells placed to kill a fluid source; wait until adjacent water clears before mining back out
 	swapSettle int
 	hasLook    bool
@@ -38,11 +34,7 @@ type areaFillState struct {
 }
 
 func (f *areaFillState) reset() {
-	f.inFlight = make(map[protocol.BlockPos]boreInFlight)
-	f.uses = builderUses{}
-	f.fails = make(map[miner.Pos]int)
-	f.sends = make(map[miner.Pos]int)
-	f.skipUntil = make(map[miner.Pos]uint64)
+	f.places.reset()
 	f.plugged = make(map[miner.Pos]bool)
 	f.swapSettle = 0
 	f.hasLook = false
@@ -50,18 +42,7 @@ func (f *areaFillState) reset() {
 }
 
 func (f *areaFillState) ensureInit() {
-	if f.inFlight == nil {
-		f.inFlight = make(map[protocol.BlockPos]boreInFlight)
-	}
-	if f.fails == nil {
-		f.fails = make(map[miner.Pos]int)
-	}
-	if f.sends == nil {
-		f.sends = make(map[miner.Pos]int)
-	}
-	if f.skipUntil == nil {
-		f.skipUntil = make(map[miner.Pos]uint64)
-	}
+	f.places.ensureInit()
 	if f.plugged == nil {
 		f.plugged = make(map[miner.Pos]bool)
 	}
@@ -212,7 +193,7 @@ func (m *DiamondMiner) areaNeedsFillerRestock(w *World) (int, bool) {
 	if !m.areaFillEnabled() || w == nil {
 		return -1, false
 	}
-	if areaFillerSlot(w, &m.area.fill.uses) >= 0 {
+	if areaFillerSlot(w, &m.area.fill.places.uses) >= 0 {
 		return -1, false
 	}
 	if src := areaMainFillerSlot(w); src >= 9 {
@@ -227,11 +208,10 @@ func (m *DiamondMiner) areaOnBlockUpdate(w *World, pos protocol.BlockPos, rid ui
 		return
 	}
 	f := &m.area.fill
-	if len(f.inFlight) == 0 {
+	if f.places.len() == 0 {
 		return
 	}
-	inf, busy := f.inFlight[pos]
-	if !busy {
+	if !f.places.busy(pos) {
 		return
 	}
 	name, ok := xray.BlockName(rid)
@@ -241,79 +221,49 @@ func (m *DiamondMiner) areaOnBlockUpdate(w *World, pos protocol.BlockPos, rid ui
 	if !ok {
 		return
 	}
-	mpos := miner.Pos{X: pos[0], Y: pos[1], Z: pos[2]}
-	if boreCanSupportPlace(name) {
-		delete(f.inFlight, pos)
-		delete(f.fails, mpos)
-		if inf.wasLava && m.area.contains(mpos) {
+	var curTick uint64
+	if w != nil {
+		curTick = w.Self.Tick
+	}
+	inf, confirmed := f.places.onBlockUpdate(pos, curTick, 1, areaFillRefusalTk, m.tickCount, func(borePlaceMeta) (bool, bool) {
+		return boreCanSupportPlace(name), boreCanPlaceInto(name)
+	})
+	if confirmed {
+		mpos := miner.Pos{X: pos[0], Y: pos[1], Z: pos[2]}
+		if inf.meta.wasLava && m.area.contains(mpos) {
 			f.ensureInit()
 			f.plugged[mpos] = true
 			m.ores.Add(mpos)
 			m.area.left = m.ores.Len()
 		}
-		if m.tickCount >= f.skipUntil[mpos] {
-			delete(f.skipUntil, mpos)
-		}
 		m.lastProgressTick = m.tickCount
-		return
-	}
-	if boreCanPlaceInto(name) && inf.refusedAt == 0 {
-		var curTick uint64
-		if w != nil {
-			curTick = w.Self.Tick
-		}
-		inf.refusedAt = max(curTick, inf.sentTick+1) + areaFillRefusalTk
-		f.inFlight[pos] = inf
 	}
 }
 
 func (m *DiamondMiner) areaReapFillInFlight(w *World, tick uint64) {
 	f := &m.area.fill
-	for pos, inf := range f.inFlight {
-		mpos := miner.Pos{X: pos[0], Y: pos[1], Z: pos[2]}
-		name, ok := w.Block(pos[0], pos[1], pos[2])
-		if ok && boreCanSupportPlace(name) {
-			delete(f.inFlight, pos)
-			delete(f.fails, mpos)
-			if inf.wasLava && m.area.contains(mpos) {
+	f.places.reap(tick, areaFillInFlightTk, true,
+		func(pos protocol.BlockPos, inf inFlightPlacement[borePlaceMeta]) bool {
+			name, ok := w.Block(pos[0], pos[1], pos[2])
+			if !ok || !boreCanSupportPlace(name) {
+				return false
+			}
+			mpos := miner.Pos{X: pos[0], Y: pos[1], Z: pos[2]}
+			if inf.meta.wasLava && m.area.contains(mpos) {
 				f.ensureInit()
 				f.plugged[mpos] = true
 				m.ores.Add(mpos)
 				m.area.left = m.ores.Len()
 			}
-			if m.tickCount >= f.skipUntil[mpos] {
-				delete(f.skipUntil, mpos)
-			}
 			m.lastProgressTick = m.tickCount
-			continue
-		}
-		if (inf.refusedAt != 0 && tick >= inf.refusedAt) || tick >= inf.sentTick+areaFillInFlightTk {
-			delete(f.inFlight, pos)
-			f.uses.refused(inf.slot)
-			f.fails[mpos]++
-			if f.fails[mpos] >= areaFillMaxRetries {
-				f.skipUntil[mpos] = m.tickCount + areaFillSkipBackoff
-				f.fails[mpos] = 0
-			}
-		}
-	}
-	live := [9]bool{}
-	for _, inf := range f.inFlight {
-		if inf.slot >= 0 && inf.slot < len(live) {
-			live[inf.slot] = true
-		}
-	}
-	for i := range f.uses.slots {
-		s := &f.uses.slots[i]
-		switch {
-		case s.pending == 0 || live[i]:
-			s.idle = 0
-		case s.idle == 0:
-			s.idle = tick
-		case tick >= s.idle+builderUsesGraceTicks:
-			s.pending, s.idle = 0, 0
-		}
-	}
+			return true
+		},
+		func(pos protocol.BlockPos, _ inFlightPlacement[borePlaceMeta]) bool {
+			f.places.recordFail(pos, areaFillMaxRetries, m.tickCount+areaFillSkipBackoff)
+			return true
+		},
+	)
+	f.places.settleUses(tick)
 }
 
 // areaFillLook returns the puppet aim target while placing floor or fluid-plug blocks.
@@ -342,10 +292,10 @@ func (m *DiamondMiner) areaCollectPlacements(w *World, eye mgl32.Vec3, feet mine
 		if seen[bp] {
 			return
 		}
-		if _, busy := f.inFlight[bp]; busy {
+		if f.places.busy(bp) {
 			return
 		}
-		if until, skip := f.skipUntil[pos]; skip && m.tickCount < until {
+		if f.places.skipped(bp, m.tickCount) {
 			return
 		}
 		name, ok := w.Block(pos.X, pos.Y, pos.Z)
@@ -505,7 +455,7 @@ func (m *DiamondMiner) areaStepFill(ctx Ctx, w *World, p *packet.PlayerAuthInput
 		return false
 	}
 	f.ensureInit()
-	f.uses.observe(w)
+	f.places.uses.observe(w)
 	m.areaReapFillInFlight(w, p.Tick)
 
 	if f.swapSettle > 0 {
@@ -517,8 +467,8 @@ func (m *DiamondMiner) areaStepFill(ctx Ctx, w *World, p *packet.PlayerAuthInput
 	candidates := m.areaCollectPlacements(w, p.Position, feet)
 	if len(candidates) == 0 {
 		// Brief hold while fresh placements confirm so chained floor tiles finish without swap ping-pong.
-		if len(f.inFlight) > 0 && toolRank(w.ItemName(w.HeldItem()), "pickaxe") == 0 {
-			for _, inf := range f.inFlight {
+		if f.places.len() > 0 && toolRank(w.ItemName(w.HeldItem()), "pickaxe") == 0 {
+			for _, inf := range f.places.inFlight {
 				if p.Tick <= inf.sentTick+3 {
 					m.setForward(ctx, w, false)
 					return true
@@ -528,7 +478,7 @@ func (m *DiamondMiner) areaStepFill(ctx Ctx, w *World, p *packet.PlayerAuthInput
 		return false
 	}
 
-	slot := areaFillerSlot(w, &f.uses)
+	slot := areaFillerSlot(w, &f.places.uses)
 	if slot < 0 {
 		// Main inventory restock runs in OnTick via supplies; pause movement if blocks are available.
 		if areaMainFillerSlot(w) >= 9 {
@@ -550,8 +500,8 @@ func (m *DiamondMiner) areaStepFill(ctx Ctx, w *World, p *packet.PlayerAuthInput
 		return true
 	}
 
-	held := f.uses.held(w, slot)
-	pipelineCap := max(1, areaFillMaxPipeline*areaFillPlacePerTk-len(f.inFlight))
+	held := f.places.uses.held(w, slot)
+	pipelineCap := max(1, areaFillMaxPipeline*areaFillPlacePerTk-f.places.len())
 	limit := min(areaFillPlacePerTk, int(held.Stack.Count), pipelineCap, len(candidates))
 	if limit <= 0 {
 		return false
@@ -559,7 +509,6 @@ func (m *DiamondMiner) areaStepFill(ctx Ctx, w *World, p *packet.PlayerAuthInput
 
 	for i := 0; i < limit; i++ {
 		c := candidates[i]
-		mpos := miner.Pos{X: c.pos[0], Y: c.pos[1], Z: c.pos[2]}
 		it := held
 		it.Stack.Count -= uint16(i)
 		use := clickBlockUse(w, c.support, c.face, c.clicked, slot, it, p.Position)
@@ -569,17 +518,13 @@ func (m *DiamondMiner) areaStepFill(ctx Ctx, w *World, p *packet.PlayerAuthInput
 		if ctx != nil {
 			_ = ctx.SendToServer(&packet.InventoryTransaction{TransactionData: &use})
 		}
-		f.inFlight[c.pos] = boreInFlight{sentTick: p.Tick, slot: slot, wasLava: c.wasLava, isFloor: c.isFloor}
-		f.sends[mpos]++
-		if f.sends[mpos] >= areaFillMaxRetries {
-			f.skipUntil[mpos] = m.tickCount + areaFillSkipBackoff
-			f.sends[mpos] = 0
-		}
+		f.places.send(c.pos, p.Tick, slot, borePlaceMeta{wasLava: c.wasLava, isFloor: c.isFloor})
+		f.places.noteSend(c.pos, areaFillMaxRetries, m.tickCount+areaFillSkipBackoff)
 	}
 	if ctx != nil {
 		_ = ctx.SendToServer(&packet.Animate{ActionType: packet.AnimateActionSwingArm, EntityRuntimeID: w.Self.RuntimeID})
 	}
-	f.uses.note(w, slot, limit, p.Tick)
+	f.places.uses.note(w, slot, limit, p.Tick)
 	c := candidates[0]
 	f.hasLook = true
 	f.look = boreClickPoint(c.support, c.clicked)
@@ -604,7 +549,7 @@ func (m *DiamondMiner) areaSafeToDig(w *World, p miner.Pos) bool {
 		return false
 	}
 	// Never dig unknown/unloaded borders or unbreakable blocks; check 6-neighbors.
-	plugFluids := m.areaPlugFluidsEnabled() && areaHasAnyFiller(w, &m.area.fill.uses)
+	plugFluids := m.areaPlugFluidsEnabled() && areaHasAnyFiller(w, &m.area.fill.places.uses)
 	for _, d := range [6]miner.Pos{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}, {Y: 1}, {Y: -1}} {
 		nb, nbOK := w.Block(p.X+d.X, p.Y+d.Y, p.Z+d.Z)
 		if !nbOK {
@@ -625,7 +570,7 @@ func (m *DiamondMiner) areaSafeToDig(w *World, p miner.Pos) bool {
 // within 12 blocks) when the player is standing in fluid or a source is actively flooding the area,
 // so the miner plugs the source before trying to dig while being pushed by current.
 func (m *DiamondMiner) areaUrgentFluidWalkGoals(w *World, feet miner.Pos) []miner.Pos {
-	if !m.areaPlugFluidsEnabled() || !areaHasAnyFiller(w, &m.area.fill.uses) || w == nil {
+	if !m.areaPlugFluidsEnabled() || !areaHasAnyFiller(w, &m.area.fill.places.uses) || w == nil {
 		return nil
 	}
 	a := &m.area
@@ -647,7 +592,7 @@ func (m *DiamondMiner) areaUrgentFluidWalkGoals(w *World, feet miner.Pos) []mine
 				if !a.contains(p) && !areaBordersBox(a, p) {
 					continue
 				}
-				if until, skip := f.skipUntil[p]; skip && m.tickCount < until {
+				if f.places.skipped(protocol.BlockPos{p.X, p.Y, p.Z}, m.tickCount) {
 					continue
 				}
 				if !areaIsFluidSource(w, p) {
@@ -681,7 +626,7 @@ func (m *DiamondMiner) areaUrgentFluidWalkGoals(w *World, feet miner.Pos) []mine
 // holes remain out of reach) so the player walks over and finishes building the full bottom floor
 // and plugging remaining interior fluid pockets.
 func (m *DiamondMiner) areaFillWalkGoals(w *World, feet miner.Pos) []miner.Pos {
-	if !m.areaFillEnabled() || !areaHasAnyFiller(w, &m.area.fill.uses) {
+	if !m.areaFillEnabled() || !areaHasAnyFiller(w, &m.area.fill.places.uses) {
 		return nil
 	}
 	a := &m.area
@@ -689,7 +634,7 @@ func (m *DiamondMiner) areaFillWalkGoals(w *World, feet miner.Pos) []miner.Pos {
 	var goals []miner.Pos
 	bestDist := int32(1 << 30)
 	addCandidate := func(target miner.Pos) {
-		if until, skip := f.skipUntil[target]; skip && m.tickCount < until {
+		if f.places.skipped(protocol.BlockPos{target.X, target.Y, target.Z}, m.tickCount) {
 			return
 		}
 		// Find an adjacent solid cell we can navigate toward (so the target comes into 5-block reach).

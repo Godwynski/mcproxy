@@ -132,7 +132,7 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 			ID:              "xray",
 			Name:            "X-ray",
 			Category:        "Render",
-			Description:     "Draws color-coded 3D wireframe outlines around ores, chests, or any searched block. " + xray.MiningLimitationNote,
+			Description:     "Draws color-coded 3D wireframe outlines around ores, chests, or any searched block.",
 			State:           "Off (Preset: " + presetLabel(preset) + ")",
 			Available:       hasTarget,
 			Reason:          targetReason,

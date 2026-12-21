@@ -4,16 +4,16 @@ import (
 	"bytes"
 	"compress/gzip"
 	"compress/zlib"
-	"encoding/binary"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"io"
 	"maps"
 	"os"
 	"reflect"
 	"sort"
 	"strings"
+
+	"mcproxy/internal/xray"
 
 	"github.com/sandertv/gophertunnel/minecraft/nbt"
 )
@@ -360,82 +360,7 @@ func normalizeStates(in map[string]any) map[string]any {
 // HashBlockState computes the Bedrock FNV-1a 32 network block ID hash for {name, states}
 // without panicking on integer or uint8 NBT state types.
 func HashBlockState(name string, states map[string]any) uint32 {
-	var b []byte
-	str := func(s string) {
-		b = binary.LittleEndian.AppendUint16(b, uint16(len(s)))
-		b = append(b, s...)
-	}
-	b = append(b, 10, 0, 0) // root compound, empty name
-	b = append(b, 8)
-	str("name")
-	str(name)
-	b = append(b, 10)
-	str("states")
-	keys := make([]string, 0, len(states))
-	for k := range states {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		switch v := states[k].(type) {
-		case string:
-			b = append(b, 8)
-			str(k)
-			str(v)
-		case bool:
-			b = append(b, 1)
-			str(k)
-			if v {
-				b = append(b, 1)
-			} else {
-				b = append(b, 0)
-			}
-		case uint8:
-			b = append(b, 1)
-			str(k)
-			if v != 0 {
-				b = append(b, 1)
-			} else {
-				b = append(b, 0)
-			}
-		case int8:
-			b = append(b, 1)
-			str(k)
-			if v != 0 {
-				b = append(b, 1)
-			} else {
-				b = append(b, 0)
-			}
-		case int32:
-			b = append(b, 3)
-			str(k)
-			b = binary.LittleEndian.AppendUint32(b, uint32(v))
-		case int16:
-			b = append(b, 3)
-			str(k)
-			b = binary.LittleEndian.AppendUint32(b, uint32(int32(v)))
-		case int64:
-			b = append(b, 3)
-			str(k)
-			b = binary.LittleEndian.AppendUint32(b, uint32(int32(v)))
-		case int:
-			b = append(b, 3)
-			str(k)
-			b = binary.LittleEndian.AppendUint32(b, uint32(int32(v)))
-		case uint16:
-			b = append(b, 3)
-			str(k)
-			b = binary.LittleEndian.AppendUint32(b, uint32(int32(v)))
-		case uint32:
-			b = append(b, 3)
-			str(k)
-			b = binary.LittleEndian.AppendUint32(b, v)
-		}
-	}
-	b = append(b, 0, 0) // end states, end root
-	h := fnv.New32a()
-	h.Write(b)
-	return h.Sum32()
+	return xray.Hash(name, states)
 }
 
 // NormalizeRotation snaps rotation in degrees to 0, 90, 180, or 270.

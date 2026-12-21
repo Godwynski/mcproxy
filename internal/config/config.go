@@ -12,10 +12,11 @@ import (
 
 // TargetConfig describes one named upstream target (either a Realm or a RakNet server).
 type TargetConfig struct {
-	Name       string `json:"name"`
-	Realm      string `json:"realm,omitempty"`
-	RemoteAddr string `json:"remote_addr,omitempty"`
-	Default    bool   `json:"default,omitempty"`
+	Name            string `json:"name"`
+	Realm           string `json:"realm,omitempty"`
+	RemoteAddr      string `json:"remote_addr,omitempty"`
+	RemoteTransport string `json:"remote_transport,omitempty"` // "raknet" (default) or "nethernet" for remote_addr
+	Default         bool   `json:"default,omitempty"`
 }
 
 type Config struct {
@@ -72,6 +73,13 @@ func Load(path string) (Config, error) {
 					return Config{}, fmt.Errorf("%w (or set realm)", err)
 				}
 			}
+			if tgt.RemoteTransport != "" {
+				rt, err := validateRemoteTransport(fmt.Sprintf("targets[%d].remote_transport", i), tgt.RemoteTransport)
+				if err != nil {
+					return Config{}, err
+				}
+				c.Targets[i].RemoteTransport = rt
+			}
 			if tgt.Default {
 				if defaultIdx >= 0 {
 					return Config{}, fmt.Errorf("targets[%d].default: multiple default targets", i)
@@ -95,11 +103,11 @@ func Load(path string) (Config, error) {
 		defaultRealm = c.Realm
 	}
 
-	switch strings.ToLower(c.RemoteTransport) {
-	case "", "raknet", "nethernet":
-	default:
-		return Config{}, fmt.Errorf("remote_transport must be \"raknet\" or \"nethernet\", got %q", c.RemoteTransport)
+	rt, err := validateRemoteTransport("remote_transport", c.RemoteTransport)
+	if err != nil {
+		return Config{}, err
 	}
+	c.RemoteTransport = rt
 
 	if c.TokenCache == "" {
 		return Config{}, fmt.Errorf("token_cache must not be empty")
@@ -122,6 +130,16 @@ func Load(path string) (Config, error) {
 		return Config{}, err
 	}
 	return c, nil
+}
+
+func validateRemoteTransport(field, transport string) (string, error) {
+	norm := strings.ToLower(strings.TrimSpace(transport))
+	switch norm {
+	case "", "raknet", "nethernet":
+		return norm, nil
+	default:
+		return "", fmt.Errorf("%s must be \"raknet\" or \"nethernet\", got %q", field, transport)
+	}
 }
 
 func validateTransport(transport, listenAddr string) error {
@@ -207,10 +225,11 @@ func (c Config) TargetList() []TargetConfig {
 		return out
 	}
 	return []TargetConfig{{
-		Name:       "default",
-		Realm:      c.Realm,
-		RemoteAddr: c.RemoteAddr,
-		Default:    true,
+		Name:            "default",
+		Realm:           c.Realm,
+		RemoteAddr:      c.RemoteAddr,
+		RemoteTransport: c.RemoteTransport,
+		Default:         true,
 	}}
 }
 
@@ -254,6 +273,9 @@ func (c Config) SelectTarget(name string) (Config, string, error) {
 	out := c
 	out.Realm = chosen.Realm
 	out.RemoteAddr = chosen.RemoteAddr
+	if rt := strings.ToLower(strings.TrimSpace(chosen.RemoteTransport)); rt != "" {
+		out.RemoteTransport = rt
+	}
 	if !out.explicitTransport {
 		out.ListenTransport = "raknet"
 		if out.Realm != "" {

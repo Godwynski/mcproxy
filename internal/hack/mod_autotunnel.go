@@ -258,22 +258,16 @@ func (m *AutoTunnel) active() bool {
 	return m.Enabled() && m.state != tunnelStateHalted
 }
 
-func (m *AutoTunnel) movementConflict() string {
-	if m.mgr == nil {
-		return ""
-	}
-	if mod, ok := m.mgr.byID["diamondminer"]; ok {
-		if dm, ok := mod.(*DiamondMiner); ok && dm.Enabled() && dm.state != minerStateHalted {
-			return "DiamondMiner"
+func (m *AutoTunnel) movementConflict(w *World) string {
+	if w != nil {
+		if name := w.Self.MoveConflictName(moveOwnerAutoTunnel); name != "" {
+			return name
 		}
 	}
-	if mod, ok := m.mgr.byID["packetmove"]; ok {
-		if pm, ok := mod.(*PacketMove); ok && pm.Enabled() && pm.busy() {
-			return "PacketMove"
+	if m.mgr != nil {
+		if mod, ok := m.mgr.byID["freecam"]; ok && mod.Enabled() {
+			return "Freecam"
 		}
-	}
-	if mod, ok := m.mgr.byID["freecam"]; ok && mod.Enabled() {
-		return "Freecam"
 	}
 	return ""
 }
@@ -282,7 +276,7 @@ func (m *AutoTunnel) resetRun(w *World, mode string) error {
 	debrisMode := mode == "debris"
 	boreMode := mode == "3x3"
 
-	if c := m.movementConflict(); c != "" {
+	if c := m.movementConflict(w); c != "" {
 		return fmt.Errorf("stop %s before starting AutoTunnel", c)
 	}
 	if w != nil && w.Self.Dead {
@@ -521,8 +515,9 @@ func (m *AutoTunnel) syncWorldState(w *World) {
 	active := m.active()
 	w.Self.setBreaking(breakOwnerAutoTunnel, active && m.breaker.active)
 	w.Self.setToolJob(toolJobAutoTunnel, active)
+	w.Self.setMoveOwner(moveOwnerAutoTunnel, active)
 	borrowing := active && ((m.bridge.active && m.bridge.restore >= 0) || m.borrowedRestore >= 0 ||
-		(m.boreMode && (m.bore.swapSettle > 0 || len(m.bore.inFlight) > 0)))
+		(m.boreMode && (m.bore.swapSettle > 0 || m.bore.places.len() > 0)))
 	w.Self.setSlotBorrow(slotBorrowAutoTunnel, borrowing)
 }
 
@@ -941,7 +936,7 @@ func (m *AutoTunnel) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (packet
 				m.bore.onBlockUpdate(w, ch.BlockPos, ch.BlockRuntimeID)
 			}
 		case *packet.InventoryContent, *packet.InventorySlot, *packet.InventoryTransaction:
-			m.bore.uses.observe(w)
+			m.bore.places.uses.observe(w)
 		}
 	}
 	switch p := pk.(type) {
@@ -2255,6 +2250,7 @@ func (m *AutoTunnel) scanDebrisOpt(ctx Ctx, w *World, feet miner.Pos, stop bool)
 	if w == nil {
 		return false
 	}
+	prunePosSet(m.debrisSeen, feet, 128)
 	label := "AutoTunnel"
 	if m.boreMode {
 		label = "AutoTunnel (3×3)"

@@ -61,23 +61,22 @@ func (m *PacketMove) liveStatus() string {
 	return m.label + ": " + m.pup.liveStatus()
 }
 
-// minerMoving reports whether the DiamondMiner currently owns movement.
-func (m *PacketMove) minerMoving() bool {
-	if m.mgr == nil {
-		return false
+func (m *PacketMove) syncWorldState(w *World) {
+	if w == nil {
+		return
 	}
-	if mod, ok := m.mgr.byID["diamondminer"]; ok {
-		if dm, ok := mod.(*DiamondMiner); ok && dm.Enabled() && dm.state != minerStateHalted {
-			return true
-		}
-	}
-	if mod, ok := m.mgr.byID["autotunnel"]; ok {
-		if at, ok := mod.(*AutoTunnel); ok && at.Enabled() && at.state != tunnelStateHalted {
-			return true
-		}
-	}
-	if mod, ok := m.mgr.byID["freecam"]; ok && mod.Enabled() {
+	w.Self.setMoveOwner(moveOwnerPacketMove, m.Enabled() && m.busy())
+}
+
+// minerMoving reports whether another module currently owns movement.
+func (m *PacketMove) minerMoving(w *World) bool {
+	if w != nil && w.Self.MovingByOther(moveOwnerPacketMove) {
 		return true
+	}
+	if m.mgr != nil {
+		if mod, ok := m.mgr.byID["freecam"]; ok && mod.Enabled() {
+			return true
+		}
 	}
 	return false
 }
@@ -87,7 +86,7 @@ func (m *PacketMove) HandleCommand(ctx Ctx, w *World, cmd string, args []string)
 		m.finish(ctx, w, "stopped")
 		return nil
 	}
-	if m.minerMoving() {
+	if m.minerMoving(w) {
 		return ctx.Say("PacketMove: DiamondMiner or Freecam is controlling movement; stop it first.")
 	}
 	feet := w.Self.Pos.Sub(mgl32.Vec3{0, EyeHeight, 0})
@@ -145,6 +144,7 @@ func (m *PacketMove) HandleCommand(ctx Ctx, w *World, cmd string, args []string)
 	if !m.Enabled() {
 		m.setEnabled(true)
 	}
+	m.syncWorldState(w)
 	return ctx.Say("PacketMove: " + m.label)
 }
 
@@ -210,6 +210,7 @@ func (m *PacketMove) OnEnable(Ctx, *World) error { return nil }
 
 func (m *PacketMove) OnDisable(ctx Ctx, w *World) error {
 	m.route, m.line = nil, false
+	m.syncWorldState(w)
 	if m.pup.engaged {
 		m.pup.release(ctx, w, m.clientYaw, m.clientPitch)
 	}
@@ -222,6 +223,7 @@ func (m *PacketMove) OnTick(Ctx, *World) error { return nil }
 func (m *PacketMove) finish(ctx Ctx, w *World, why string) {
 	wasBusy := m.busy()
 	m.route, m.line = nil, false
+	m.syncWorldState(w)
 	if m.pup.engaged {
 		m.pup.release(ctx, w, m.clientYaw, m.clientPitch)
 	}
@@ -241,7 +243,7 @@ func (m *PacketMove) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet
 	if !m.busy() {
 		return pk, false
 	}
-	if w.Self.Dead || m.minerMoving() {
+	if w.Self.Dead || m.minerMoving(w) {
 		m.finish(ctx, w, "interrupted")
 		return pk, false
 	}

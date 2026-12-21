@@ -207,7 +207,7 @@ func (src subChunkSource) decode(targetY int32) *[4096]uint32 {
 }
 
 func decodeStorageIDs(r *bytes.Buffer, ids *[4096]uint32) bool {
-	bits, perWord, n, raw, err := readStoragePrefix(r)
+	bits, perWord, n, raw, err := ReadStoragePrefix(r)
 	if err != nil {
 		return false
 	}
@@ -269,7 +269,9 @@ func ReadSubChunkHeader(r *bytes.Buffer, fallbackY int32) (int32, byte, error) {
 	return subY, layers, nil // zero layers: an empty (all-air) sub-chunk
 }
 
-func readStoragePrefix(r *bytes.Buffer) (bits, perWord int, n int32, data []byte, err error) {
+// ReadStoragePrefix consumes the header, packed block-index words, and palette length of one
+// network-paletted Bedrock 16x16x16 sub-chunk storage layer from r.
+func ReadStoragePrefix(r *bytes.Buffer) (bits, perWord int, n int32, data []byte, err error) {
 	head, err := r.ReadByte()
 	if err != nil {
 		return 0, 0, 0, nil, err

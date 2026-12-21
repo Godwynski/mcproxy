@@ -50,7 +50,11 @@ func (s *MuteStore) Mute(name string) (bool, error) {
 		return false, nil
 	}
 	s.players[key] = clean
-	return true, s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		delete(s.players, key)
+		return false, err
+	}
+	return true, nil
 }
 
 // Unmute removes a player name (case-insensitive) and persists atomically. Returns true if removed.
@@ -62,11 +66,16 @@ func (s *MuteStore) Unmute(name string) (bool, error) {
 	key := strings.ToLower(clean)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, exists := s.players[key]; !exists {
+	prev, exists := s.players[key]
+	if !exists {
 		return false, nil
 	}
 	delete(s.players, key)
-	return true, s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.players[key] = prev
+		return false, err
+	}
+	return true, nil
 }
 
 // IsPlayerMuted reports whether name is muted (case-insensitive).

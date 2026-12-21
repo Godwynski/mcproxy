@@ -3,6 +3,7 @@ package launcher
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"mcproxy/internal/proxy"
@@ -125,8 +126,12 @@ func (h *handler) bridgeHealthSoon(parent context.Context) BridgeHealth {
 	return BridgeHealth{Status: "checking", Detail: "Looking for MuMu."}
 }
 
+func isADBMissingDetail(detail string) bool {
+	return strings.Contains(strings.ToLower(detail), "adb not found")
+}
+
 func connectionChecks(bridge BridgeHealth, upstreamState string, bridgeInspected, signInFailed bool) []ConnectionCheck {
-	running := ConnectionCheck{"proxy", "Windows proxy", "ready", "The local launcher is responding."}
+	running := ConnectionCheck{"proxy", "Local proxy", "ready", "The local launcher is responding."}
 	if upstreamState == "stopping" {
 		running.State, running.Detail = "problem", "The proxy is shutting down. Start it again when you are ready to play."
 	}
@@ -147,6 +152,11 @@ func connectionChecks(bridge BridgeHealth, upstreamState string, bridgeInspected
 		adb.State, adb.Detail = "problem", "MuMu is closed, or ADB is off in its settings."
 		tcp.Detail = "Checked once the MuMu device responds."
 		udp.Detail = "Checked once the MuMu device responds."
+		if isADBMissingDetail(bridge.Detail) {
+			adb.Detail = bridge.Detail
+			tcp.Detail = "Checked once adb is installed and the MuMu device responds."
+			udp.Detail = "Checked once adb is installed and the MuMu device responds."
+		}
 	case bridge.ADBConnected:
 		adb.State, adb.Detail = "ready", "The configured MuMu device is responding."
 		if bridgeInspected {

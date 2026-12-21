@@ -248,3 +248,115 @@ func TestStackAnswerAfterModuleDisabled(t *testing.T) {
 		t.Fatalf("rejected move not undone: offhand=%+v slot14=%+v", w.Offhand, w.Inventory[14])
 	}
 }
+
+func openOwnInvWithPending(t *testing.T, ctx *fakeCtx, m *Manager, w *World, reqID int32, fail func(), done func(protocol.ItemStackResponse)) {
+	t.Helper()
+	if err := w.Inv.Send(ctx, w.Self.RuntimeID, protocol.ItemStackRequest{RequestID: reqID}, fail, done); err != nil {
+		t.Fatal(err)
+	}
+	if _, drop := m.HandleServer(&packet.ContainerOpen{WindowID: 7, ContainerType: 0xff}); !drop {
+		t.Fatal("own open leaked")
+	}
+	if w.Inv.state != 2 || len(w.Inv.pending) != 1 {
+		t.Fatalf("expected state=2 with 1 pending, got state=%d pending=%v", w.Inv.state, w.Inv.pending)
+	}
+}
+
+func TestInvScreenState2ContainerClose(t *testing.T) {
+	t.Run("matching window swallows close and fails pending", func(t *testing.T) {
+		w := testWorld()
+		ctx := &fakeCtx{}
+		m := NewManager(ctx, w, "", nil)
+		failed := 0
+		var errStatus uint8
+		openOwnInvWithPending(t, ctx, m, w, -1001, func() { failed++ }, nil)
+		if err := w.Inv.Send(ctx, w.Self.RuntimeID, protocol.ItemStackRequest{RequestID: -1003}, nil, func(r protocol.ItemStackResponse) {
+			errStatus = r.Status
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, drop := m.HandleServer(&packet.ContainerClose{WindowID: 7, ContainerType: 0xff, ServerSide: true}); !drop {
+			t.Fatal("matching close for our own screen must be swallowed")
+		}
+		if w.Inv.state != 0 || len(w.Inv.pending) != 0 || failed != 1 || errStatus != protocol.ItemStackResponseStatusError {
+			t.Fatalf("state=%d pending=%v failed=%d errStatus=%d", w.Inv.state, w.Inv.pending, failed, errStatus)
+		}
+		// Screen can reopen cleanly afterwards.
+		if err := w.Inv.Send(ctx, w.Self.RuntimeID, protocol.ItemStackRequest{RequestID: -1005}, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if w.Inv.state != 1 {
+			t.Fatalf("could not reopen after ContainerClose: state=%d", w.Inv.state)
+		}
+	})
+
+	t.Run("server-forced close on another window resets state without swallowing", func(t *testing.T) {
+		w := testWorld()
+		ctx := &fakeCtx{}
+		m := NewManager(ctx, w, "", nil)
+		failed := 0
+		openOwnInvWithPending(t, ctx, m, w, -1001, func() { failed++ }, nil)
+		if _, drop := m.HandleServer(&packet.ContainerClose{WindowID: 99, ServerSide: true}); drop {
+			t.Fatal("forced close for another window must not be swallowed")
+		}
+		if w.Inv.state != 0 || len(w.Inv.pending) != 0 || failed != 1 {
+			t.Fatalf("state=%d pending=%v failed=%d", w.Inv.state, w.Inv.pending, failed)
+		}
+	})
+}
+
+func TestInvScreenState2RespawnAndChangeDimension(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		pk   packet.Packet
+	}{
+		{"Respawn", &packet.Respawn{}},
+		{"ChangeDimension", &packet.ChangeDimension{Dimension: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := testWorld()
+			ctx := &fakeCtx{}
+			m := NewManager(ctx, w, "", nil)
+			failed := 0
+			openOwnInvWithPending(t, ctx, m, w, -1001, func() { failed++ }, nil)
+			w.Inv.closeAcks = map[byte]int{7: 1}
+			if _, drop := m.HandleServer(tc.pk); drop {
+				t.Fatalf("%s must not be swallowed", tc.name)
+			}
+			if w.Inv.state != 0 || len(w.Inv.pending) != 0 || failed != 1 || len(w.Inv.closeAcks) != 0 {
+				t.Fatalf("state=%d pending=%v failed=%d closeAcks=%v", w.Inv.state, w.Inv.pending, failed, w.Inv.closeAcks)
+			}
+		})
+	}
+}
+
+func TestInvScreenState2ResponseTimeout(t *testing.T) {
+	w := testWorld()
+	ctx := &fakeCtx{}
+	m := NewManager(ctx, w, "", nil)
+	failed := 0
+	openOwnInvWithPending(t, ctx, m, w, -1001, func() { failed++ }, nil)
+
+	// Unrelated client response must not reset our timeout.
+	for range 20 {
+		m.tickOnce()
+	}
+	m.HandleServer(&packet.ItemStackResponse{Responses: []protocol.ItemStackResponse{{RequestID: 42}}})
+	for range 19 {
+		m.tickOnce()
+	}
+	if failed != 0 || w.Inv.state != 2 {
+		t.Fatalf("timed out early: failed=%d state=%d", failed, w.Inv.state)
+	}
+	m.tickOnce()
+	if failed != 1 || w.Inv.state != 0 || len(w.Inv.pending) != 0 {
+		t.Fatalf("timeout did not reset state: failed=%d state=%d pending=%v", failed, w.Inv.state, w.Inv.pending)
+	}
+	closes := sentTo[*packet.ContainerClose](ctx.toServer)
+	if len(closes) != 1 || closes[0].WindowID != 7 {
+		t.Fatalf("expected one ContainerClose for window 7, got %+v", closes)
+	}
+	if _, drop := m.HandleServer(&packet.ContainerClose{WindowID: 7, ContainerType: 0xf7}); !drop {
+		t.Fatal("ack for timeout close leaked to client")
+	}
+}

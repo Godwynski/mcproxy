@@ -253,37 +253,6 @@ func TestTrackEvictsFarColumns(t *testing.T) {
 	}
 }
 
-func TestFilterSubChunkAndBadData(t *testing.T) {
-	s := newSession()
-	raw := column(0, stone).RawPayload
-	in := &packet.SubChunk{SubChunkEntries: []protocol.SubChunkEntry{
-		{Result: protocol.SubChunkResultSuccess, RawPayload: protocol.Option(raw)},
-		{Result: protocol.SubChunkResultSuccessAllAir},
-	}}
-	out := s.filter(in).(*packet.SubChunk)
-	got, _ := out.SubChunkEntries[0].RawPayload.Value()
-	if blockOf(t, &packet.LevelChunk{RawPayload: got}) != glass {
-		t.Fatal("sub-chunk stone not hidden")
-	}
-	orig, _ := in.SubChunkEntries[0].RawPayload.Value()
-	if blockOf(t, &packet.LevelChunk{RawPayload: orig}) != stone {
-		t.Fatal("filter modified the original packet")
-	}
-
-	bad := &packet.LevelChunk{SubChunkCount: 1, RawPayload: []byte{42}}
-	if s.filter(bad) != packet.Packet(bad) || !s.warned {
-		t.Fatal("unparseable chunk should pass through unchanged with a warning")
-	}
-	cached := &packet.LevelChunk{SubChunkCount: 1, CacheEnabled: true, RawPayload: column(0, stone).RawPayload}
-	if s.filter(cached) != packet.Packet(cached) {
-		t.Fatal("blob-cached chunk should pass through")
-	}
-	upd := s.filter(&packet.UpdateSubChunkBlocks{Blocks: []protocol.BlockChangeEntry{{BlockRuntimeID: stone}, {BlockRuntimeID: diamond}}}).(*packet.UpdateSubChunkBlocks)
-	if upd.Blocks[0].BlockRuntimeID != glass || upd.Blocks[1].BlockRuntimeID != diamond {
-		t.Fatalf("sub-chunk block updates not mapped: %+v", upd.Blocks)
-	}
-}
-
 func makeSubChunkPayloadWithBlocks(blocks []uint32, placements map[[3]int]int) []byte {
 	var b bytes.Buffer
 	b.Write([]byte{9, 1, 0x04}) // v9, 1 layer, y=4 (world y=64..79)

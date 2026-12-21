@@ -16,6 +16,7 @@ import (
 
 const (
 	boreInFlightTicks      = 20 // retry unconfirmed placement after 1s
+	boreCarvedTail         = 16 // keep carved cells this many slices behind the bore tail
 	boreRefusalWindowTicks = 2
 	boreBrokenHoldTicks    = 6 // hold recently broken cells while awaiting UpdateBlock(air)
 	boreMaxPipeline        = 6
@@ -113,17 +114,9 @@ type boreMoveGoal struct {
 	Look       mgl32.Vec3
 }
 
-type boreInFlight struct {
-	sentTick  uint64
-	refusedAt uint64
-	slot      int
-	wasLava   bool
-	isFloor   bool
-}
-
-type boreSlotUndo struct {
-	slot int
-	item protocol.ItemInstance
+type borePlaceMeta struct {
+	wasLava bool
+	isFloor bool
 }
 
 type boreCandidate struct {
@@ -146,12 +139,8 @@ type boreEngine struct {
 	groundY     int32
 	hasGroundY  bool
 
-	inFlight       map[protocol.BlockPos]boreInFlight
-	uses           builderUses
+	places         placementTracker[protocol.BlockPos, borePlaceMeta]
 	lavaRetries    map[miner.Pos]int
-	placeFails     map[miner.Pos]int
-	placeSends     map[miner.Pos]int
-	placeSkipUntil map[miner.Pos]uint64
 	clearedShellAt map[miner.Pos]uint64
 	recentlyBroken map[miner.Pos]uint64
 	carved         map[miner.Pos]bool
@@ -166,7 +155,7 @@ type boreEngine struct {
 
 	stageBusy   bool
 	stageFails  int
-	restockPend map[int32][]boreSlotUndo
+	restockPend map[int32]struct{}
 	restockCD   int
 
 	legs          []boreLeg
@@ -190,12 +179,8 @@ func (e *boreEngine) reset(w *World, origin miner.Pos, dir miner.Pos, yaw float3
 	e.maxAdvanced = 0
 	e.groundY = origin.Y
 	e.hasGroundY = true
-	e.inFlight = make(map[protocol.BlockPos]boreInFlight)
-	e.uses = builderUses{}
+	e.places.reset()
 	e.lavaRetries = make(map[miner.Pos]int)
-	e.placeFails = make(map[miner.Pos]int)
-	e.placeSends = make(map[miner.Pos]int)
-	e.placeSkipUntil = make(map[miner.Pos]uint64)
 	e.clearedShellAt = make(map[miner.Pos]uint64)
 	e.recentlyBroken = make(map[miner.Pos]uint64)
 	e.carved = make(map[miner.Pos]bool)
@@ -273,7 +258,7 @@ func (e *boreEngine) protectSlot(w *World, slot int, cfg boreConfig) bool {
 		return false
 	}
 	cfg = cfg.normalized()
-	protected := boreTopFillerSlots(w, &e.uses, cfg, e.lockedBlock, 2)
+	protected := boreTopFillerSlots(w, &e.places.uses, cfg, e.lockedBlock, 2)
 	return slices.Contains(protected, slot)
 }
 
@@ -288,9 +273,9 @@ func (e *boreEngine) onTick(ctx Ctx, w *World, cfg boreConfig) (haltReason strin
 		return "", false
 	}
 
-	e.uses.observe(w)
+	e.places.uses.observe(w)
 	if !e.stageBusy && len(e.restockPend) == 0 && e.stageFails < minerInvMaxFails && e.restockCD == 0 {
-		if boreFillerSlot(w, &e.uses, cfg, &e.lockedBlock) < 0 {
+		if boreFillerSlot(w, &e.places.uses, cfg, &e.lockedBlock) < 0 {
 			if src := boreMainFillerSlot(w, cfg, e.lockedBlock); src >= 9 {
 				if e.restockToHotbar(ctx, w, src) {
 					e.lastProgressTick = e.tickCount
@@ -323,77 +308,40 @@ func (e *boreEngine) restockToHotbar(ctx Ctx, w *World, src int) bool {
 	if ctx == nil || w == nil || src < 9 || src >= len(w.Inventory) {
 		return false
 	}
-	dst, ok := minerHotbarDest(w)
-	if !ok {
-		return false
-	}
-	srcItem, dstItem := w.Inventory[src], w.Inventory[dst]
-	if srcItem.Stack.Count == 0 {
-		return false
-	}
-	var act protocol.StackRequestAction
-	var newSrc protocol.ItemInstance
-	if dstItem.Stack.Count == 0 || dstItem.Stack.NetworkID == 0 {
-		act = &protocol.PlaceStackRequestAction{
-			Count:       byte(srcItem.Stack.Count),
-			Source:      minerSlotInfo(src, srcItem),
-			Destination: minerSlotInfo(dst, dstItem),
-		}
-	} else {
-		newSrc = dstItem
-		act = &protocol.SwapStackRequestAction{
-			Source:      minerSlotInfo(src, srcItem),
-			Destination: minerSlotInfo(dst, dstItem),
-		}
-	}
-	if e.restockPend == nil {
-		e.restockPend = make(map[int32][]boreSlotUndo)
-	}
-	reqID := w.Inv.NextRequestID()
-	e.restockPend[reqID] = []boreSlotUndo{{dst, dstItem}, {src, srcItem}}
-	e.stageBusy = true
-	if toolRank(w.ItemName(srcItem), "pickaxe") > 0 {
+	if toolRank(w.ItemName(w.Inventory[src]), "pickaxe") > 0 {
 		e.statusNote = "pulling replacement pickaxe to hotbar"
 	} else {
 		e.statusNote = "pulling filler blocks to hotbar"
 	}
-	w.Inventory[dst], w.Inventory[src] = srcItem, newSrc
-	_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(dst), NewItem: srcItem})
-	_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(src), NewItem: newSrc})
-
-	undo := func() {
-		pend, ok := e.restockPend[reqID]
-		if !ok {
-			return
-		}
-		delete(e.restockPend, reqID)
-		for _, u := range pend {
-			if u.slot >= 0 && u.slot < len(w.Inventory) {
-				w.Inventory[u.slot] = u.item
-				_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(u.slot), NewItem: u.item})
+	e.stageBusy = true
+	_, _, err := w.moveToHotbarWith(ctx, src, "AutoTunnel", hotbarMoveOpts{
+		pickDest: minerHotbarDest,
+		quiet:    true,
+		onSend: func(reqID int32) {
+			if e.restockPend == nil {
+				e.restockPend = make(map[int32]struct{})
 			}
-		}
+			e.restockPend[reqID] = struct{}{}
+		},
+		active: func(reqID int32) bool {
+			_, ok := e.restockPend[reqID]
+			return ok
+		},
+		onOK: func(reqID int32, _ protocol.ItemStackResponse) {
+			delete(e.restockPend, reqID)
+			e.stageBusy = false
+			e.stageFails = 0
+			e.lastProgressTick = e.tickCount
+		},
+		onFail: func(reqID int32, _ string) {
+			delete(e.restockPend, reqID)
+			e.stageBusy = false
+			e.stageFails++
+			e.restockCD = 40
+		},
+	})
+	if err != nil {
 		e.stageBusy = false
-		e.stageFails++
-		e.restockCD = 40
-	}
-	done := func(r protocol.ItemStackResponse) {
-		if _, ok := e.restockPend[reqID]; !ok {
-			return
-		}
-		if r.Status != protocol.ItemStackResponseStatusOK {
-			undo()
-			return
-		}
-		delete(e.restockPend, reqID)
-		w.applyStackSlots(ctx, r)
-		e.stageBusy = false
-		e.stageFails = 0
-		e.lastProgressTick = e.tickCount
-	}
-	req := protocol.ItemStackRequest{RequestID: reqID, Actions: []protocol.StackRequestAction{act}}
-	if err := w.Inv.Send(ctx, w.Self.RuntimeID, req, undo, done); err != nil {
-		undo()
 		return false
 	}
 	return true
@@ -419,20 +367,9 @@ func (e *boreEngine) step(
 		e.goal = boreMoveGoal{}
 		return "", false
 	}
-	if e.inFlight == nil {
-		e.inFlight = make(map[protocol.BlockPos]boreInFlight)
-	}
+	e.places.ensureInit()
 	if e.lavaRetries == nil {
 		e.lavaRetries = make(map[miner.Pos]int)
-	}
-	if e.placeFails == nil {
-		e.placeFails = make(map[miner.Pos]int)
-	}
-	if e.placeSends == nil {
-		e.placeSends = make(map[miner.Pos]int)
-	}
-	if e.placeSkipUntil == nil {
-		e.placeSkipUntil = make(map[miner.Pos]uint64)
 	}
 	if e.clearedShellAt == nil {
 		e.clearedShellAt = make(map[miner.Pos]uint64)
@@ -448,12 +385,12 @@ func (e *boreEngine) step(
 	feetVec := eye.Sub(mgl32.Vec3{0, EyeHeight, 0})
 	feetPos := posFromVec3(feetVec)
 
-	e.uses.observe(w)
+	e.places.uses.observe(w)
 	if reason, warn := e.reapInFlight(w, p.Tick, cfg); reason != "" {
 		e.goal = boreMoveGoal{}
 		return reason, warn
 	}
-	e.settleUses(p.Tick)
+	e.places.settleUses(p.Tick)
 
 	// Yield cleanly if the user is manually breaking blocks.
 	if !w.Self.isSyntheticBreak(p.Tick) {
@@ -564,7 +501,7 @@ func (e *boreEngine) step(
 	// Collect placements in strict priority order (1: floor, 2: interior lava, 3: shell/front lava, 4: shell).
 	candidates := e.collectPlacements(w, eye, cfg, maxPlaceSlice, maxFloorSlice)
 	if len(candidates) > 0 {
-		slot := boreFillerSlot(w, &e.uses, cfg, &e.lockedBlock)
+		slot := boreFillerSlot(w, &e.places.uses, cfg, &e.lockedBlock)
 		if slot < 0 {
 			if boreMainFillerSlot(w, cfg, e.lockedBlock) >= 0 {
 				e.statusNote = "waiting for filler restock"
@@ -576,7 +513,7 @@ func (e *boreEngine) step(
 				e.goal = boreMoveGoal{}
 				return "", false
 			}
-			if len(e.inFlight) > 0 {
+			if e.places.len() > 0 {
 				e.goal = boreMoveGoal{}
 				return "", false
 			}
@@ -596,15 +533,14 @@ func (e *boreEngine) step(
 			return "", false
 		}
 
-		held := e.uses.held(w, slot)
-		pipelineCap := max(1, boreMaxPipeline*cfg.PlacePerTick-len(e.inFlight))
+		held := e.places.uses.held(w, slot)
+		pipelineCap := max(1, boreMaxPipeline*cfg.PlacePerTick-e.places.len())
 		limit := min(cfg.PlacePerTick, int(held.Stack.Count), pipelineCap, len(candidates))
 		if limit > 0 {
 			freshSend := false
 			for i := 0; i < limit; i++ {
 				c := candidates[i]
-				mpos := miner.Pos{X: c.pos[0], Y: c.pos[1], Z: c.pos[2]}
-				if e.placeFails[mpos] == 0 && e.placeSends[mpos] == 0 {
+				if e.places.fails[c.pos] == 0 && e.places.sends[c.pos] == 0 {
 					freshSend = true
 				}
 				it := held
@@ -616,28 +552,25 @@ func (e *boreEngine) step(
 				if ctx != nil {
 					_ = ctx.SendToServer(&packet.InventoryTransaction{TransactionData: &use})
 				}
-				e.inFlight[c.pos] = boreInFlight{sentTick: p.Tick, slot: slot, wasLava: c.wasLava, isFloor: c.isFloor}
+				e.places.send(c.pos, p.Tick, slot, borePlaceMeta{wasLava: c.wasLava, isFloor: c.isFloor})
 				if !c.isFloor && !c.wasLava {
-					e.placeSends[mpos]++
-					if e.placeSends[mpos] >= boreMaxPlaceRetry {
-						e.placeSkipUntil[mpos] = e.tickCount + boreSkipBackoffTicks
-						e.placeSends[mpos] = 0
-					} else if e.placeSends[mpos] >= 2 && cfg.DigInterior {
-						e.placeSkipUntil[mpos] = e.tickCount + 12
+					n := e.places.noteSend(c.pos, boreMaxPlaceRetry, e.tickCount+boreSkipBackoffTicks)
+					if n >= 2 && n < boreMaxPlaceRetry && cfg.DigInterior {
+						e.places.skip(c.pos, e.tickCount+12)
 					}
 				}
 			}
 			if ctx != nil {
 				_ = ctx.SendToServer(&packet.Animate{ActionType: packet.AnimateActionSwingArm, EntityRuntimeID: w.Self.RuntimeID})
 			}
-			e.uses.note(w, slot, limit, p.Tick)
+			e.places.uses.note(w, slot, limit, p.Tick)
 			if freshSend {
 				e.lastProgressTick = e.tickCount
 			}
 			e.statusNote = fmt.Sprintf("placing %d block(s)", limit)
 
-			if e.uses.held(w, slot).Stack.Count == 0 {
-				if next := boreFillerSlot(w, &e.uses, cfg, &e.lockedBlock); next >= 0 && next != slot {
+			if e.places.uses.held(w, slot).Stack.Count == 0 {
+				if next := boreFillerSlot(w, &e.places.uses, cfg, &e.lockedBlock); next >= 0 && next != slot {
 					boreEquipSlot(ctx, w, next)
 					e.swapSettle = 1
 				}
@@ -654,8 +587,8 @@ func (e *boreEngine) step(
 
 	// Keep filler equipped briefly while newly sent placements are awaiting server UpdateBlock
 	// (avoids pickaxe<->filler swap ping-pong when outer open-air shell layers chain outward).
-	if len(e.inFlight) > 0 && toolRank(w.ItemName(w.HeldItem()), "pickaxe") == 0 {
-		for _, inf := range e.inFlight {
+	if e.places.len() > 0 && toolRank(w.ItemName(w.HeldItem()), "pickaxe") == 0 {
+		for _, inf := range e.places.inFlight {
 			if p.Tick <= inf.sentTick+3 {
 				e.updateAutoGoal(w, cfg, breaker)
 				return "", false
@@ -685,7 +618,7 @@ func (e *boreEngine) step(
 	// Update auto-walk movement goal and check auto-mode blocked halts.
 	if cfg.WalkMode == "auto" {
 		runway := e.updateAutoGoal(w, cfg, breaker)
-		if runway == 0 && len(e.inFlight) == 0 {
+		if runway == 0 && e.places.len() == 0 {
 			if reason, warn := e.checkAutoBlocked(w, cfg); reason != "" {
 				e.goal = boreMoveGoal{}
 				return reason, warn
@@ -711,85 +644,57 @@ func (e *boreEngine) onBlockUpdate(w *World, pos protocol.BlockPos, rid uint32) 
 		delete(e.recentlyBroken, mpos)
 		delete(e.clearedShellAt, mpos)
 	}
-	inf, busy := e.inFlight[pos]
-	if !busy {
+	if !e.places.busy(pos) {
 		return
 	}
-	if boreCanSupportPlace(name) {
-		delete(e.inFlight, pos)
+	var curTick uint64
+	if w != nil {
+		curTick = w.Self.Tick
+	}
+	_, confirmed := e.places.onBlockUpdate(pos, curTick, 1, boreRefusalWindowTicks, e.tickCount, func(borePlaceMeta) (bool, bool) {
+		return boreCanSupportPlace(name), boreCanPlaceInto(name)
+	})
+	if confirmed {
 		delete(e.lavaRetries, mpos)
-		delete(e.placeFails, mpos)
-		if e.tickCount >= e.placeSkipUntil[mpos] {
-			delete(e.placeSkipUntil, mpos)
-		}
 		e.lastProgressTick = e.tickCount
-		return
-	}
-	if boreCanPlaceInto(name) && inf.refusedAt == 0 {
-		var curTick uint64
-		if w != nil {
-			curTick = w.Self.Tick
-		}
-		inf.refusedAt = max(curTick, inf.sentTick+1) + boreRefusalWindowTicks
-		e.inFlight[pos] = inf
 	}
 }
 
 func (e *boreEngine) reapInFlight(w *World, tick uint64, cfg boreConfig) (string, bool) {
-	for pos, inf := range e.inFlight {
-		mpos := miner.Pos{X: pos[0], Y: pos[1], Z: pos[2]}
-		name, ok := w.Block(pos[0], pos[1], pos[2])
-		if ok && boreCanSupportPlace(name) {
-			delete(e.inFlight, pos)
-			delete(e.lavaRetries, mpos)
-			delete(e.placeFails, mpos)
-			delete(e.placeSkipUntil, mpos)
+	var haltReason string
+	var haltWarn bool
+	e.places.reap(tick, boreInFlightTicks, true,
+		func(pos protocol.BlockPos, _ inFlightPlacement[borePlaceMeta]) bool {
+			name, ok := w.Block(pos[0], pos[1], pos[2])
+			if !ok || !boreCanSupportPlace(name) {
+				return false
+			}
+			delete(e.lavaRetries, miner.Pos{X: pos[0], Y: pos[1], Z: pos[2]})
 			e.lastProgressTick = e.tickCount
-			continue
-		}
-		if (inf.refusedAt != 0 && tick >= inf.refusedAt) || tick >= inf.sentTick+boreInFlightTicks {
-			delete(e.inFlight, pos)
-			e.uses.refused(inf.slot)
-			if inf.wasLava || (ok && boreIsFluidOrFire(name)) {
+			return true
+		},
+		func(pos protocol.BlockPos, inf inFlightPlacement[borePlaceMeta]) bool {
+			mpos := miner.Pos{X: pos[0], Y: pos[1], Z: pos[2]}
+			name, ok := w.Block(pos[0], pos[1], pos[2])
+			if inf.meta.wasLava || (ok && boreIsFluidOrFire(name)) {
 				e.lavaRetries[mpos]++
 				if e.lavaRetries[mpos] >= boreMaxLavaRetry {
-					return fmt.Sprintf("lava placement rejected at (%d,%d,%d)", mpos.X, mpos.Y, mpos.Z), true
+					haltReason = fmt.Sprintf("lava placement rejected at (%d,%d,%d)", mpos.X, mpos.Y, mpos.Z)
+					haltWarn = true
+					return false
 				}
-				continue
+				return true
 			}
-			e.placeFails[mpos]++
-			if e.placeFails[mpos] >= boreMaxPlaceRetry {
-				if inf.isFloor && cfg.WalkMode == "auto" {
-					return fmt.Sprintf("floor placement rejected at (%d,%d,%d)", mpos.X, mpos.Y, mpos.Z), true
-				}
-				e.placeSkipUntil[mpos] = e.tickCount + boreSkipBackoffTicks
-				e.placeFails[mpos] = 0
+			if e.places.fails[pos]+1 >= boreMaxPlaceRetry && inf.meta.isFloor && cfg.WalkMode == "auto" {
+				haltReason = fmt.Sprintf("floor placement rejected at (%d,%d,%d)", mpos.X, mpos.Y, mpos.Z)
+				haltWarn = true
+				return false
 			}
-		}
-	}
-	return "", false
-}
-
-func (e *boreEngine) settleUses(tick uint64) {
-	var live [len(builderUses{}.slots)]bool
-	for _, inf := range e.inFlight {
-		if inf.slot >= 0 && inf.slot < len(live) {
-			live[inf.slot] = true
-		}
-	}
-	// Use tick+1 as the non-zero marker so tick 0 still starts the grace timer.
-	mark := tick + 1
-	for i := range e.uses.slots {
-		s := &e.uses.slots[i]
-		switch {
-		case s.pending == 0 || live[i]:
-			s.idle = 0
-		case s.idle == 0:
-			s.idle = mark
-		case mark >= s.idle+builderUsesGraceTicks:
-			s.pending, s.idle = 0, 0
-		}
-	}
+			e.places.recordFail(pos, boreMaxPlaceRetry, e.tickCount+boreSkipBackoffTicks)
+			return true
+		},
+	)
+	return haltReason, haltWarn
 }
 
 func (e *boreEngine) advanceAutoSlice(cfg boreConfig, feetVec mgl32.Vec3, pushTrail func(miner.Pos)) (bool, string) {
@@ -810,7 +715,8 @@ func (e *boreEngine) advanceAutoSlice(cfg boreConfig, feetVec mgl32.Vec3, pushTr
 			e.maxAdvanced = 0
 			e.groundY = endCenter.Y
 			e.hasGroundY = true
-			clear(e.placeSends)
+			clear(e.places.sends)
+			e.pruneCarved(cfg)
 			e.lastProgressTick = e.tickCount
 			e.statusNote = fmt.Sprintf("leg %d/%d %s (%d,%d)", e.legIdx+1, len(e.legs), boreDirLabel(e.dir), e.dir.X, e.dir.Z)
 			return false, ""
@@ -862,7 +768,8 @@ func (e *boreEngine) advanceAutoSlice(cfg boreConfig, feetVec mgl32.Vec3, pushTr
 				e.maxAdvanced = e.curSlice
 			}
 		}
-		clear(e.placeSends)
+		clear(e.places.sends)
+		e.pruneCarved(cfg)
 		e.lastProgressTick = e.tickCount
 	}
 	if legLen > 0 && e.maxAdvanced >= legLen {
@@ -881,6 +788,31 @@ func (e *boreEngine) recordCarvedRange(cfg boreConfig, fromSlice, toSlice int) {
 		so := boreSliceOrigin(e.origin, df, slope)
 		for _, pos := range boreInteriorCells(so, e.dir, df, cfg.Width, effH) {
 			e.carved[pos] = true
+		}
+	}
+	e.pruneCarved(cfg)
+}
+
+// pruneCarved drops carved interior cells that are far behind the current bore slice so long
+// tunnels keep e.carved bounded while preserving nearby corner/tail cells.
+func (e *boreEngine) pruneCarved(cfg boreConfig) {
+	if len(e.carved) == 0 {
+		return
+	}
+	slope := boreSlopeStep(e.activeSlope(cfg))
+	cur := boreSliceCenter(boreSliceOrigin(e.origin, e.curSlice, slope), e.dir, e.curSlice)
+	dx, dz := e.dir.X, e.dir.Z
+	dirSpan := absInt32(dx) + absInt32(dz)
+	if dirSpan == 0 {
+		prunePosSet(e.carved, cur, boreCarvedTail*2)
+		return
+	}
+	maxBehind := boreCarvedTail * dirSpan
+	maxD2 := int64(boreCarvedTail*2) * int64(boreCarvedTail*2)
+	for pos := range e.carved {
+		dot := (pos.X-cur.X)*dx + (pos.Z-cur.Z)*dz
+		if dot < -maxBehind || dist2(pos, cur) > maxD2 {
+			delete(e.carved, pos)
 		}
 	}
 }
@@ -926,10 +858,10 @@ func (e *boreEngine) collectPlacements(w *World, eye mgl32.Vec3, cfg boreConfig,
 		if seen[bp] {
 			return
 		}
-		if _, busy := e.inFlight[bp]; busy {
+		if e.places.busy(bp) {
 			return
 		}
-		if until, skip := e.placeSkipUntil[pos]; skip && e.tickCount < until {
+		if e.places.skipped(bp, e.tickCount) {
 			return
 		}
 		if e.carved[pos] {
@@ -1091,7 +1023,7 @@ func (e *boreEngine) tryClearShellObstruction(
 			cells = append(cells, boreCeilingCells(so, e.dir, df, cfg.Width, effH)...)
 		}
 		for _, pos := range cells {
-			if until, skip := e.placeSkipUntil[pos]; skip && e.tickCount < until {
+			if e.places.skipped(protocol.BlockPos{pos.X, pos.Y, pos.Z}, e.tickCount) {
 				continue
 			}
 			if prevTick, cleared := e.clearedShellAt[pos]; cleared && e.tickCount < prevTick+boreClearShellHoldTicks {
@@ -1149,8 +1081,7 @@ func (e *boreEngine) slicePlacementBusy(w *World, cfg boreConfig, df int) bool {
 	effH := e.effectiveHeight(cfg)
 	so := boreSliceOrigin(e.origin, df, slope)
 	inFlightSet := func(pos miner.Pos) bool {
-		_, busy := e.inFlight[protocol.BlockPos{pos.X, pos.Y, pos.Z}]
-		return busy
+		return e.places.busy(protocol.BlockPos{pos.X, pos.Y, pos.Z})
 	}
 	if cfg.BuildFloor {
 		for _, pos := range boreFloorCells(so, e.dir, df, cfg.Width) {
@@ -1321,14 +1252,13 @@ func (e *boreEngine) sliceReady(w *World, cfg boreConfig, df int) bool {
 	effH := e.effectiveHeight(cfg)
 	so := boreSliceOrigin(e.origin, df, slope)
 	hasFlight := func(pos miner.Pos) bool {
-		_, busy := e.inFlight[protocol.BlockPos{pos.X, pos.Y, pos.Z}]
-		return busy
+		return e.places.busy(protocol.BlockPos{pos.X, pos.Y, pos.Z})
 	}
 	solidAt := func(pos miner.Pos) bool {
 		if e.carved[pos] {
 			return true
 		}
-		if until, skip := e.placeSkipUntil[pos]; skip && e.tickCount < until {
+		if e.places.skipped(protocol.BlockPos{pos.X, pos.Y, pos.Z}, e.tickCount) {
 			return true
 		}
 		if hasFlight(pos) {

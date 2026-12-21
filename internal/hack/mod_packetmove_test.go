@@ -160,6 +160,7 @@ func TestPacketMoveRefusesWhileMinerRuns(t *testing.T) {
 	dm, _ := e.mgr.Module("diamondminer")
 	dm.(*DiamondMiner).setEnabled(true)
 	dm.(*DiamondMiner).state = minerStateMining
+	dm.(*DiamondMiner).syncWorldState(e.w)
 	e.cmd(".nudge east 2")
 	if e.mod.busy() || !e.said("DiamondMiner") {
 		t.Fatalf("busy=%v said=%v, want refusal while the miner moves", e.mod.busy(), e.ctx.said)

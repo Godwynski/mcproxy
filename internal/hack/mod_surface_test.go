@@ -177,6 +177,7 @@ func TestSurfaceValidationAndMovementConflict(t *testing.T) {
 	dm := NewDiamondMiner()
 	dm.setEnabled(true)
 	dm.state = minerStateMining
+	dm.syncWorldState(w)
 	mgr := NewManager(ctx, w, "", []Module{dm, m})
 	defer mgr.Stop()
 

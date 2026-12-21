@@ -41,22 +41,84 @@ func TestChunkCacheBoundsAndLRUEviction(t *testing.T) {
 		t.Fatalf("stats after LRU eviction = %+v, want Current=3 Peak=3 Evictions=1", st)
 	}
 
-	pks := c.RedrawPackets(nil)
-	if len(pks) != 3 {
-		t.Fatalf("len(RedrawPackets) = %d, want 3", len(pks))
-	}
-	seen := make(map[protocol.ChunkPos]bool, 3)
-	for _, pk := range pks {
-		lc := pk.(*packet.LevelChunk)
-		seen[lc.Position] = true
-	}
-	if seen[protocol.ChunkPos{1, 0}] {
+	c.mu.Lock()
+	_, hasEvicted := c.entries[ChunkKey{Dimension: packet.DimensionOverworld, X: 1, Z: 0}]
+	c.mu.Unlock()
+	if hasEvicted {
 		t.Fatal("expected LRU column (1,0) to be evicted")
 	}
-	for _, want := range []protocol.ChunkPos{{0, 0}, {2, 0}, {3, 0}} {
-		if !seen[want] {
-			t.Fatalf("expected column %v to remain cached", want)
+	for _, want := range []int32{0, 2, 3} {
+		c.mu.Lock()
+		_, ok := c.entries[ChunkKey{Dimension: packet.DimensionOverworld, X: want, Z: 0}]
+		c.mu.Unlock()
+		if !ok {
+			t.Fatalf("expected column (%d,0) to remain cached", want)
 		}
+	}
+}
+
+func TestChunkCachePutEvictionCleansAuxMapsAndCapsSubStatus(t *testing.T) {
+	c := NewChunkCache(2) // maxSubChunks = 48
+	raw := join([]byte{9, 1, 4}, buildPalettedLayer(1, []uint32{stone, diamond}, map[[3]int]int{{1, 2, 3}: 1}))
+
+	// Populate column (0,0) with inline targets, a live edit, and a subStatus entry.
+	c.Put(makeLevelChunk(packet.DimensionOverworld, 0, 0, raw, 1))
+	c.ObserveUpdateBlock(&packet.UpdateBlock{Position: protocol.BlockPos{2, 66, 2}, NewBlockRuntimeID: glass})
+	c.PutSubChunk(&packet.SubChunk{
+		Dimension: packet.DimensionOverworld,
+		Position:  protocol.SubChunkPos{0, 10, 0},
+		SubChunkEntries: []protocol.SubChunkEntry{
+			{Offset: protocol.SubChunkOffset{0, 0, 0}, Result: protocol.SubChunkResultSuccessAllAir},
+		},
+	})
+	if c.editCount != 1 {
+		t.Fatalf("editCount = %d, want 1", c.editCount)
+	}
+
+	// Add (1,0) and (2,0) so (0,0) is LRU-evicted.
+	c.Put(makeLevelChunk(packet.DimensionOverworld, 1, 0, raw, 1))
+	c.Put(makeLevelChunk(packet.DimensionOverworld, 2, 0, raw, 1))
+
+	c.mu.Lock()
+	for sk := range c.targets {
+		if sk.X == 0 && sk.Z == 0 {
+			c.mu.Unlock()
+			t.Fatalf("evicted column (0,0) leaked target key %+v", sk)
+		}
+	}
+	for sk := range c.subStatus {
+		if sk.X == 0 && sk.Z == 0 {
+			c.mu.Unlock()
+			t.Fatalf("evicted column (0,0) leaked subStatus key %+v", sk)
+		}
+	}
+	for sk := range c.edits {
+		if sk.X == 0 && sk.Z == 0 {
+			c.mu.Unlock()
+			t.Fatalf("evicted column (0,0) leaked edits key %+v", sk)
+		}
+	}
+	editCount := c.editCount
+	c.mu.Unlock()
+	if editCount != 0 {
+		t.Fatalf("editCount after evicting edited column = %d, want 0", editCount)
+	}
+
+	// Inserting more than maxSubChunks terminal statuses must cap len(subStatus).
+	for i := int32(0); i < int32(c.maxSubChunks+25); i++ {
+		c.PutSubChunk(&packet.SubChunk{
+			Dimension: packet.DimensionOverworld,
+			Position:  protocol.SubChunkPos{i, 5, 0},
+			SubChunkEntries: []protocol.SubChunkEntry{
+				{Offset: protocol.SubChunkOffset{0, 0, 0}, Result: protocol.SubChunkResultSuccessAllAir},
+			},
+		})
+	}
+	c.mu.Lock()
+	statusLen, statusCap := len(c.subStatus), c.maxSubChunks
+	c.mu.Unlock()
+	if statusLen > statusCap {
+		t.Fatalf("subStatus len = %d exceeds cap %d", statusLen, statusCap)
 	}
 }
 
@@ -115,7 +177,7 @@ func TestChunkCachePublisherPruningAndDimensionClear(t *testing.T) {
 	}
 }
 
-func TestChunkCacheImmutabilityAndPresetToggleAndParseFailures(t *testing.T) {
+func TestChunkCacheImmutabilityAndStress(t *testing.T) {
 	c := NewChunkCache(16)
 	coal := Hash("minecraft:coal_ore", nil)
 	rawGood := join([]byte{9, 1, 0x00}, layer(2, stone, coal, diamond, water))
@@ -126,178 +188,62 @@ func TestChunkCacheImmutabilityAndPresetToggleAndParseFailures(t *testing.T) {
 	// Mutating source packet after caching must not affect cached copy.
 	src.RawPayload[0] = 0xFF
 
-	// Also cache one malformed chunk to verify parse-failure counting & pass-through.
-	rawBad := []byte{7, 1}
-	c.Observe(makeLevelChunk(packet.DimensionOverworld, 1, 0, rawBad, 1))
-
-	diamondOnly, err := NewFilter(Config{Preset: PresetCustom, SelectedOres: map[string]bool{"diamond": true}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	overworld, err := NewFilter(Config{Preset: PresetOverworld})
-	if err != nil {
-		t.Fatal(err)
+	c.mu.Lock()
+	cached := c.entries[ChunkKey{Dimension: packet.DimensionOverworld, X: 0, Z: 0}].Value.(*cacheEntry).pk.RawPayload
+	c.mu.Unlock()
+	if !bytes.Equal(cached, origGood) {
+		t.Fatal("cached LevelChunk payload mutated with caller slice")
 	}
 
-	// Toggle ON (diamond only).
-	onPks := c.RedrawPackets(diamondOnly)
-	if len(onPks) != 2 {
-		t.Fatalf("len(onPks) = %d, want 2", len(onPks))
-	}
-	if st := c.Stats(); st.ParseFailures != 1 || st.Redraws != 2 {
-		t.Fatalf("stats after ON redraw = %+v, want ParseFailures=1 Redraws=2", st)
-	}
-	wantDiamond := join([]byte{9, 1, 0x00}, layer(2, glass, glass, diamond, water))
-	for _, pk := range onPks {
-		lc := pk.(*packet.LevelChunk)
-		if lc.Position == (protocol.ChunkPos{0, 0}) {
-			if !bytes.Equal(lc.RawPayload, wantDiamond) {
-				t.Fatal("diamond-only redraw mismatch")
-			}
-			// Mutate emitted slice to ensure cache stays pristine.
-			lc.RawPayload[0] = 0xEE
-		} else if !bytes.Equal(lc.RawPayload, rawBad) {
-			t.Fatal("malformed chunk did not pass through intact")
-		}
-	}
-
-	// Switch preset to Overworld (coal becomes visible again!).
-	owPks := c.RedrawPackets(overworld)
-	wantOverworld := join([]byte{9, 1, 0x00}, layer(2, glass, coal, diamond, water))
-	for _, pk := range owPks {
-		lc := pk.(*packet.LevelChunk)
-		if lc.Position == (protocol.ChunkPos{0, 0}) && !bytes.Equal(lc.RawPayload, wantOverworld) {
-			t.Fatal("overworld preset redraw did not restore coal ore from pristine raw cache")
-		}
-	}
-
-	// Toggle OFF (filter == nil) restores exact original raw payload.
-	offPks := c.RedrawPackets(nil)
-	for _, pk := range offPks {
-		lc := pk.(*packet.LevelChunk)
-		if lc.Position == (protocol.ChunkPos{0, 0}) && !bytes.Equal(lc.RawPayload, origGood) {
-			t.Fatal("OFF redraw did not restore exact raw payload")
-		}
-	}
-
-	// Live FilterPacket also counts parse failures when given a bad SubChunk packet.
-	badSub := &packet.SubChunk{
-		SubChunkEntries: []protocol.SubChunkEntry{
-			{Result: protocol.SubChunkResultSuccess, RawPayload: protocol.Option([]byte{8, 1, 2 << 1})},
-		},
-	}
-	before := c.Stats().ParseFailures
-	_ = c.FilterPacket(diamondOnly, badSub)
-	if c.Stats().ParseFailures != before+1 {
-		t.Fatalf("expected ParseFailures to increment to %d, got %d", before+1, c.Stats().ParseFailures)
-	}
-}
-
-func TestChunkCacheStressRepeatedTogglesAndDimensionChanges(t *testing.T) {
+	// Stress repeated insertions, publisher updates, and dimension clears.
 	const maxCols = 256
-	c := NewChunkCache(maxCols)
-	overworldFilter, err := NewFilter(Config{Preset: PresetOverworld})
-	if err != nil {
-		t.Fatal(err)
-	}
-	netherFilter, err := NewFilter(Config{Preset: PresetNether})
-	if err != nil {
-		t.Fatal(err)
-	}
-	diamondFilter, err := NewFilter(Config{Preset: PresetCustom, SelectedOres: map[string]bool{"diamond": true}})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	owRaw := join([]byte{9, 2, 0x00}, layer(2, stone, Hash("minecraft:coal_ore", nil), diamond, water), layer(0, water))
+	sc := NewChunkCache(maxCols)
+	owRaw := join([]byte{9, 2, 0x00}, layer(2, stone, coal, diamond, water), layer(0, water))
 	netherRaw := join([]byte{9, 1, 0x00}, layer(2, Hash("minecraft:netherrack", nil), Hash("minecraft:ancient_debris", nil), Hash("minecraft:quartz_ore", nil), Hash("minecraft:lava", map[string]any{"liquid_depth": int32(0)})))
 
-	// Simulate exploring 600 chunks in Overworld with publisher updates and repeated preset toggles,
-	// switching to Nether, exploring 400 chunks, toggling again, and returning to Overworld.
 	for step := int32(0); step < 60; step++ {
 		cx := step * 2
 		for dx := int32(-2); dx <= 2; dx++ {
 			for dz := int32(-1); dz <= 0; dz++ {
-				c.Observe(makeLevelChunk(packet.DimensionOverworld, cx+dx, dz, owRaw, 1))
+				sc.Observe(makeLevelChunk(packet.DimensionOverworld, cx+dx, dz, owRaw, 1))
 			}
 		}
 		if step%5 == 0 {
-			c.Observe(&packet.NetworkChunkPublisherUpdate{
+			sc.Observe(&packet.NetworkChunkPublisherUpdate{
 				Position: protocol.BlockPos{cx << 4, 64, 0},
-				Radius:   128, // 8 chunks + 2 margin = 10 chunks
+				Radius:   128,
 			})
 		}
-		if step%10 == 0 {
-			_ = c.RedrawPackets(overworldFilter)
-			_ = c.RedrawPackets(diamondFilter)
-			_ = c.RedrawPackets(nil)
-		}
-		if c.Len() > maxCols {
-			t.Fatalf("cache exceeded maxCols bound: %d > %d", c.Len(), maxCols)
+		if sc.Len() > maxCols {
+			t.Fatalf("cache exceeded maxCols bound: %d > %d", sc.Len(), maxCols)
 		}
 	}
 
-	// Switch to Nether.
-	c.Observe(&packet.ChangeDimension{Dimension: packet.DimensionNether})
-	if c.Len() != 0 {
-		t.Fatalf("cache not empty after dimension change: %d", c.Len())
+	sc.Observe(&packet.ChangeDimension{Dimension: packet.DimensionNether})
+	if sc.Len() != 0 {
+		t.Fatalf("cache not empty after dimension change: %d", sc.Len())
 	}
 
 	for step := int32(0); step < 40; step++ {
 		cx := step * 2
 		for dx := int32(-2); dx <= 2; dx++ {
 			for dz := int32(-1); dz <= 0; dz++ {
-				c.Observe(makeLevelChunk(packet.DimensionNether, cx+dx, dz, netherRaw, 1))
+				sc.Observe(makeLevelChunk(packet.DimensionNether, cx+dx, dz, netherRaw, 1))
 			}
 		}
-		if step%10 == 0 {
-			_ = c.RedrawPackets(netherFilter)
-			_ = c.RedrawPackets(nil)
-		}
-		if c.Len() > maxCols {
-			t.Fatalf("cache exceeded maxCols bound in Nether: %d > %d", c.Len(), maxCols)
+		if sc.Len() > maxCols {
+			t.Fatalf("cache exceeded maxCols bound in Nether: %d > %d", sc.Len(), maxCols)
 		}
 	}
 
-	// Return to Overworld.
-	c.Observe(&packet.ChangeDimension{Dimension: packet.DimensionOverworld})
+	sc.Observe(&packet.ChangeDimension{Dimension: packet.DimensionOverworld})
 
-	st := c.Stats()
+	st := sc.Stats()
 	if st.Peak == 0 || st.Peak > maxCols {
 		t.Fatalf("unexpected peak %d (max %d)", st.Peak, maxCols)
 	}
 	if st.DimensionClears != 2 {
 		t.Fatalf("DimensionClears = %d, want 2", st.DimensionClears)
-	}
-	if st.ParseFailures != 0 {
-		t.Fatalf("ParseFailures = %d, want 0", st.ParseFailures)
-	}
-	if st.Redraws == 0 {
-		t.Fatal("expected non-zero redraws during stress test")
-	}
-	t.Logf("stress stats: max=%d peak=%d evictions=%d dim_clears=%d redraws=%d parse_failures=%d",
-		st.MaxColumns, st.Peak, st.Evictions, st.DimensionClears, st.Redraws, st.ParseFailures)
-}
-
-func BenchmarkChunkCacheRedrawToggle(b *testing.B) {
-	c := NewChunkCache(DefaultMaxColumns)
-	raw := join([]byte{9, 2, 0x00}, layer(2, stone, Hash("minecraft:iron_ore", nil), diamond, water), layer(0, water))
-	for x := int32(0); x < 16; x++ {
-		for z := int32(0); z < 16; z++ {
-			c.Observe(makeLevelChunk(packet.DimensionOverworld, x, z, raw, 1))
-		}
-	}
-	f, err := NewFilter(Config{Preset: PresetOverworld})
-	if err != nil {
-		b.Fatal(err)
-	}
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		if i%2 == 0 {
-			_ = c.RedrawPackets(f)
-		} else {
-			_ = c.RedrawPackets(nil)
-		}
 	}
 }
 
@@ -352,66 +298,33 @@ func TestChunkCacheSubChunkRequestModeRedrawAndRestore(t *testing.T) {
 		t.Fatalf("TargetsNear = %+v, want 2 (diamond + chest)", near)
 	}
 
-	wallsFilter, err := NewFilter(Config{Preset: PresetAll, ThroughWalls: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Redraw ON must re-send the request-mode LevelChunk shell so Bedrock issues SubChunkRequest
-	// (Bedrock 1.26 silently ignores unsolicited SubChunk packets for loaded chunks).
-	onPks := c.RedrawPackets(wallsFilter)
-	if len(onPks) != 1 {
-		t.Fatalf("len(RedrawPackets(wallsFilter)) = %d, want 1 LevelChunk shell", len(onPks))
-	}
-	lc, ok := onPks[0].(*packet.LevelChunk)
-	if !ok || lc.SubChunkCount != 0 || lc.Position != (protocol.ChunkPos{2, 3}) {
-		t.Fatalf("expected request-mode *packet.LevelChunk shell at {2,3}, got %#v", onPks[0])
-	}
-
-	// Local SubChunkRequest replay answers both terrain (filtered) and cached AllAir entries.
+	// Local SubChunkRequest replay answers both raw terrain and cached AllAir entries.
 	req := &packet.SubChunkRequest{
 		Dimension: packet.DimensionOverworld,
 		Position:  protocol.SubChunkPos{2, 4, 3},
 		Offsets:   []protocol.SubChunkOffset{{0, 0, 0}, {0, 1, 0}},
 	}
-	scOn, answered := c.AnswerSubChunkRequest(req, wallsFilter)
-	if !answered || scOn == nil || len(scOn.SubChunkEntries) != 2 {
-		t.Fatalf("AnswerSubChunkRequest(wallsFilter) = (%+v, %v), want 2 entries", scOn, answered)
-	}
-	gotFiltered, _ := scOn.SubChunkEntries[0].RawPayload.Value()
-	wantFiltered := join(
-		[]byte{9, 1, 0x04},
-		buildPalettedLayer(2, []uint32{glass, glass, diamond, chest}, map[[3]int]int{
-			{1, 2, 3}: 2,
-			{4, 5, 6}: 3,
-		}),
-	)
-	if !bytes.Equal(gotFiltered, wantFiltered) {
-		t.Fatalf("ThroughWalls AnswerSubChunkRequest payload mismatch")
-	}
-	if scOn.SubChunkEntries[1].Result != protocol.SubChunkResultSuccessAllAir {
-		t.Fatalf("entry 1 result = %d, want SubChunkResultSuccessAllAir", scOn.SubChunkEntries[1].Result)
-	}
-
-	// Local replay with nil filter restores exact pristine original sub-chunk payload.
-	scOff, answered := c.AnswerSubChunkRequest(req, nil)
-	if !answered || scOff == nil {
-		t.Fatalf("AnswerSubChunkRequest(nil) failed: %v", answered)
+	scOff, answered := c.AnswerSubChunkRequest(req)
+	if !answered || scOff == nil || len(scOff.SubChunkEntries) != 2 {
+		t.Fatalf("AnswerSubChunkRequest failed: (%+v, %v)", scOff, answered)
 	}
 	rawOut, _ := scOff.SubChunkEntries[0].RawPayload.Value()
 	if !bytes.Equal(rawOut, origSub) {
-		t.Fatalf("OFF AnswerSubChunkRequest did not restore original SubChunk payload")
+		t.Fatalf("AnswerSubChunkRequest did not return original SubChunk payload")
+	}
+	if scOff.SubChunkEntries[1].Result != protocol.SubChunkResultSuccessAllAir {
+		t.Fatalf("entry 1 result = %d, want SubChunkResultSuccessAllAir", scOff.SubChunkEntries[1].Result)
 	}
 
 	// A block changes inside that sub-chunk: the cached copy is stale, so the request must go to the server.
 	c.ObserveUpdateBlock(&packet.UpdateBlock{Position: protocol.BlockPos{34, 66, 52}, NewBlockRuntimeID: 7})
-	if _, answered := c.AnswerSubChunkRequest(req, nil); answered {
+	if _, answered := c.AnswerSubChunkRequest(req); answered {
 		t.Fatal("answered a sub-chunk request from a copy older than a block edit (ghost blocks)")
 	}
 	// Fresh data from the server makes the cache usable again.
 	c.Observe(&packet.SubChunk{Dimension: packet.DimensionOverworld, Position: protocol.SubChunkPos{2, 4, 3},
 		SubChunkEntries: []protocol.SubChunkEntry{{Result: protocol.SubChunkResultSuccess, RawPayload: protocol.Option(origSub)}}})
-	if _, answered := c.AnswerSubChunkRequest(req, nil); !answered {
+	if _, answered := c.AnswerSubChunkRequest(req); !answered {
 		t.Fatal("fresh server data did not clear the stale mark")
 	}
 
@@ -421,7 +334,7 @@ func TestChunkCacheSubChunkRequestModeRedrawAndRestore(t *testing.T) {
 		Position:  protocol.SubChunkPos{2, 4, 3},
 		Offsets:   []protocol.SubChunkOffset{{0, 0, 0}, {0, 2, 0}},
 	}
-	if resp, ok := c.AnswerSubChunkRequest(missReq, wallsFilter); ok || resp != nil {
+	if resp, ok := c.AnswerSubChunkRequest(missReq); ok || resp != nil {
 		t.Fatalf("expected cache miss for uncached offset, got (%+v, %v)", resp, ok)
 	}
 

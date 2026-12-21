@@ -22,7 +22,7 @@ Chunk decoding and PNG encoding must never stall the `serverToClient` packet pum
 - `WorldMap` (`New(cfg Config)`): async worker + LRU eviction + PNG persistence + stitched map rendering for HTTP export. A render checks each missing tile file once (`Stats.DiskMisses`).
 - Decoding: `decode.go` & `colors.go` reuse `internal/xray` block-state hash lookups to map top surface blocks to RGB colors.
 
-Citations: `internal/worldmap/worldmap.go:25-61`, `internal/worldmap/worldmap.go:111-136`, `internal/worldmap/decode.go`, `internal/worldmap/colors.go`.
+Citations: `internal/worldmap/worldmap.go:30-66`, `internal/worldmap/worldmap.go:116-141`, `internal/worldmap/decode.go`, `internal/worldmap/colors.go`.
 
 ## Connected to
 

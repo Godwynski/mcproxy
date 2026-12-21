@@ -3,9 +3,9 @@ type: object
 cluster: world-view
 universe: live
 status: verified
-verified_date: 2026-12-07
+verified_date: 2026-12-21
 entity: internal/xray/xray.go
-description: Frame-based X-ray ore/storage outlines, bounded ChunkCache, block-hash catalog, and leftover glass-mode code
+description: Frame-based X-ray ore/storage outlines, bounded ChunkCache, and block-hash catalog
 ---
 
 # X-ray & Chunk Cache (`internal/xray`)
@@ -14,7 +14,7 @@ description: Frame-based X-ray ore/storage outlines, bounded ChunkCache, block-h
 
 ## Why this shape
 
-`ChunkCache` (starts at `512` columns, LRU eviction; `PrunePublisher` grows it to the server view radius, capped at 4096 columns, so the nearest chunks, which load first, are not the first evicted) serves double duty: it indexes ore and container coordinates for instant X-ray outline toggling and serves block lookups (`blockat.go`) to `DiamondMiner` and `AutoBuilder`. Note a **live vs. leftover split**: `internal/proxy/session.go:535-536` explicitly removed glass X-ray mode (`"Glass X-ray was removed. X-ray now always uses frames: .xray outline or .xray storage"`), so glass palette rewriting (`StyleGlass`, `StyleBoth`, `fillerBlocks`, `restoreClickedBlock`) is **leftover** code even though it still exists in `xray.go` and `session.go`.
+`ChunkCache` (starts at `512` columns, LRU eviction; `PrunePublisher` grows it to the server view radius, capped at 4096 columns, so the nearest chunks, which load first, are not the first evicted) serves double duty: it indexes ore and container coordinates for instant X-ray outline toggling and serves block lookups (`blockat.go`) to `DiamondMiner` and `AutoBuilder`. Glass X-ray mode was removed (`internal/proxy/session.go:486-487`: `"Glass X-ray was removed. X-ray now always uses frames: .xray outline or .xray storage"`). `fillerBlocks` and `restoreClickedBlock` are gone; only `StyleGlass` and `StyleBoth` constants remain in `internal/xray/outline.go:64-76` to normalize legacy profiles and reject old commands.
 
 ## Shape
 
@@ -22,7 +22,7 @@ description: Frame-based X-ray ore/storage outlines, bounded ChunkCache, block-h
 - `ChunkCache`: thread-safe LRU of `ChunkKey` columns + `SubChunkKey` sub-chunks + indexed `targets` map; also answers `SubChunkRequest` replays and provides `BlockAt` lookups.
 - `OutlineTracker` & `Visuals`: manages client-side 3D debug-shape wireframe boxes and auto night-vision visuals, synced on chunk/block updates and dimension changes.
 
-Citations: `internal/xray/xray.go:26-84`, `internal/xray/cache.go:13-83`, `internal/xray/cache.go:518-536`, `internal/xray/outline.go:393-404`, `internal/xray/visuals.go:18-36`, `internal/proxy/session.go:514-543`.
+Citations: `internal/xray/xray.go:26-84`, `internal/xray/cache.go:13-83`, `internal/xray/cache.go:546-564`, `internal/xray/outline.go:64-76`, `internal/xray/outline.go:355-366`, `internal/xray/visuals.go:18-36`, `internal/proxy/session.go:486-487`, `internal/proxy/session.go:503-544`.
 
 ## Connected to
 

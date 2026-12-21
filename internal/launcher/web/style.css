@@ -31,6 +31,7 @@
 html { height: 100%; }
 body {
   margin: 0; height: 100vh; height: 100dvh; overflow: hidden;
+  padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right);
   display: grid; grid-template: "core sheet" minmax(0, 1fr) "deck deck" auto / auto minmax(0, 1fr);
   background: var(--calcite); color: var(--deepslate);
   font: 15px/1.4 var(--body);
@@ -198,7 +199,8 @@ body.dragging { cursor: col-resize; user-select: none; }
 
 /* ---------- bedrock: the bar at the bottom ---------- */
 .deck {
-  grid-area: deck; display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  grid-area: deck; display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
   background: var(--deepslate); color: #fff;
 }
 .deck :focus-visible { outline-color: var(--glow); }
@@ -268,12 +270,20 @@ body.dragging { cursor: col-resize; user-select: none; }
   .pane-nav { padding: 2px 5px 0; gap: 0; }
   .pane-nav a { padding-inline: 6px; gap: 4px; font-size: 23px; }
   .pane-body { --side: 12px; --foot: 20px; }
-  .deck { flex-wrap: wrap; gap: 6px; padding: 6px; }
+  .deck { flex-wrap: wrap; gap: 6px; padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); }
   .conn { flex: 1 1 0 !important; max-width: none; min-width: 0; }
   #quick-play { max-width: 150px; }
   .cmd { order: 1; flex: 1 0 100%; }
   .toasts { bottom: 104px; }
   .popover { bottom: 102px; }
+}
+@media (pointer: coarse) {
+  .btn, .btn.sm, .ib, .icon-btn, .tab, .chip, .chip-main, .seg button, .conn, .panes-pick button, .panic {
+    min-height: 44px;
+  }
+  .ib, .icon-btn, .panes-pick button {
+    min-width: 44px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

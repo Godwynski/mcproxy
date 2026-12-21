@@ -176,7 +176,7 @@ test("pipelineSteps and playButtonState transitions", () => {
     upstream_state: "idle",
     bridge: { status: "degraded", detail: "UDP relay missing" },
     checks: [
-      { id: "proxy", label: "Windows proxy", state: "ready", detail: "Listening." },
+      { id: "proxy", label: "Local proxy", state: "ready", detail: "Listening." },
       { id: "adb", label: "MuMu device", state: "ready", detail: "Connected." },
       { id: "tcp", label: "TCP signaling", state: "ready", detail: "Mapped." },
       { id: "udp", label: "UDP gameplay", state: "problem", detail: "Relay missing." },
@@ -560,7 +560,7 @@ test("homeJobs lists pins in a fixed order, then whatever else is running, each 
 
 test("checkRows shows every check, or only the ones that need attention", () => {
   const health = { checks: [
-    { label: "Windows proxy", state: "ready", detail: "Listening." },
+    { label: "Local proxy", state: "ready", detail: "Listening." },
     { label: "MuMu device", state: "problem", detail: "MuMu is closed." },
     { label: "TCP signaling", state: "checking" },
     { label: "Realm connection", state: "unknown", detail: "Join the Realm." },

@@ -506,6 +506,8 @@
           setTimeout(() => { del.dataset.armed = "false"; del.textContent = ""; del.className = "ib ic-x"; }, 3000);
           return;
         }
+        del.dataset.armed = "false";
+        del.disabled = true;
         try { await request("/api/presets", { action: "delete", name: p.name }); toast("Deleted preset " + p.name); }
         catch (e) { toast(e.message, { error: true }); }
         loadPresets();

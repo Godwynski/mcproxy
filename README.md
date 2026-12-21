@@ -5,7 +5,7 @@ A local man-in-the-middle proxy for **Minecraft Bedrock Edition 1.26.70 (protoco
 ## Requirements
 
 - Windows 10/11 with PowerShell 5.1+
-- Go 1.25+ (`winget install GoLang.Go`)
+- Go 1.27+ (`winget install GoLang.Go`)
 - MuMu Player (Android) with ADB enabled on `127.0.0.1:16416` for Realm play
 
 ## First-Time Setup
@@ -61,7 +61,7 @@ In Minecraft → **Servers**, add `127.0.0.1` on port `19135` (matching `listen_
 .\build.ps1 -Restart     # stop running proxy.exe, swap in the new build, and start it again
 ```
 
-`build.ps1` embeds the version, git commit, and UTC build date into `proxy.exe` (check with `.\proxy.exe -version`) and cross-builds `./cmd/mumu-relay` (`linux/amd64`, `CGO_ENABLED=0`) when present. If `proxy.exe` is running and `-Restart` is omitted, the build stops cleanly without overwriting the binary.
+`build.ps1` embeds the version, git commit, and UTC build date into `proxy.exe` (check with `.\proxy.exe -version`), uses `-trimpath`, and cross-builds `./cmd/mumu-relay` for both `linux/amd64` (`mumu-relay`) and `linux/arm64` (`mumu-relay-arm64`) with `CGO_ENABLED=0` and `-trimpath -ldflags "-s -w"` when present. At runtime the launcher probes `ro.product.cpu.abi` and automatically pushes `mumu-relay-arm64` on `arm64-v8a`/`aarch64` devices. If `proxy.exe` is running and `-Restart` is omitted, the build stops cleanly without overwriting the binary.
 
 ## Run
 
@@ -121,6 +121,7 @@ Flags:
 - `-log-json` — emit structured JSON log lines
 - `-mumu-watchdog <duration>` — periodic MuMu bridge health-check and auto-recovery interval (default `15s`; `0` disables)
 - `-autoreconnect` — transfer player back through the proxy with exponential backoff on upstream transport drops (default `true`)
+- `-doctor` — run read-only preflight checks (version, config, listen port, token cache, `adb`, relay binaries, keybinds) and exit (`0` if no fatal errors, `1` otherwise)
 - `-version` — print version/commit/build time and exit
 
 ### Survival Modules, Targeting & Automation

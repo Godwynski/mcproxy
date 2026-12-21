@@ -196,7 +196,7 @@ func TestAutoBuilderBottomUpPlacementAndCompletion(t *testing.T) {
 	m.OnServerPacket(ctx, w, &packet.UpdateSubChunkBlocks{Extra: []protocol.BlockChangeEntry{
 		{BlockPos: placedAt, BlockRuntimeID: serverBrickRID},
 	}})
-	if m.placedCount != 0 || len(m.inFlight) != 1 {
+	if m.placedCount != 0 || len(m.places.inFlight) != 1 {
 		t.Fatal("secondary-layer changes confirmed a primary placement")
 	}
 	m.OnServerPacket(ctx, w, &packet.UpdateBlock{Position: placedAt, NewBlockRuntimeID: 0xDEAD1234})
@@ -421,8 +421,8 @@ func TestAutoBuilderCooperationBackoffAndDoubleSlab(t *testing.T) {
 	// Timeout test: if unconfirmed for >12 ticks, moves to backoff without spamming every tick.
 	w.Self.Tick = 20
 	_ = m.OnTick(ctx, w)
-	if len(m.inFlight) != 0 || m.backoff[mcstructure.Pos{X: 2, Y: 64, Z: 0}] != 20+builderBackoffTicks {
-		t.Fatalf("expected timeout backoff, inFlight=%v backoff=%v", m.inFlight, m.backoff)
+	if len(m.places.inFlight) != 0 || m.places.skipUntil[mcstructure.Pos{X: 2, Y: 64, Z: 0}] != 20+builderBackoffTicks {
+		t.Fatalf("expected timeout backoff, inFlight=%v backoff=%v", m.places.inFlight, m.places.skipUntil)
 	}
 	inRetryBlocked := authInput(w.Self.Pos, 21)
 	m.OnClientPacket(ctx, w, inRetryBlocked)
@@ -734,13 +734,13 @@ func TestAutoBuilderRealmSafeTimingAndSemiAirborne(t *testing.T) {
 	// Extended Realm timeout: at tick 20 (< 3 + 30), inFlight stays active; at tick 35 (>= 3 + 30), expires.
 	w.Self.Tick = 20
 	_ = m.OnTick(ctx, w)
-	if len(m.inFlight) != 1 {
-		t.Fatalf("expected RealmSafe inFlight to survive 17 ticks, got %v", m.inFlight)
+	if len(m.places.inFlight) != 1 {
+		t.Fatalf("expected RealmSafe inFlight to survive 17 ticks, got %v", m.places.inFlight)
 	}
 	w.Self.Tick = 35
 	_ = m.OnTick(ctx, w)
-	if len(m.inFlight) != 0 || m.backoff[mcstructure.Pos{X: 2, Y: 64, Z: 0}] == 0 {
-		t.Fatalf("expected RealmSafe inFlight to expire after 30 ticks, inFlight=%v backoff=%v", m.inFlight, m.backoff)
+	if len(m.places.inFlight) != 0 || m.places.skipUntil[mcstructure.Pos{X: 2, Y: 64, Z: 0}] == 0 {
+		t.Fatalf("expected RealmSafe inFlight to expire after 30 ticks, inFlight=%v backoff=%v", m.places.inFlight, m.places.skipUntil)
 	}
 }
 
@@ -804,7 +804,7 @@ func TestAutoBuilderAnyCircumstanceRepairScaffoldWaterAndLayers(t *testing.T) {
 	if tx, ok := inScaf.ItemInteractionData.Value(); !ok || tx.BlockPosition != (protocol.BlockPos{3, 64, 1}) || len(b.job.Scaffolds) != 1 {
 		t.Fatalf("expected horizontal scaffold at (3,64,0) off (3,64,1) in semi mode, got ok=%v tx=%+v scaffolds=%+v", ok, tx, b.job.Scaffolds)
 	}
-	clear(b.inFlight)
+	clear(b.places.inFlight)
 	b.job.Scaffolds = nil
 
 	// 5. .build look reports targeted block + ChestIndex hint, and .build night / mode / replace work live.

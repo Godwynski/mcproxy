@@ -17,9 +17,11 @@ type InvScreen struct {
 	userOpening bool
 	queue       []invQueued
 	pending     map[int32]bool
+	pendingFail map[int32]func()
 	closeAcks   map[byte]int
 	nextReq     int32
 	results     map[int32]func(protocol.ItemStackResponse)
+	ctx         Ctx
 }
 
 // NextRequestID returns a stack request ID that no other module in this session is using.
@@ -54,7 +56,17 @@ func (s *InvScreen) Send(ctx Ctx, self uint64, req protocol.ItemStackRequest, fa
 			if s.pending == nil {
 				s.pending = map[int32]bool{}
 			}
+			if len(s.pending) == 0 {
+				s.wait = 0
+			}
 			s.pending[req.RequestID] = true
+			if fail != nil {
+				if s.pendingFail == nil {
+					s.pendingFail = map[int32]func(){}
+				}
+				s.pendingFail[req.RequestID] = fail
+			}
+			s.ctx = ctx
 		}
 		return nil
 	}
@@ -80,24 +92,51 @@ func (s *InvScreen) cancelQueued(requestID int32) bool {
 	}
 	return false
 }
+func (s *InvScreen) abort(sendClose bool) {
+	if sendClose && s.state == 2 && s.ctx != nil {
+		if err := s.ctx.SendToServer(&packet.ContainerClose{WindowID: s.window, ContainerType: 0xf7}); err == nil {
+			if s.closeAcks == nil {
+				s.closeAcks = map[byte]int{}
+			}
+			s.closeAcks[s.window]++
+		}
+	}
+	pending := s.pending
+	pendingFail := s.pendingFail
+	results := s.results
+	queue := s.queue
+	s.state = 0
+	s.userOpening = false
+	s.wait = 0
+	s.window = 0
+	s.pending = nil
+	s.pendingFail = nil
+	s.queue = nil
+	s.ctx = nil
+	for id := range pending {
+		done := results[id]
+		delete(results, id)
+		if fail := pendingFail[id]; fail != nil {
+			fail()
+		} else if done != nil {
+			done(protocol.ItemStackResponse{RequestID: id, Status: protocol.ItemStackResponseStatusError})
+		}
+	}
+	for i := len(queue) - 1; i >= 0; i-- {
+		if queue[i].fail != nil {
+			queue[i].fail()
+		}
+	}
+}
 func (s *InvScreen) Tick() {
-	if s.state != 1 && !s.userOpening {
+	if s.state != 1 && !s.userOpening && !(s.state == 2 && len(s.pending) > 0) {
 		return
 	}
 	s.wait++
 	if s.wait < 40 {
 		return
 	}
-	s.state = 0
-	s.userOpening = false
-	s.wait = 0
-	queue := s.queue
-	s.queue = nil
-	for i := len(queue) - 1; i >= 0; i-- {
-		if queue[i].fail != nil {
-			queue[i].fail()
-		}
-	}
+	s.abort(s.state == 2)
 }
 func (s *InvScreen) ObserveClient(pk packet.Packet) {
 	switch p := pk.(type) {
@@ -141,8 +180,13 @@ func (s *InvScreen) ObserveServer(ctx Ctx, pk packet.Packet) bool {
 		return ours
 	case *packet.ItemStackResponse:
 		var kept []protocol.ItemStackResponse
+		progress := false
 		for _, r := range p.Responses {
-			delete(s.pending, r.RequestID)
+			if s.pending[r.RequestID] {
+				progress = true
+				delete(s.pending, r.RequestID)
+				delete(s.pendingFail, r.RequestID)
+			}
 			done, ours := s.results[r.RequestID]
 			if !ours {
 				kept = append(kept, r)
@@ -152,6 +196,9 @@ func (s *InvScreen) ObserveServer(ctx Ctx, pk packet.Packet) bool {
 			if done != nil {
 				done(r)
 			}
+		}
+		if progress && len(s.pending) > 0 {
+			s.wait = 0
 		}
 		s.closeIfDone(ctx)
 		if len(kept) == 0 {
@@ -163,9 +210,20 @@ func (s *InvScreen) ObserveServer(ctx Ctx, pk packet.Packet) bool {
 			s.closeAcks[p.WindowID]--
 			return true
 		}
+		if s.state == 2 && (p.WindowID == s.window || p.ServerSide) {
+			swallow := p.WindowID == s.window
+			s.abort(false)
+			return swallow
+		}
 		if s.state == 3 && p.WindowID == s.window {
 			s.state = 0
 		}
+	case *packet.Respawn, *packet.ChangeDimension:
+		s.closeAcks = nil
+		if s.state != 0 || s.userOpening || len(s.queue) > 0 || len(s.pending) > 0 {
+			s.abort(false)
+		}
+		return false
 	}
 	return false
 }
@@ -181,4 +239,6 @@ func (s *InvScreen) closeIfDone(ctx Ctx) {
 	}
 	s.closeAcks[s.window]++
 	s.state = 0
+	s.wait = 0
+	s.ctx = nil
 }

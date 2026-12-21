@@ -24,7 +24,7 @@ Keeping `internal/miner` a pure, protocol-free A* planner over a `Grid` interfac
 - Area mining (`mod_diamondminer_area.go`, `.miner area ...`): two tapped corners (captured read-only through the Manager's `passiveClientObserver` hook while the miner is off), typed or here-based `pos1`/`pos2`, or `.miner area chunk` define a box of up to `100,000` cells; `.miner area start [mode]` supports five methods (`top`, `side`, `nearest`, `bottom`, `perimeter`, persisted via `areaMode`) plus `.miner area unsafe [on|off]`, always ignores full inventory, equips hotbar shovels/axes for non-stone blocks, uses `ReachBelow: 4` and a clean retry sweep pass before halting. Rescans every `600` ticks; halts with a count of what it left (unsafe, unreachable, unloaded). Live status is surfaced via `LiveState.Area`/`AreaActive` and the World Launcher Play cockpit's Area Mine row.
 - Sub-files: `keys.go` (MuMu walker), `yaw.go` (steering), `threat.go` (hostiles/hazards), `tools.go` & `supplies.go` (pickaxe/torches/food), `supervisor.go` (multi-phase orchestration), `probe.go` & `selftest.go` (diagnostics).
 
-Citations: `internal/miner/planner.go:5-78`, `internal/miner/grid.go:6`, `internal/miner/grid.go:105`, `internal/hack/mod_diamondminer.go:21-76`, `internal/hack/mod_diamondminer.go:153`.
+Citations: `internal/miner/planner.go:5-78`, `internal/miner/grid.go:6`, `internal/miner/grid.go:105`, `internal/hack/mod_diamondminer.go:22-77`, `internal/hack/mod_diamondminer.go:154`.
 
 ## Connected to
 

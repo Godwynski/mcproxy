@@ -4,4 +4,4 @@
 - [Navigation & Waypoints (`internal/nav`, `proxy.beaconTracker`)](navigation.md) - Player pose/death tracker, per-target WaypointStore, entity index, HUD guidance, and 3D beacons (verified)
 - [Social (`internal/social`)](social.md) - Player join/leave/last-seen tracker, daily chat logger with ring buffer, and mute store (verified)
 - [WorldMap (`worldmap.WorldMap`)](worldmap.md) - Bounded async top-down explored map renderer with LRU PNG tile persistence (verified)
-- [X-ray & Chunk Cache (`internal/xray`)](xray.md) - Frame-based X-ray ore/storage outlines, bounded ChunkCache, block-hash catalog, and leftover glass-mode code (verified)
+- [X-ray & Chunk Cache (`internal/xray`)](xray.md) - Frame-based X-ray ore/storage outlines, bounded ChunkCache, and block-hash catalog (verified)

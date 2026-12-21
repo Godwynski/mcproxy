@@ -11,6 +11,8 @@ token.json.tmp*
 *.tmp
 mumu-relay
 mumu-relay.prev
+mumu-relay-arm64
+mumu-relay-arm64.prev
 
 # runtime output and downloads
 *.log

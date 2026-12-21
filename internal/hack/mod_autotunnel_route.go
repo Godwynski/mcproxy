@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"mcproxy/internal/miner"
+	"mcproxy/internal/supervise"
 	"mcproxy/internal/xray"
 
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
@@ -39,6 +40,8 @@ func (m *AutoTunnel) rescanDebris(w *World, cur miner.Pos) {
 		return
 	}
 	m.debrisScanAt = m.tickCount + debrisRescanTicks
+	prunePosSet(m.debrisSeen, cur, 128)
+	prunePosMapUntil(m.debrisSkip, cur, 128, m.tickCount)
 	scan := func(r int32, hashes map[uint32]bool) []BlockHit {
 		return w.ScanBlocksNear(w.Self.Dimension, float32(cur.X)+0.5, float32(cur.Y)+0.5, float32(cur.Z)+0.5, float32(r),
 			func(id uint32) bool { return hashes[id] })
@@ -109,7 +112,14 @@ func (m *AutoTunnel) planDebrisRoute(ctx Ctx, w *World, cur miner.Pos) bool {
 	}
 	ch := make(chan debrisPlan, 1)
 	m.planCh = ch
-	go func() { ch <- run() }()
+	go func() {
+		if err := supervise.Run(slog.Default(), "autotunnel.route", func() error {
+			ch <- run()
+			return nil
+		}); err != nil {
+			ch <- debrisPlan{start: cur, ores: ores, out: miner.PlanOutcome{Failure: miner.PlanNoSafeRoute}}
+		}
+	}()
 	m.walking = false
 	m.statusNote = "planning a route to Ancient Debris"
 	return true
@@ -195,6 +205,7 @@ func (m *AutoTunnel) planSearch(w *World) debrisSearch {
 	plug, idx := maps.Clone(m.plugOK), m.lavaIdx // the index map is replaced on rescan, never changed
 	s.look = plugOverlay(plug, minerBlockLookup(w))
 	s.timing = snapshotTunnelWorld(w)
+	prunePosSet(m.walked, selfFeetPos(w), 128)
 	s.walked = maps.Clone(m.walked)
 	s.crowd = func(p miner.Pos) int { return countLava(idx, plug, p, tunnelLavaCrowdRadius, -2, tunnelLavaOverhead) }
 	return s

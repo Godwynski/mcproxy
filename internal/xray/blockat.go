@@ -2,6 +2,7 @@ package xray
 
 import (
 	"bytes"
+	"container/list"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -21,6 +22,16 @@ func (c *ChunkCache) BlockAt(x, y, z int32) (uint32, bool) {
 		return id, true
 	}
 	idx := blockStorageIndex(x, y, z)
+	if elem, ok := c.decoded[sk]; ok {
+		c.decodedOrder.MoveToFront(elem)
+		dec := elem.Value.(*decodedSubChunk)
+		if dec.ids != nil {
+			return dec.ids[idx], true
+		}
+		if dec.base != nil {
+			return dec.base[idx], true
+		}
+	}
 	if elem, ok := c.subEntries[sk]; ok {
 		raw, ok := elem.Value.(*subChunkCacheEntry).entry.RawPayload.Value()
 		if !ok {
@@ -41,25 +52,32 @@ func (c *ChunkCache) BlockAt(x, y, z int32) (uint32, bool) {
 	}
 	entry := elem.Value.(*cacheEntry)
 	pk := entry.pk
-	if declaredAirAbove(entry, dim, sk.Y) {
-		return airBlockID, true
-	}
-	if pk.CacheEnabled || pk.SubChunkCount == 0 || entry.shadowed(sk.Y) {
+	if pk == nil || pk.CacheEnabled || entry.shadowed(sk.Y) {
 		return 0, false
 	}
-	base := int32(0)
-	if dim == packet.DimensionOverworld {
-		base = -4
+	lo, hi := subChunkRange(dim)
+	if pk.SubChunkCount == 0 {
+		if sk.Y >= lo && sk.Y < hi {
+			if limit, requestMode := pk.SubChunkLimit.Value(); requestMode && limit >= 0 && sk.Y >= lo+limit {
+				return airBlockID, true
+			}
+		}
+		return 0, false
 	}
+	highest := lo - 1
 	r := bytes.NewBuffer(pk.RawPayload)
 	for i := int32(0); i < int32(pk.SubChunkCount); i++ {
-		subY, id, err := readSubChunkBlock(r, base+i, idx)
+		subY, id, err := readSubChunkBlock(r, lo+i, idx)
 		if err != nil {
 			return 0, false
 		}
-		if subY == y>>4 {
+		if subY == sk.Y {
 			return id, true
 		}
+		highest = max(highest, subY)
+	}
+	if sk.Y >= lo && sk.Y < hi && sk.Y > highest {
+		return airBlockID, true
 	}
 	return 0, false
 }
@@ -105,21 +123,6 @@ func declaredAirAbove(entry *cacheEntry, dim, subY int32) bool {
 	return subY > highest
 }
 
-// RealClickedBlock returns the block ID the server expects for a block the client clicked.
-// With glass X-ray the client reports the glass it was shown; the server then rejects the
-// placement because its world has the real block there. clientID is returned unchanged
-// unless it is exactly what f would show for the cached real block.
-func (c *ChunkCache) RealClickedBlock(f *Filter, x, y, z int32, clientID uint32) uint32 {
-	if f == nil {
-		return clientID
-	}
-	real, ok := c.BlockAt(x, y, z)
-	if !ok || real == clientID || f.Block(real) != clientID {
-		return clientID
-	}
-	return real
-}
-
 // readSubChunkBlock consumes one serialised sub-chunk from r and returns its Y index and the
 // layer-0 block at storage index idx ((x<<8)|(z<<4)|y).
 func readSubChunkBlock(r *bytes.Buffer, fallbackY int32, idx int) (int32, uint32, error) {
@@ -142,7 +145,7 @@ func readSubChunkBlock(r *bytes.Buffer, fallbackY int32, idx int) (int32, uint32
 
 // readStorageBlock consumes one block storage from r and returns the palette entry at idx.
 func readStorageBlock(r *bytes.Buffer, idx int) (uint32, error) {
-	bits, perWord, n, data, err := readStoragePrefix(r)
+	bits, perWord, n, data, err := ReadStoragePrefix(r)
 	if err != nil {
 		return 0, err
 	}
@@ -230,39 +233,38 @@ func (c *ChunkCache) BlocksMatchingWithIDNear(dim int32, px, py, pz, radius floa
 	found := make(map[BlockCoord]uint32)
 	seenSub := make(map[SubChunkKey]bool)
 
-	for sk, elem := range c.subEntries {
-		if sk.Dimension != dim || sk.X < minCX || sk.X > maxCX || sk.Y < minCY || sk.Y > maxCY || sk.Z < minCZ || sk.Z > maxCZ {
-			continue
-		}
+	base := int32(0)
+	if dim == packet.DimensionOverworld {
+		base = -4
+	}
+
+	dx := int64(maxCX) - int64(minCX) + 1
+	dy := int64(maxCY) - int64(minCY) + 1
+	dz := int64(maxCZ) - int64(minCZ) + 1
+	useBounds := dx > 0 && dy > 0 && dz > 0 && dx <= 256 && dy <= 256 && dz <= 256
+
+	scanSub := func(sk SubChunkKey, elem *list.Element) {
 		if !subChunkWithinSphere(sk.X, sk.Y, sk.Z, px, py, pz, r2) {
-			continue
+			return
 		}
 		seenSub[sk] = true
 		raw, ok := elem.Value.(*subChunkCacheEntry).entry.RawPayload.Value()
 		if !ok || len(raw) == 0 {
-			continue
+			return
 		}
 		_, hits, err := scanOneSubChunkMatching(bytes.NewBuffer(raw), sk.X, sk.Y, sk.Z, true, match)
 		if err != nil {
-			continue
+			return
 		}
 		for _, h := range hits {
 			found[BlockCoord{X: h.X, Y: h.Y, Z: h.Z}] = h.ID
 		}
 	}
-
-	base := int32(0)
-	if dim == packet.DimensionOverworld {
-		base = -4
-	}
-	for ck, elem := range c.entries {
-		if ck.Dimension != dim || ck.X < minCX || ck.X > maxCX || ck.Z < minCZ || ck.Z > maxCZ {
-			continue
-		}
+	scanCol := func(ck ChunkKey, elem *list.Element) {
 		entry := elem.Value.(*cacheEntry)
 		pk := entry.pk
-		if pk.CacheEnabled || pk.SubChunkCount == 0 || len(pk.RawPayload) == 0 {
-			continue
+		if pk == nil || pk.CacheEnabled || pk.SubChunkCount == 0 || len(pk.RawPayload) == 0 {
+			return
 		}
 		r := bytes.NewBuffer(pk.RawPayload)
 		for i := int32(0); i < int32(pk.SubChunkCount); i++ {
@@ -282,13 +284,9 @@ func (c *ChunkCache) BlocksMatchingWithIDNear(dim int32, px, py, pz, radius floa
 			}
 		}
 	}
-
-	for sk, blocks := range c.edits {
-		if sk.Dimension != dim || sk.X < minCX || sk.X > maxCX || sk.Y < minCY || sk.Y > maxCY || sk.Z < minCZ || sk.Z > maxCZ {
-			continue
-		}
+	scanEdits := func(sk SubChunkKey, blocks map[BlockCoord]uint32) {
 		if !subChunkWithinSphere(sk.X, sk.Y, sk.Z, px, py, pz, r2) {
-			continue
+			return
 		}
 		for coord, id := range blocks {
 			if match(id) {
@@ -296,6 +294,48 @@ func (c *ChunkCache) BlocksMatchingWithIDNear(dim int32, px, py, pz, radius floa
 			} else {
 				delete(found, coord)
 			}
+		}
+	}
+
+	if useBounds && dx*dy*dz <= int64(len(c.subEntries)+len(c.entries)+len(c.edits))+4096 {
+		for cx := minCX; cx <= maxCX; cx++ {
+			for cz := minCZ; cz <= maxCZ; cz++ {
+				for cy := minCY; cy <= maxCY; cy++ {
+					sk := SubChunkKey{Dimension: dim, X: cx, Y: cy, Z: cz}
+					if elem, ok := c.subEntries[sk]; ok {
+						scanSub(sk, elem)
+					}
+				}
+				ck := ChunkKey{Dimension: dim, X: cx, Z: cz}
+				if elem, ok := c.entries[ck]; ok {
+					scanCol(ck, elem)
+				}
+				for cy := minCY; cy <= maxCY; cy++ {
+					sk := SubChunkKey{Dimension: dim, X: cx, Y: cy, Z: cz}
+					if blocks, ok := c.edits[sk]; ok {
+						scanEdits(sk, blocks)
+					}
+				}
+			}
+		}
+	} else {
+		for sk, elem := range c.subEntries {
+			if sk.Dimension != dim || sk.X < minCX || sk.X > maxCX || sk.Y < minCY || sk.Y > maxCY || sk.Z < minCZ || sk.Z > maxCZ {
+				continue
+			}
+			scanSub(sk, elem)
+		}
+		for ck, elem := range c.entries {
+			if ck.Dimension != dim || ck.X < minCX || ck.X > maxCX || ck.Z < minCZ || ck.Z > maxCZ {
+				continue
+			}
+			scanCol(ck, elem)
+		}
+		for sk, blocks := range c.edits {
+			if sk.Dimension != dim || sk.X < minCX || sk.X > maxCX || sk.Y < minCY || sk.Y > maxCY || sk.Z < minCZ || sk.Z > maxCZ {
+				continue
+			}
+			scanEdits(sk, blocks)
 		}
 	}
 
@@ -334,35 +374,9 @@ func scanOneSubChunkMatching(r *bytes.Buffer, chunkX, fallbackSubY, chunkZ int32
 }
 
 func scanStorageMatching(r *bytes.Buffer, chunkX, subY, chunkZ int32, collect bool, match func(uint32) bool) ([]BlockMatch, error) {
-	head, err := r.ReadByte()
+	bits, perWord, n, rawWords, err := ReadStoragePrefix(r)
 	if err != nil {
 		return nil, err
-	}
-	if head&1 == 0 {
-		return nil, fmt.Errorf("palette is NBT, not network IDs")
-	}
-	bits := int(head >> 1)
-	words, perWord := 0, 0
-	switch bits {
-	case 0:
-	case 1, 2, 3, 4, 5, 6, 8, 16:
-		perWord = 32 / bits
-		words = (4096 + perWord - 1) / perWord
-	default:
-		return nil, fmt.Errorf("invalid bits per block %d", bits)
-	}
-	rawWords := r.Next(words * 4)
-	if len(rawWords) != words*4 {
-		return nil, fmt.Errorf("truncated block data")
-	}
-	n := int32(1)
-	if bits != 0 {
-		if err := protocol.Varint32(r, &n); err != nil {
-			return nil, fmt.Errorf("palette size: %w", err)
-		}
-		if n <= 0 || n > 4096 {
-			return nil, fmt.Errorf("invalid palette size %d", n)
-		}
 	}
 	matched := make([]bool, n)
 	paletteIDs := make([]uint32, n)

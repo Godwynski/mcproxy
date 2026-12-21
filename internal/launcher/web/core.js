@@ -604,7 +604,7 @@ function fallbackChecksFromStatus(health) {
   const sessions = Number(health.active_sessions || 0);
   const upstream = health.upstream_state || (sessions > 0 ? "connected" : "idle");
   return [
-    { id: "proxy", label: "Windows proxy", state: upstream === "stopping" ? "problem" : "ready", detail: "Local launcher responding." },
+    { id: "proxy", label: "Local proxy", state: upstream === "stopping" ? "problem" : "ready", detail: "Local launcher responding." },
     { id: "adb", label: "MuMu device", state: status === "disabled" ? "disabled" : status === "offline" ? "problem" : b.adb_connected || status === "healthy" ? "ready" : "unknown", detail: b.detail || "MuMu ADB check." },
     { id: "tcp", label: "TCP signaling", state: status === "disabled" ? "disabled" : b.tcp_reverse || status === "healthy" ? "ready" : status === "degraded" ? "problem" : "unknown", detail: b.detail || "Signaling port forward." },
     { id: "udp", label: "UDP gameplay", state: status === "disabled" ? "disabled" : b.udp_relay || status === "healthy" ? "ready" : status === "degraded" ? "problem" : "unknown", detail: b.detail || "MuMu UDP relay." },

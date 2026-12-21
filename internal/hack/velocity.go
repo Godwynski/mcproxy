@@ -53,11 +53,6 @@ func (t *velTracker) observe(w *World, pk packet.Packet) {
 			}
 			t.moved(p.EntityRuntimeID, pos)
 		}
-	case *packet.RemoveActor:
-		if rt, ok := w.byUnique[p.EntityUniqueID]; ok {
-			delete(t.vel, rt)
-			delete(t.prev, rt)
-		}
 	case *packet.ChangeDimension, *packet.Respawn:
 		t.reset()
 	}
@@ -65,10 +60,15 @@ func (t *velTracker) observe(w *World, pk packet.Packet) {
 
 // prune drops entries for entities the world no longer tracks.
 func (t *velTracker) prune(w *World) {
+	for id := range t.prev {
+		if _, ok := w.Entities[id]; !ok {
+			delete(t.prev, id)
+			delete(t.vel, id)
+		}
+	}
 	for id := range t.vel {
 		if _, ok := w.Entities[id]; !ok {
 			delete(t.vel, id)
-			delete(t.prev, id)
 		}
 	}
 }

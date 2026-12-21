@@ -35,15 +35,13 @@ type session struct {
 
 	mu                 sync.Mutex // serialises server-to-client writes with local mods, visuals, and form state
 	xray               bool
-	xrayStyle          string // xray.StyleBoth, xray.StyleOutline, xray.StyleGlass
-	xrayAutoNV         bool
+	xrayStyle          string // always xray.StyleOutline
 	xrayFilter         *xray.Filter
 	outlines           *xray.OutlineTracker
 	lastOutlinePos     [3]float32
 	hasOutlinePos      bool
 	lastOutlineSync    time.Time
 	outlinesDirty      bool
-	warned             bool
 	chunks             *xray.ChunkCache
 	worldMap           *worldmap.WorldMap
 	visuals            *xray.Visuals
@@ -62,6 +60,7 @@ type session struct {
 	cutDelay           time.Duration
 	cutIdle            time.Duration // .cut idle: abort once item moves stop for this long; 0 = off
 	cutIdleGen         uint64        // bumps on every move/disarm so stale idle timers do nothing
+	cutIdleTimer       *time.Timer
 	cutTriggered       bool
 	cutMessage         string
 	heldSlot           int
@@ -70,10 +69,9 @@ type session struct {
 	hudStop            chan struct{}
 	favorites          []string
 	mods               modMenuState
-	hacks              *hack.Manager           // Wurst-style cheat modules; nil when private modules are disabled
-	subReqs            uint64                  // SubChunkRequests seen from the client (diagnostics)
-	subAnswered        uint64                  // ...of which answered from the cache
-	reconnect          func(xrayOn bool) error // reconnects the client to the proxy, carrying X-ray state
+	hacks              *hack.Manager // Wurst-style cheat modules; nil when private modules are disabled
+	subReqs            uint64        // SubChunkRequests seen from the client (diagnostics)
+	subAnswered        uint64        // ...of which answered from the cache
 	expandAlias        func(string) string
 	sneakAction        func() string // double-tap-sneak bind; nil or "" = off
 	sneakTap           keybind.SneakDoubleTap
@@ -146,14 +144,10 @@ func (s *session) clientToServer() error {
 			continue
 		case *packet.SubChunkRequest:
 			s.mu.Lock()
-			var f *xray.Filter
-			if s.xray && s.usesGlassLocked() {
-				f = s.currentFilter()
-			}
 			var resp *packet.SubChunk
 			var answered bool
 			if s.hashed && s.chunks != nil {
-				resp, answered = s.chunks.AnswerSubChunkRequest(p, f)
+				resp, answered = s.chunks.AnswerSubChunkRequest(p)
 			}
 			s.subReqs++
 			if answered {
@@ -190,7 +184,7 @@ func (s *session) clientToServer() error {
 			var syncErr error
 			if s.nav != nil {
 				snap := s.nav.Snapshot()
-				if s.xray && s.usesOutlinesLocked() && now.Sub(s.lastOutlineSync) >= 250*time.Millisecond {
+				if s.xray && now.Sub(s.lastOutlineSync) >= 250*time.Millisecond {
 					if snap.HasPosition && (!s.hasOutlinePos || xray.MovedEnough(snap.X, snap.Y, snap.Z, s.lastOutlinePos[0], s.lastOutlinePos[1], s.lastOutlinePos[2], 1.5)) {
 						syncErr = s.syncOutlinesLocked(false)
 					}
@@ -212,7 +206,6 @@ func (s *session) clientToServer() error {
 			}
 			continue // local dot-commands never reach the server; normal chat and /commands pass through
 		}
-		s.restoreClickedBlock(pk)
 		if s.hacks != nil {
 			var drop bool
 			if pk, drop = s.hacks.HandleClient(pk); drop {
@@ -224,36 +217,6 @@ func (s *session) clientToServer() error {
 		}
 		if err := s.maybeTriggerCut(pk); err != nil {
 			return err
-		}
-	}
-}
-
-// restoreClickedBlock puts the real block ID back into block clicks made while glass X-ray
-// shows that block as glass. The server checks the clicked block against its own world and
-// refuses to place anything when they differ.
-func (s *session) restoreClickedBlock(pk packet.Packet) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.xray || !s.usesGlassLocked() || s.chunks == nil {
-		return
-	}
-	f := s.currentFilter()
-	fix := func(d *protocol.UseItemTransactionData) {
-		if d.ActionType != protocol.UseItemActionClickBlock {
-			return
-		}
-		p := d.BlockPosition
-		d.BlockRuntimeID = s.chunks.RealClickedBlock(f, p.X(), p.Y(), p.Z(), d.BlockRuntimeID)
-	}
-	switch p := pk.(type) {
-	case *packet.InventoryTransaction:
-		if d, ok := p.TransactionData.(*protocol.UseItemTransactionData); ok {
-			fix(d)
-		}
-	case *packet.PlayerAuthInput:
-		if d, ok := p.ItemInteractionData.Value(); ok {
-			fix(&d)
-			p.ItemInteractionData = protocol.Option(d)
 		}
 	}
 }
@@ -295,12 +258,8 @@ func (s *session) serverToClient() error {
 			s.mu.Unlock()
 			continue
 		}
-		outPk := pk
-		if s.xray && s.usesGlassLocked() {
-			outPk = s.filter(pk)
-		}
-		err = s.client.WritePacket(outPk)
-		if err == nil && s.xray && s.usesOutlinesLocked() {
+		err = s.client.WritePacket(pk)
+		if err == nil && s.xray {
 			switch pk.(type) {
 			case *packet.ChangeDimension:
 				err = s.clearOutlinesLocked()
@@ -341,7 +300,7 @@ func (s *session) runHUDLoop() {
 		case <-ticker.C:
 			s.mu.Lock()
 			var err error
-			if s.xray && s.usesOutlinesLocked() && s.outlinesDirty && s.client != nil {
+			if s.xray && s.outlinesDirty && s.client != nil {
 				err = s.syncOutlinesLocked(false)
 			}
 			if err == nil && s.beaconsEnabled && s.privateAllowed && s.client != nil && time.Since(s.lastBeaconSync) >= beaconMinInterval {
@@ -465,8 +424,8 @@ func (s *session) command(msg string) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		st := s.chunks.Stats()
-		return s.say(fmt.Sprintf("cols=%d subs=%d redraws=%d parsefail=%d subreq=%d answered=%d hashed=%v xray=%v style=%s",
-			st.Current, st.SubChunks, st.Redraws, st.ParseFailures, s.subReqs, s.subAnswered, s.hashed, s.xray, s.currentXrayStyleLocked()))
+		return s.say(fmt.Sprintf("cols=%d subs=%d subreq=%d answered=%d hashed=%v xray=%v style=%s",
+			st.Current, st.SubChunks, s.subReqs, s.subAnswered, s.hashed, s.xray, s.currentXrayStyleLocked()))
 	case ".death":
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -503,14 +462,6 @@ func (s *session) currentXrayStyleLocked() string {
 	return style
 }
 
-func (s *session) usesGlassLocked() bool {
-	return xray.StyleUsesGlass(s.currentXrayStyleLocked())
-}
-
-func (s *session) usesOutlinesLocked() bool {
-	return xray.StyleUsesOutlines(s.currentXrayStyleLocked())
-}
-
 func (s *session) handleXrayCommandLocked(args []string) error {
 	if !s.privateAllowed {
 		return s.say("Private modules disabled: " + s.privateReason)
@@ -537,7 +488,7 @@ func (s *session) handleXrayCommandLocked(args []string) error {
 	case xray.StyleOutline, "esp", "box", "boxes", "wireframe":
 		norm, _ := xray.NormalizeStyle(sub)
 		if s.currentFilter().SearchBlock() != "" {
-			if f, err := xray.NewFilter(xray.Config{Preset: xray.PresetAll, ThroughWalls: s.currentFilter().Config().ThroughWalls}); err == nil {
+			if f, err := xray.NewFilter(xray.Config{Preset: xray.PresetAll}); err == nil {
 				s.xrayFilter = f
 			}
 		}
@@ -554,12 +505,12 @@ func (s *session) handleXrayCommandLocked(args []string) error {
 			return s.say("X-ray needs a server using block network ID hashes (BDS: block-network-ids-are-hashes=true).")
 		}
 		if len(args) < 2 {
-			f, err := xray.NewFilter(xray.Config{Preset: xray.PresetAll, ThroughWalls: s.currentFilter().Config().ThroughWalls})
+			f, err := xray.NewFilter(xray.Config{Preset: xray.PresetAll})
 			if err != nil {
 				return s.say("Could not reset X-ray search: " + err.Error())
 			}
 			s.xrayFilter = f
-			if s.xray && s.usesOutlinesLocked() {
+			if s.xray {
 				if err := s.syncOutlinesLocked(true); err != nil {
 					return err
 				}
@@ -568,9 +519,8 @@ func (s *session) handleXrayCommandLocked(args []string) error {
 		}
 		query := strings.Join(args[1:], "_")
 		f, err := xray.NewFilter(xray.Config{
-			Preset:       xray.PresetCustom,
-			ThroughWalls: s.currentFilter().Config().ThroughWalls,
-			SearchBlock:  query,
+			Preset:      xray.PresetCustom,
+			SearchBlock: query,
 		})
 		if err != nil {
 			return s.say("Could not set X-ray search: " + err.Error())
@@ -613,22 +563,14 @@ func (s *session) setXrayPresetLocked(preset string) error {
 	if !s.hashed {
 		return s.say("X-ray needs a server using block network ID hashes (BDS: block-network-ids-are-hashes=true).")
 	}
-	throughWalls := s.currentFilter().Config().ThroughWalls
-	f, err := xray.NewFilter(xray.Config{Preset: preset, ThroughWalls: throughWalls})
+	f, err := xray.NewFilter(xray.Config{Preset: preset})
 	if err != nil {
 		return s.say("Invalid X-ray preset: " + err.Error())
 	}
 	s.xrayFilter = f
 	if s.xray {
-		if s.usesGlassLocked() {
-			if err := s.redrawChunksLocked(); err != nil {
-				return err
-			}
-		}
-		if s.usesOutlinesLocked() {
-			if err := s.syncOutlinesLocked(true); err != nil {
-				return err
-			}
+		if err := s.syncOutlinesLocked(true); err != nil {
+			return err
 		}
 		return s.say("X-ray preset set to §e" + presetLabel(preset) + "§r (active).")
 	}
@@ -641,64 +583,15 @@ func (s *session) setXrayStyleLocked(style string) error {
 	}
 	norm, ok := xray.NormalizeStyle(style)
 	if !ok {
-		return s.say("Usage: .xray [outline|both|glass]")
+		return s.say("Usage: .xray [outline|storage|search <block>]")
 	}
-	prevGlass := s.usesGlassLocked()
 	s.xrayStyle = norm
-	nextGlass := s.usesGlassLocked()
-	nextOutlines := s.usesOutlinesLocked()
-
 	if s.xray {
-		if nextGlass != prevGlass {
-			if err := s.redrawChunksLocked(); err != nil {
-				return err
-			}
-			if nextGlass {
-				if err := s.enableAutoNightVisionLocked(); err != nil {
-					return err
-				}
-			} else {
-				if err := s.disableAutoNightVisionLocked(); err != nil {
-					return err
-				}
-			}
-		}
-		if nextOutlines {
-			if err := s.syncOutlinesLocked(true); err != nil {
-				return err
-			}
-		} else {
-			if err := s.clearOutlinesLocked(); err != nil {
-				return err
-			}
-		}
-	}
-	return s.say("X-ray style set to §e" + xrayStyleLabel(norm) + "§r.")
-}
-
-func (s *session) setXrayThroughWallsLocked(throughWalls bool) error {
-	if !s.hashed {
-		return s.say("X-ray needs a server using block network ID hashes (BDS: block-network-ids-are-hashes=true).")
-	}
-	cur := s.currentFilter().Config()
-	f, err := xray.NewFilter(xray.Config{
-		Preset:       cur.Preset,
-		SelectedOres: cur.SelectedOres,
-		ThroughWalls: throughWalls,
-	})
-	if err != nil {
-		return s.say("Could not update X-ray mode: " + err.Error())
-	}
-	s.xrayFilter = f
-	if s.xray && s.usesGlassLocked() {
-		if err := s.redrawChunksLocked(); err != nil {
+		if err := s.syncOutlinesLocked(true); err != nil {
 			return err
 		}
 	}
-	if throughWalls {
-		return s.say("X-ray mode set to §eThrough Walls§r (ores & chests visible through all blocks).")
-	}
-	return s.say("X-ray mode set to §eTerrain Only§r (natural stone/dirt hidden).")
+	return s.say("X-ray style set to §e" + xrayStyleLabel(norm) + "§r.")
 }
 
 func (s *session) toggleXrayLocked() error {
@@ -710,62 +603,15 @@ func (s *session) toggleXrayLocked() error {
 	}
 	s.xray = !s.xray
 	if s.xray {
-		if s.usesGlassLocked() {
-			if err := s.redrawChunksLocked(); err != nil {
-				return err
-			}
-			if err := s.enableAutoNightVisionLocked(); err != nil {
-				return err
-			}
-		}
-		if s.usesOutlinesLocked() {
-			if err := s.syncOutlinesLocked(true); err != nil {
-				return err
-			}
-		}
-		return s.say(presetLabel(s.currentFilter().Config().Preset) + " · " + xrayStyleLabel(s.currentXrayStyleLocked()) + " · X-ray §aON")
-	}
-	if s.usesGlassLocked() {
-		if err := s.redrawChunksLocked(); err != nil {
+		if err := s.syncOutlinesLocked(true); err != nil {
 			return err
 		}
+		return s.say(presetLabel(s.currentFilter().Config().Preset) + " · " + xrayStyleLabel(s.currentXrayStyleLocked()) + " · X-ray §aON")
 	}
 	if err := s.clearOutlinesLocked(); err != nil {
 		return err
 	}
-	if err := s.disableAutoNightVisionLocked(); err != nil {
-		return err
-	}
 	return s.say("X-ray §cOFF")
-}
-
-func (s *session) enableAutoNightVisionLocked() error {
-	if s.visuals == nil || s.visuals.NightVision() {
-		return nil
-	}
-	s.xrayAutoNV = true
-	for _, pk := range s.visuals.SetNightVision(true, s.entityID) {
-		if err := s.client.WritePacket(pk); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *session) disableAutoNightVisionLocked() error {
-	if !s.xrayAutoNV {
-		return nil
-	}
-	s.xrayAutoNV = false
-	if s.visuals == nil {
-		return nil
-	}
-	for _, pk := range s.visuals.SetNightVision(false, s.entityID) {
-		if err := s.client.WritePacket(pk); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (s *session) syncOutlinesLocked(force bool) error {
@@ -811,22 +657,6 @@ func (s *session) clearOutlinesLocked() error {
 	return nil
 }
 
-// redrawChunksLocked makes the client show chunks through the current X-ray glass state.
-//
-// Bedrock keeps every sub-chunk it already loaded: re-sent columns, unsolicited sub-chunks, a
-// moved chunk publisher and a local dimension round trip all leave them in place (verified on
-// 1.26.66). Filtering only works on chunks the client loads fresh, so the proxy reconnects the
-// client to itself and hands the X-ray state to the new session. Caller holds mu.
-func (s *session) redrawChunksLocked() error {
-	if s.reconnect == nil {
-		return nil
-	}
-	if err := s.say("Reconnecting to apply X-ray to the terrain (about 20s)…"); err != nil {
-		return err
-	}
-	return s.reconnect(s.xray)
-}
-
 func (s *session) setHUDLocked(enabled bool) error {
 	s.hudEnabled = enabled
 	if !enabled {
@@ -851,15 +681,7 @@ func (s *session) panicLocked() error {
 	if s.hacks != nil {
 		s.hacks.Panic()
 	}
-	if s.xray {
-		wasGlass := s.usesGlassLocked()
-		s.xray = false
-		if wasGlass {
-			if err := s.redrawChunksLocked(); err != nil {
-				return err
-			}
-		}
-	}
+	s.xray = false
 	if err := s.clearOutlinesLocked(); err != nil {
 		return err
 	}
@@ -869,7 +691,6 @@ func (s *session) panicLocked() error {
 	s.cutArmed = false
 	s.cutDelay = 0
 	s.disarmIdleCutLocked()
-	s.xrayAutoNV = false
 	if s.mods.coordinates != nil {
 		if err := s.setCoordinatesLocked(nil); err != nil {
 			return err
@@ -1099,7 +920,7 @@ func (s *session) say(msg string) error {
 }
 
 func defaultSessionXrayFilter() *xray.Filter {
-	f, err := xray.NewFilter(xray.Config{Preset: xray.PresetAll, ThroughWalls: true})
+	f, err := xray.NewFilter(xray.Config{Preset: xray.PresetAll})
 	if err != nil {
 		return xray.DefaultFilter()
 	}
@@ -1121,32 +942,5 @@ func (s *session) track(pk packet.Packet) {
 	s.chunks.Observe(pk)
 	if s.worldMap != nil {
 		s.worldMap.Observe(pk)
-	}
-}
-
-// filter returns pk with hidden blocks swapped for glass, never modifying pk itself
-// (it may be cached). Data it can't parse passes through unchanged. Caller holds mu.
-func (s *session) filter(pk packet.Packet) packet.Packet {
-	f := s.currentFilter()
-	if s.chunks != nil {
-		before := s.chunks.Stats().ParseFailures
-		out := s.chunks.FilterPacket(f, pk)
-		if s.chunks.Stats().ParseFailures > before {
-			s.warn(fmt.Errorf("could not parse chunk payload"))
-		}
-		return out
-	}
-	out, err := f.FilterPacket(pk)
-	if err != nil {
-		s.warn(err)
-		return pk
-	}
-	return out
-}
-
-func (s *session) warn(err error) {
-	if !s.warned {
-		s.warned = true
-		s.log.Warn("x-ray could not parse chunk data; passing it through unchanged", "err", err)
 	}
 }
