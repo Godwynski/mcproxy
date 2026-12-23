@@ -36,8 +36,14 @@ func TestAutoPotion_SplashHealingPreferred(t *testing.T) {
 		t.Fatalf("expected swap to splash healing slot 4, got %+v", srvMob)
 	}
 
-	// Next PlayerAuthInput throws the splash potion looking straight down (Pitch=90, InteractPitch=90).
-	in, drop := m.HandleClient(authInput(w.Self.Pos, 1))
+	// The next PlayerAuthInput only looks down: the server throws along the look of the tick before.
+	aim, _ := m.HandleClient(authInput(w.Self.Pos, 1))
+	if p := aim.(*packet.PlayerAuthInput); p.Pitch != 90 || p.InputData.Load(packet.InputFlagPerformItemInteraction) {
+		t.Fatalf("want a look down without a throw, got pitch=%v throw=%v", p.Pitch, p.InputData.Load(packet.InputFlagPerformItemInteraction))
+	}
+
+	// The one after throws the splash potion, still looking straight down (Pitch=90, InteractPitch=90).
+	in, drop := m.HandleClient(authInput(w.Self.Pos, 2))
 	if drop {
 		t.Fatalf("PlayerAuthInput should not be dropped")
 	}

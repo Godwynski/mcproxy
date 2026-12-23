@@ -159,3 +159,16 @@ func TestKillAuraAttacksUseAutoWeapon(t *testing.T) {
 		t.Fatal("swapped weapons after AutoWeapon was disabled")
 	}
 }
+
+func TestAutoWeaponCountsSharpness(t *testing.T) {
+	w := weaponWorld()
+	w.ItemNames[22] = "minecraft:copper_sword"
+	w.Inventory[2] = enchantedItem(22, 0, [2]int16{enchantSharpness, 2}) // 6 + 2.5 beats the diamond sword's 8
+	if got := NewAutoWeapon().best(w); got != 2 {
+		t.Fatalf("best = %d, want the Sharpness II copper sword", got)
+	}
+	w.Inventory[2] = enchantedItem(22, 0, [2]int16{enchantSharpness, 1}) // 7.25 does not
+	if got := NewAutoWeapon().best(w); got != 5 {
+		t.Fatalf("best = %d, want the diamond sword", got)
+	}
+}

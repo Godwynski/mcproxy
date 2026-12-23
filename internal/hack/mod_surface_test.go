@@ -129,6 +129,42 @@ func TestSurfacePillarUpToTargetY(t *testing.T) {
 	}
 }
 
+func TestSurfaceCountsWhatTheServerBreaksFirst(t *testing.T) {
+	blocks := map[miner.Pos]string{{X: 0, Y: 0, Z: 0}: "minecraft:air", {X: 0, Y: 1, Z: 0}: "minecraft:air"}
+	w := minerSafetyWorld()
+	w.ItemNames[105] = "minecraft:cobbled_deepslate"
+	w.Inventory[2] = protocol.ItemInstance{StackNetworkID: 5, Stack: protocol.ItemStack{
+		ItemType: protocol.ItemType{NetworkID: 105}, Count: 64,
+	}}
+	w.Self.Pos = mgl32.Vec3{0.5, 1.62, 0.5}
+	w.Self.OnGround = true
+	w.BlockAt = func(x, y, z int32) (string, bool) {
+		if b, ok := blocks[miner.Pos{X: x, Y: y, Z: z}]; ok {
+			return b, true
+		}
+		return "minecraft:stone", true
+	}
+	m := NewSurface()
+	ctx := &fakeCtx{}
+	if err := m.HandleCommand(ctx, w, ".surface", []string{"3"}); err != nil {
+		t.Fatal(err)
+	}
+	tick := uint64(1)
+	for ; !m.breaker.active && tick < 60; tick++ {
+		_ = m.OnTick(ctx, w)
+		_, _ = m.OnClientPacket(ctx, w, authInput(w.Self.Pos, tick, packet.InputFlagVerticalCollision))
+	}
+	if !m.breaker.active || m.blocksBroken != 0 {
+		t.Fatalf("break did not start: active=%v broken=%d said=%q", m.breaker.active, m.blocksBroken, ctx.said)
+	}
+	bp := m.breaker.pos
+	blocks[miner.Pos{X: bp.X(), Y: bp.Y(), Z: bp.Z()}] = "minecraft:air"
+	_, _ = m.OnClientPacket(ctx, w, authInput(w.Self.Pos, tick, packet.InputFlagVerticalCollision))
+	if m.blocksBroken != 1 {
+		t.Fatalf("broken = %d, want 1", m.blocksBroken)
+	}
+}
+
 func TestSurfaceSidestepsOverheadLava(t *testing.T) {
 	blocks := map[miner.Pos]string{
 		{X: 0, Y: 0, Z: 0}: "minecraft:air",
@@ -183,8 +219,8 @@ func TestSurfaceValidationAndMovementConflict(t *testing.T) {
 
 	ctx.said = nil
 	_ = m.HandleCommand(ctx, w, ".surface", nil)
-	if m.Enabled() || !strings.Contains(strings.Join(ctx.said, " "), "DiamondMiner") {
-		t.Fatalf("expected conflict with DiamondMiner, enabled=%v said=%q", m.Enabled(), ctx.said)
+	if m.Enabled() || !strings.Contains(strings.Join(ctx.said, " "), "Diamond Miner") {
+		t.Fatalf("expected conflict with Diamond Miner, enabled=%v said=%q", m.Enabled(), ctx.said)
 	}
 }
 
@@ -224,5 +260,31 @@ func TestSurfaceSwimsUpInWater(t *testing.T) {
 	}
 	if got := selfFeetPos(w).Y; got < 61 {
 		t.Fatalf("stopped underwater at Y=%d, want >= 61; said=%q", got, ctx.said)
+	}
+}
+
+func TestSurfaceSaysWhyItDidNotStart(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(w *World)
+		want  string // "" when it starts
+	}{
+		{"all there", func(*World) {}, ""},
+		{"no pickaxe", func(w *World) { w.Inventory[0] = item(0, 0) }, "Surface: not started, need a usable pickaxe on the hotbar"},
+		{"no blocks", func(w *World) { w.Inventory[1], w.Inventory[2] = item(0, 0), item(0, 0) }, "Surface: not started, need building blocks"},
+		{"dead", func(w *World) { w.Self.Dead = true }, "Surface: not started, you are dead"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := boreTestWorld(mgl32.Vec3{0.5, 20 + EyeHeight, 0.5}, 0, map[protocol.BlockPos]string{{0, 19, 0}: "minecraft:stone"})
+			tc.setup(w)
+			ctx, m := &fakeCtx{}, NewSurface()
+			if err := m.HandleCommand(ctx, w, ".surface", nil); err != nil {
+				t.Fatal(err)
+			}
+			said := strings.Join(ctx.saidCopy(), " | ")
+			if m.Enabled() != (tc.want == "") || !strings.Contains(said, tc.want) || tc.want == "" && strings.Contains(said, "not started") {
+				t.Fatalf("enabled=%v said=%q, want %q", m.Enabled(), said, tc.want)
+			}
+		})
 	}
 }

@@ -1,6 +1,7 @@
 package hack
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
@@ -178,6 +179,9 @@ func TestMinerThrowsFullStoneStacksEarly(t *testing.T) {
 	}
 	if len(dropped) != 1 || dropped[0] != 12 {
 		t.Fatalf("dropped slots %v, want only the full tuff stack (slot 12)", dropped)
+	}
+	if got := env.mod.statusLine(env.w); strings.Contains(got, "junk") {
+		t.Fatalf("done dropping, but the status says %q", got)
 	}
 }
 

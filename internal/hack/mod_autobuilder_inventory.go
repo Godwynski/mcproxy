@@ -46,6 +46,8 @@ func (m *AutoBuilder) finishMove(ctx Ctx, w *World, move *builderInventoryMove, 
 	ok := r.Status == protocol.ItemStackResponseStatusOK
 	if ok {
 		move.apply(ctx, w, r)
+	} else {
+		m.storage.refused++
 	}
 	if move.finished != nil {
 		move.finished(ok)

@@ -218,14 +218,13 @@ func TestWaypointGuidanceDirectionsAndDimensions(t *testing.T) {
 			wp       Waypoint
 			wantCard string
 			wantRel  string
-			wantArr  string
 			wantDist float32
 		}{
-			{"ahead_north", Waypoint{X: 0, Y: 64, Z: -100, Dimension: DimensionOverworld}, "N", "Ahead", "↑", 100},
-			{"right_east", Waypoint{X: 50, Y: 64, Z: 0, Dimension: DimensionOverworld}, "E", "Right", "→", 50},
-			{"behind_south", Waypoint{X: 0, Y: 64, Z: 80, Dimension: DimensionOverworld}, "S", "Behind", "↓", 80},
-			{"left_west", Waypoint{X: -30, Y: 64, Z: 0, Dimension: DimensionOverworld}, "W", "Left", "←", 30},
-			{"diagonal_3d", Waypoint{X: 3, Y: 68, Z: 0, Dimension: DimensionOverworld}, "E", "Right", "→", 5},
+			{"ahead_north", Waypoint{X: 0, Y: 64, Z: -100, Dimension: DimensionOverworld}, "N", "Ahead", 100},
+			{"right_east", Waypoint{X: 50, Y: 64, Z: 0, Dimension: DimensionOverworld}, "E", "Right", 50},
+			{"behind_south", Waypoint{X: 0, Y: 64, Z: 80, Dimension: DimensionOverworld}, "S", "Behind", 80},
+			{"left_west", Waypoint{X: -30, Y: 64, Z: 0, Dimension: DimensionOverworld}, "W", "Left", 30},
+			{"diagonal_3d", Waypoint{X: 3, Y: 68, Z: 0, Dimension: DimensionOverworld}, "E", "Right", 5},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -233,8 +232,8 @@ func TestWaypointGuidanceDirectionsAndDimensions(t *testing.T) {
 				if !g.SameDimension {
 					t.Fatalf("expected SameDimension=true")
 				}
-				if g.Cardinal != tc.wantCard || g.Relative != tc.wantRel || g.Arrow != tc.wantArr {
-					t.Fatalf("got cardinal=%q rel=%q arrow=%q; want %q %q %q", g.Cardinal, g.Relative, g.Arrow, tc.wantCard, tc.wantRel, tc.wantArr)
+				if g.Cardinal != tc.wantCard || g.Relative != tc.wantRel {
+					t.Fatalf("got cardinal=%q rel=%q; want %q %q", g.Cardinal, g.Relative, tc.wantCard, tc.wantRel)
 				}
 				if !almostEqual(g.Distance, tc.wantDist, 0.01) {
 					t.Fatalf("distance = %v, want %v", g.Distance, tc.wantDist)
@@ -413,7 +412,7 @@ func TestWaypointNearest(t *testing.T) {
 	if near[0].Waypoint.Name != "WP1" || near[4].Waypoint.Name != "WP5" {
 		t.Fatalf("unexpected order: first=%s last=%s", near[0].Waypoint.Name, near[4].Waypoint.Name)
 	}
-	if near[0].Guidance.Cardinal != "N" || near[0].Guidance.Arrow != "↑" || !almostEqual(near[0].Guidance.Distance, 10, 0.01) {
+	if near[0].Guidance.Cardinal != "N" || near[0].Guidance.Relative != "Ahead" || !almostEqual(near[0].Guidance.Distance, 10, 0.01) {
 		t.Fatalf("unexpected guidance: %+v", near[0].Guidance)
 	}
 	if empty := store.Nearest("realm:1", 0, 64, 0, 0, DimensionEnd, 5); len(empty) != 0 {

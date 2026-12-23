@@ -8,11 +8,25 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-// autoweaponRank scores weapons by damage; axes sit just below same-tier swords.
-var autoweaponRank = map[string]int{
-	"netherite_sword": 10, "mace": 9, "diamond_sword": 9, "netherite_axe": 8,
-	"iron_sword": 7, "diamond_axe": 6, "stone_sword": 5, "iron_axe": 4,
-	"golden_sword": 3, "wooden_sword": 3, "stone_axe": 2, "golden_axe": 1, "wooden_axe": 1,
+// autoweaponDamage is the attack damage of each weapon. Spears are left out: they need a charge.
+var autoweaponDamage = map[string]float64{
+	"netherite_sword": 9, "mace": 8, "diamond_sword": 8, "iron_sword": 7, "copper_sword": 6, "stone_sword": 6,
+	"golden_sword": 5, "wooden_sword": 5,
+	"netherite_axe": 8, "diamond_axe": 7, "iron_axe": 6, "copper_axe": 5, "stone_axe": 5, "golden_axe": 4, "wooden_axe": 4,
+}
+
+// autoweaponScore is the damage of one hit, Sharpness included. An axe loses a tie: it wears twice as fast.
+func autoweaponScore(w *World, it protocol.ItemInstance) float64 {
+	name := strings.TrimPrefix(w.ItemName(it), "minecraft:")
+	damage := autoweaponDamage[name]
+	if damage == 0 {
+		return 0
+	}
+	damage += 1.25 * float64(itemEnchants(it)[enchantSharpness])
+	if strings.HasSuffix(name, "_axe") {
+		damage -= 0.1
+	}
+	return damage
 }
 
 var activeAutoWeapon atomic.Pointer[AutoWeapon]
@@ -76,11 +90,11 @@ func (m *AutoWeapon) OnServerPacket(_ Ctx, w *World, pk packet.Packet) (packet.P
 }
 
 func (m *AutoWeapon) best(w *World) int {
-	best, bestRank := -1, 0
+	best, bestScore := -1, 0.0
 	for i := 0; i < min(9, len(w.Inventory)); i++ {
-		r := autoweaponRank[strings.TrimPrefix(w.ItemName(w.Inventory[i]), "minecraft:")]
-		if r > bestRank || (r == bestRank && r > 0 && i == w.Self.HeldSlot) {
-			best, bestRank = i, r
+		s := autoweaponScore(w, w.Inventory[i])
+		if s > bestScore || (s == bestScore && s > 0 && i == w.Self.HeldSlot) {
+			best, bestScore = i, s
 		}
 	}
 	return best

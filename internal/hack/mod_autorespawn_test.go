@@ -67,6 +67,14 @@ func TestAutoRespawn_PacketAndDelay(t *testing.T) {
 		EntityRuntimeID: w.Self.RuntimeID,
 		Position:        mgl32.Vec3{1, 64, 1},
 	})
+	if acts := sentTo[*packet.PlayerAction](ctx.toServer); len(acts) != 2 || acts[1].ActionType != protocol.PlayerActionRespawn {
+		t.Fatalf("the respawn must be confirmed once the server is ready: %+v", acts)
+	}
+	_ = m.Modules()[0].OnTick(ctx, w)
+	m.HandleServer(&packet.Respawn{State: packet.RespawnStateReadyToSpawn, EntityRuntimeID: w.Self.RuntimeID})
+	if acts := sentTo[*packet.PlayerAction](ctx.toServer); len(acts) != 2 {
+		t.Fatalf("confirmed a respawn it did not ask for: %d actions", len(acts))
+	}
 	m.HandleServer(&packet.Respawn{
 		State:           packet.RespawnStateSearchingForSpawn,
 		EntityRuntimeID: w.Self.RuntimeID,

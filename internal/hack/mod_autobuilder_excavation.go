@@ -25,7 +25,10 @@ type builderExcavation struct {
 	pickupPos   mcstructure.Pos
 }
 
-type builderDigGrid struct{ builderWalkGrid }
+type builderDigGrid struct {
+	builderWalkGrid
+	wet bool // water may take the place of the block
+}
 
 func (g builderDigGrid) Class(p miner.Pos) miner.Class {
 	loaded, _, name := g.builder.blockInfoAt(g.world, mcstructure.Pos(p))
@@ -33,94 +36,42 @@ func (g builderDigGrid) Class(p miner.Pos) miner.Class {
 		return miner.Unknown
 	}
 	if builderHazard(name) {
-		return miner.Lava
+		if g.wet && builderWater(name) {
+			return miner.Air
+		}
+		if builderWater(name) || strings.HasSuffix(name, "lava") {
+			return miner.Lava
+		}
+		return miner.Avoid
+	}
+	if g.builder.isBox(mcstructure.Pos(p)) {
+		return miner.Solid // containers are never dug, but this one is the player's own
 	}
 	return miner.Classify(name)
 }
 
 func (b *AutoBuilder) canExcavate(w *World, pos mcstructure.Pos, eye mgl32.Vec3) bool {
-	feet := builderFloor(eye.Sub(mgl32.Vec3{0, EyeHeight, 0}))
+	feet := standCell(w, eye.Sub(mgl32.Vec3{0, EyeHeight, 0}))
 	support := mcstructure.Pos{X: feet.X, Y: feet.Y - 1, Z: feet.Z}
-	grid := builderDigGrid{builderWalkGrid{builder: b, world: w}}
-	return pos != support && !builderCellOccupied(w, eye.Sub(mgl32.Vec3{0, EyeHeight, 0}), pos) &&
+	grid := builderDigGrid{builderWalkGrid{builder: b, world: w}, b.ownsSupport(pos)} // cutsOff looks after the player
+	if pos == support {                                                               // only our own pillar may go from under the player, one block at a time
+		below := grid.Class(miner.Pos{X: pos.X, Y: pos.Y - 1, Z: pos.Z})
+		if !b.ownsSupport(pos) || below != miner.Solid && below != miner.Ore && below != miner.Unbreakable {
+			return false
+		}
+	}
+	return !builderCellOccupied(w, eye.Sub(mgl32.Vec3{0, EyeHeight, 0}), pos) &&
 		miner.SafeToDig(grid, miner.Pos(pos))
 }
 
-func (b *AutoBuilder) stopExcavation(ctx Ctx, w *World) {
+// stopExcavation gives up the block being broken. The abort waits for the next PlayerAuthInput: BDS kicks
+// "for exploiting" when it comes as a PlayerAction packet (measured on 1.26.70).
+func (b *AutoBuilder) stopExcavation(w *World) {
 	x := &b.excavation
-	if x.breaker.active && ctx != nil && w != nil {
-		_ = ctx.SendToServer(&packet.PlayerAction{EntityRuntimeID: w.Self.RuntimeID, ActionType: protocol.PlayerActionAbortBreak,
-			BlockPosition: x.breaker.pos, ResultPosition: x.breaker.pos, BlockFace: x.breaker.effectiveFace()})
-	}
-	x.breaker.reset()
+	x.breaker.abort()
 	x.active = false
 	if w != nil {
 		w.Self.setBreaking(breakOwnerAutoBuilder, false)
-	}
-}
-
-func autobuilderBreakTicks(w *World, name string, item protocol.ItemInstance) (int, bool) {
-	if ticks, known := breakTicksFor(w, name, item); known {
-		return ticks, true
-	}
-	hardness, ok := inferBuilderBlockHardness(name)
-	if !ok {
-		return 0, false
-	}
-	var heldName string
-	if w != nil {
-		heldName = w.ItemName(item)
-	}
-	return breakTicksWithHardness(w, name, heldName, itemEnchants(item), hardness), true
-}
-
-// builderExtraHardness holds vanilla hardness for player-made blocks AutoBuild may clear but
-// blockHardness leaves out (AutoTunnel and VeinMiner refuse blocks missing from that table).
-var builderExtraHardness = map[string]float64{
-	"chest": 2.5, "trapped_chest": 2.5, "barrel": 2.5, "crafting_table": 2.5, "bookshelf": 1.5,
-	"furnace": 3.5, "blast_furnace": 3.5, "smoker": 3.5, "ender_chest": 22.5,
-	"iron_block": 5, "gold_block": 3, "diamond_block": 5, "emerald_block": 5,
-	"netherite_block": 50, "respawn_anchor": 50, "snow": 0.2, "amethyst_block": 1.5,
-}
-
-func inferBuilderBlockHardness(name string) (float64, bool) {
-	base := strings.TrimPrefix(name, "minecraft:")
-	if mcstructure.IsNonSolidBlock(name) {
-		switch {
-		case base == "ladder", base == "lever", strings.HasSuffix(base, "_sign"), strings.HasSuffix(base, "_hanging_sign"):
-			return 0.5, true
-		default:
-			return 0, true
-		}
-	}
-	if h, ok := builderExtraHardness[base]; ok {
-		return h, true
-	}
-	switch {
-	case strings.Contains(base, "glass"), base == "sea_lantern", base == "redstone_lamp", base == "ice", base == "packed_ice":
-		return 0.3, true
-	case base == "blue_ice":
-		return 2.8, true
-	case strings.HasSuffix(base, "_wool"):
-		return 0.8, true
-	case strings.HasSuffix(base, "_terracotta"), strings.HasSuffix(base, "_glazed_terracotta"):
-		return 1.4, true
-	case strings.HasSuffix(base, "_concrete"):
-		return 1.8, true
-	case strings.HasSuffix(base, "_concrete_powder"), base == "farmland", base == "dirt_path", base == "grass_path", base == "moss_block":
-		return 0.5, true
-	case strings.Contains(base, "copper") || strings.Contains(base, "iron_block") || strings.Contains(base, "anvil"):
-		return 3.5, true
-	case strings.Contains(base, "brick") || strings.Contains(base, "stone") || strings.Contains(base, "quartz") ||
-		strings.Contains(base, "prismarine") || strings.Contains(base, "deepslate") || strings.HasSuffix(base, "_wall"):
-		return 2.0, true
-	case strings.Contains(base, "wood") || strings.Contains(base, "plank") || strings.Contains(base, "log") ||
-		strings.HasSuffix(base, "_fence") || strings.HasSuffix(base, "_fence_gate") ||
-		strings.HasSuffix(base, "_door") || strings.HasSuffix(base, "_trapdoor") ||
-		strings.HasSuffix(base, "_stairs") || strings.HasSuffix(base, "_slab"):
-		return 2.0, true
-	default:
-		return 1.5, true
 	}
 }
 
@@ -130,7 +81,7 @@ func (b *AutoBuilder) startExcavation(ctx Ctx, w *World, p *packet.PlayerAuthInp
 		return false
 	}
 	_, rid, name := b.blockInfoAt(w, pos)
-	if mcstructure.IsInteractiveBlock(name) || builderStorageBlock(name) || !strings.HasPrefix(name, "minecraft:") {
+	if kind != "box" && (mcstructure.IsInteractiveBlock(name) || builderStorageBlock(name)) || !strings.HasPrefix(name, "minecraft:") {
 		return false
 	}
 	plan, ok := b.interactionFace(w, p.Position, pos)
@@ -159,7 +110,7 @@ func (b *AutoBuilder) startExcavation(ctx Ctx, w *World, p *packet.PlayerAuthInp
 		if kind == "gather" && builderGatherDrop(name, item) == "" {
 			continue
 		}
-		ticks, known := autobuilderBreakTicks(w, name, item)
+		ticks, known := breakTicksFor(w, name, item)
 		if known && ticks < bestTicks {
 			bestSlot, bestTicks = i, ticks
 		}
@@ -167,7 +118,7 @@ func (b *AutoBuilder) startExcavation(ctx Ctx, w *World, p *packet.PlayerAuthInp
 	if bestSlot < 0 && kind != "gather" && w.Self.HeldSlot >= 0 && w.Self.HeldSlot < min(9, len(w.Inventory)) {
 		held := w.Inventory[w.Self.HeldSlot]
 		if left, _, known := itemDurabilityLeft(w, held); !known || left > b.job.Config.MinTool {
-			if ticks, known := autobuilderBreakTicks(w, name, held); known {
+			if ticks, known := breakTicksFor(w, name, held); known {
 				bestSlot, bestTicks = w.Self.HeldSlot, ticks
 			}
 		}
@@ -182,6 +133,7 @@ func (b *AutoBuilder) startExcavation(ctx Ctx, w *World, p *packet.PlayerAuthInp
 	}
 	x.tries[pos]++
 	posPk := protocol.BlockPos{pos.X, pos.Y, pos.Z}
+	x.breaker.flushAbort(p)
 	x.breaker.start(p, posPk, bestTicks, plan.Face)
 	x.breaker.pos = posPk
 	w.Self.setBreaking(breakOwnerAutoBuilder, true)
@@ -202,7 +154,7 @@ func (b *AutoBuilder) advanceExcavation(ctx Ctx, w *World, p *packet.PlayerAuthI
 		if x.kind == "gather" {
 			x.pickupSince, x.pickupPos = b.tick+1, pos
 		}
-		b.stopExcavation(ctx, w)
+		b.stopExcavation(w)
 		b.releaseBorrowedSlot(ctx, w)
 		return
 	}
@@ -212,7 +164,7 @@ func (b *AutoBuilder) advanceExcavation(ctx Ctx, w *World, p *packet.PlayerAuthI
 		x.breaker.step(p, invalid)
 	}
 	if invalid || p.Tick >= x.until {
-		b.stopExcavation(ctx, w)
+		b.stopExcavation(w)
 		b.releaseBorrowedSlot(ctx, w)
 		b.addJobEvent("Break was interrupted or the server did not confirm it")
 	}
@@ -286,7 +238,7 @@ func (b *AutoBuilder) gatherNearby(ctx Ctx, w *World, p *packet.PlayerAuthInput)
 		b.activity = "Waiting for gathered items to enter inventory"
 		for _, entity := range w.Entities {
 			if entity.IsItem() && entity.Pos.Sub(p.Position).LenSqr() < 36 && entity.Pos.Sub(builderCenter(x.pickupPos)).LenSqr() < 9 {
-				if b.planPickup(w, p, builderFloor(entity.Pos)) {
+				if b.planPickup(w, p, entity.Pos) {
 					return true
 				}
 			}
@@ -316,9 +268,6 @@ func (b *AutoBuilder) gatherNearby(ctx Ctx, w *World, p *packet.PlayerAuthInput)
 	}
 	return b.eachNearby(p.Position, func(pos mcstructure.Pos) bool {
 		if !b.job.Config.Gather.Contains(pos) {
-			return false
-		}
-		if b.navigator == nil && math.Hypot(float64(p.Position.X()-float32(pos.X)-0.5), float64(p.Position.Z()-float32(pos.Z)-0.5)) > 1.6 {
 			return false
 		}
 		if _, occupied := b.blueprint.ByPos[pos]; occupied {

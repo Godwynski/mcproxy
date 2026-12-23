@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"mcproxy/internal/hack"
@@ -158,5 +159,35 @@ func TestHealthReportsRunningJobsAndUnreadCounters(t *testing.T) {
 	}
 	if jobs, ok := raw["running_jobs"].([]any); !ok || len(jobs) != 0 {
 		t.Fatalf("offline running_jobs = %#v, want []", raw["running_jobs"])
+	}
+}
+
+// talkingRuntime answers a command in chat, like the proxy does.
+type talkingRuntime struct{ liveRuntime }
+
+func (r *talkingRuntime) HackSetEnabled(string, bool) error    { return nil }
+func (r *talkingRuntime) HackSet(string, string, string) error { return nil }
+func (r *talkingRuntime) RunCommand(line string) error {
+	if line != ".quiet" {
+		r.lines = append(r.lines, proxy.FeedLine{Seq: uint64(len(r.lines) + 1), Text: "reply to " + line})
+	}
+	return nil
+}
+
+func TestCommandReturnsItsOwnChatReplies(t *testing.T) {
+	rt := &talkingRuntime{liveRuntime{lines: []proxy.FeedLine{{Seq: 1, Text: "older line"}}}}
+	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line, want := range map[string][]string{".miner start": {"reply to .miner start"}, ".quiet": {}} {
+		w := postJSON(h, "/api/command", "http://127.0.0.1:8787", `{"line":"`+line+`"}`)
+		var got struct {
+			OK      bool
+			Replies []string
+		}
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil || !got.OK || got.Replies == nil || !slices.Equal(got.Replies, want) {
+			t.Errorf("%s: %d %s, want replies %v", line, w.Code, w.Body.String(), want)
+		}
 	}
 }

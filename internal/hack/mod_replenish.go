@@ -7,7 +7,12 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-const replenishCooldownTicks = 8
+const (
+	replenishCooldownTicks = 8
+	// refusedRetryTicks is how long a module waits after the server refused its item move, so a move
+	// that can never work does not flicker in the inventory several times a second.
+	refusedRetryTicks = 100
+)
 
 // AutoReplenish tops up low hotbar stacks from matching stacks in the main inventory.
 type AutoReplenish struct {
@@ -45,20 +50,25 @@ func itemMaxStack(name string) int {
 	}
 	switch base {
 	case "totem_of_undying", "fishing_rod", "flint_and_steel", "shears", "saddle",
-		"potion", "splash_potion", "lingering_potion", "enchanted_book",
-		"water_bucket", "lava_bucket", "milk_bucket", "powder_snow_bucket",
+		"potion", "splash_potion", "lingering_potion", "enchanted_book", "writable_book",
 		"mushroom_stew", "rabbit_stew", "beetroot_soup", "suspicious_stew",
-		"cake", "spyglass", "shulker_box", "brush", "carrot_on_a_stick", "warped_fungus_on_a_stick":
+		"cake", "spyglass", "shulker_box", "brush", "carrot_on_a_stick", "warped_fungus_on_a_stick",
+		"bundle", "goat_horn", "bed", "boat", "minecart", "wolf_armor":
 		return 1
-	case "ender_pearl", "egg", "snowball", "bucket", "honey_bottle", "armor_stand", "wind_charge":
+	case "ender_pearl", "egg", "blue_egg", "brown_egg", "snowball", "ice_ball", "bucket", "honey_bottle",
+		"armor_stand", "wind_charge", "banner", "written_book":
 		return 16
 	}
-	for _, suf := range []string{"_boat", "_chest_boat", "_minecart", "_bed", "_shulker_box", "_horse_armor", "_banner"} {
+	if strings.HasPrefix(base, "music_disc_") {
+		return 1
+	}
+	for _, suf := range []string{"_boat", "_raft", "_minecart", "_bed", "_shulker_box", "_bucket", "_bundle", "_harness",
+		"_horse_armor", "_nautilus_armor", "_banner_pattern"} {
 		if strings.HasSuffix(base, suf) {
 			return 1
 		}
 	}
-	if strings.HasSuffix(base, "_sign") || strings.HasSuffix(base, "_hanging_sign") {
+	if strings.HasSuffix(base, "_sign") {
 		return 16
 	}
 	return 64
@@ -140,6 +150,7 @@ func (m *AutoReplenish) OnTick(ctx Ctx, w *World) error {
 
 		undo := func() {
 			delete(m.pending, reqID)
+			m.cooldown = refusedRetryTicks
 			w.Inventory[srcSlot], w.Inventory[dstSlot] = src, hb
 			_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(srcSlot), NewItem: src})
 			_ = ctx.SendToClient(&packet.InventorySlot{WindowID: protocol.WindowIDInventory, Slot: uint32(dstSlot), NewItem: hb})

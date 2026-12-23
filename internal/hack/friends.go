@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"mcproxy/internal/fsutil"
+	"mcproxy/internal/social"
 )
 
 var (
@@ -17,12 +18,9 @@ var (
 	Friends = map[string]bool{}
 )
 
-// IsFriend reports whether name is in Friends (case-insensitive).
+// IsFriend reports whether name is in Friends, ignoring case and §-formatting (coloured names).
 func IsFriend(name string) bool {
-	if name == "" {
-		return false
-	}
-	key := strings.ToLower(strings.TrimSpace(name))
+	key := strings.ToLower(strings.TrimSpace(social.StripFormatting(name)))
 	if key == "" {
 		return false
 	}
@@ -156,7 +154,7 @@ func (m *FriendsModule) HandleCommand(ctx Ctx, _ *World, _ string, args []string
 		if err := SaveFriends(m.path); err != nil {
 			return ctx.Say(fmt.Sprintf("Added friend %s (save failed: %v)", name, err))
 		}
-		return ctx.Say(fmt.Sprintf("Added friend: %s", strings.ToLower(name)))
+		return ctx.Say(fmt.Sprintf("Added friend: %s", name))
 	case "remove", "rm", "del":
 		name := strings.TrimSpace(strings.Join(args[1:], " "))
 		if name == "" {
@@ -168,7 +166,7 @@ func (m *FriendsModule) HandleCommand(ctx Ctx, _ *World, _ string, args []string
 		if err := SaveFriends(m.path); err != nil {
 			return ctx.Say(fmt.Sprintf("Removed friend %s (save failed: %v)", name, err))
 		}
-		return ctx.Say(fmt.Sprintf("Removed friend: %s", strings.ToLower(name)))
+		return ctx.Say(fmt.Sprintf("Removed friend: %s", name))
 	case "list":
 		list := ListFriends()
 		if len(list) == 0 {

@@ -53,6 +53,8 @@ func TestDiamondMinerAreaAutoSaveAndRestoreAcrossRestart(t *testing.T) {
 	}
 
 	// Shifting deeper via `.miner area down 2` updates the saved file.
+	w.ItemNames[100] = "minecraft:diamond_pickaxe" // it also starts, and that takes a pickaxe
+	w.Inventory[0] = item(100, 1)
 	if err := m2.HandleCommand(ctx, w, ".miner", []string{"area", "down", "2"}); err != nil {
 		t.Fatal(err)
 	}

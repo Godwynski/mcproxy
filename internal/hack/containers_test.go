@@ -120,3 +120,25 @@ func TestContainerTracking_ClientCloseAndEdgeCases(t *testing.T) {
 		t.Fatalf("expected container cleared on ChangeDimension")
 	}
 }
+
+// Real servers send no container name with the content. The name in requests then follows from the block.
+func TestStackContainerFollowsTheOpenedBlock(t *testing.T) {
+	for block, want := range map[string]byte{
+		"minecraft:chest":              protocol.ContainerLevelEntity,
+		"minecraft:barrel":             protocol.ContainerBarrel,
+		"minecraft:undyed_shulker_box": protocol.ContainerShulkerBox,
+		"minecraft:lime_shulker_box":   protocol.ContainerShulkerBox,
+		"":                             protocol.ContainerLevelEntity,
+	} {
+		w := testWorld()
+		w.BlockAt = func(x, y, z int32) (string, bool) { return block, block != "" && x == 1 && y == 64 && z == -2 }
+		w.ObserveServer(&packet.ContainerOpen{WindowID: 3, ContainerType: protocol.ContainerTypeContainer, ContainerPosition: protocol.BlockPos{1, 64, -2}})
+		w.ObserveServer(&packet.InventoryContent{WindowID: 3, Content: []protocol.ItemInstance{item(11, 1)}})
+		if got := w.Container.StackContainer().ContainerID; got != want {
+			t.Errorf("%q: container %d, want %d", block, got, want)
+		}
+	}
+	if got := (*OpenContainer)(nil).StackContainer().ContainerID; got != protocol.ContainerLevelEntity {
+		t.Errorf("no container: %d", got)
+	}
+}

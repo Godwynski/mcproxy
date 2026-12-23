@@ -47,7 +47,9 @@ const (
 	espFrameTall  = "┏━┓\n┃  ┃\n┃  ┃\n┃  ┃\n┗━┛"
 	espFrameWide  = xray.BlockFrameText
 	espFrameItem  = xray.BlockFrameText
-	espScaleActor = float32(2.05)
+	espScaleActor = float32(1.8)  // the tall frame is then as high as the mob
+	espRiseTall   = float32(0.36) // like xray.BlockFrameRise, per unit of scale
+	espRiseWide   = xray.BlockFrameRise / xray.BlockFrameScale
 	espScaleItem  = float32(0.95)
 )
 
@@ -219,28 +221,29 @@ func espMatchesItemFilter(e *Entity, raw string) bool {
 // espWallID maps a box shape ID to the ID of its through-wall frame.
 func espWallID(boxID uint64) uint64 { return espWallNS | (boxID & espIDMask) }
 
-// espWallFrameFor chooses a hollow frame glyph grid & scale that fits bound's aspect ratio.
-func espWallFrameFor(bound mgl32.Vec3, item bool) (string, float32) {
+// espWallFrameFor chooses a hollow frame and scale that fit bound's shape, and how far above the middle it starts.
+func espWallFrameFor(bound mgl32.Vec3, item bool) (text string, scale, rise float32) {
 	if item {
-		return espFrameItem, espScaleItem
+		return espFrameItem, espScaleItem, espScaleItem * espRiseWide
 	}
-	if bound.Y() >= bound.X()*1.35 {
-		// Tall humanoid/biped frame: 5 lines tall (~0.88 blocks at scale 1).
-		return espFrameTall, espScaleActor * (bound.Y() / 1.8)
+	if bound.Y() >= bound.X()*2 {
+		// Players, zombies, creepers: 5 lines, a quarter as wide as high.
+		scale = espScaleActor * (bound.Y() / 1.8)
+		return espFrameTall, scale, scale * espRiseTall
 	}
 	// Compact or wide mob frame: 3 lines tall, calibrated to height and width.
-	scale := xray.BlockFrameScale * max(bound.Y(), bound.X()*0.75)
-	return espFrameWide, scale
+	scale = xray.BlockFrameScale * max(bound.Y(), bound.X()*0.75)
+	return espFrameWide, scale, scale * espRiseWide
 }
 
 // espWallShape is a hollow, zero-shading outline around the hitbox that renders through walls.
 func espWallShape(id uint64, dim int32, loc, bound mgl32.Vec3, col color.RGBA, item bool, attachID int64, maxDist float32) protocol.PrimitiveShape {
-	text, scale := espWallFrameFor(bound, item)
+	text, scale, rise := espWallFrameFor(bound, item)
 	sh := protocol.PrimitiveShape{
 		NetworkID:         id,
 		DimensionID:       protocol.Option(dim),
 		Type:              protocol.Option(protocol.PrimitiveShapeText),
-		Location:          protocol.Option(loc),
+		Location:          protocol.Option(loc.Add(mgl32.Vec3{0, rise, 0})),
 		Scale:             protocol.Option(scale),
 		MaxRenderDistance: protocol.Option(maxDist),
 		Colour:            protocol.Option(col),

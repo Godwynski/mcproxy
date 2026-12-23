@@ -150,7 +150,7 @@ func TestOfflinePresetsSaveLoadAndTransientWarning(t *testing.T) {
 	if err := SetSettingFile(path, "fastmine", "level", "6"); err != nil {
 		t.Fatal(err)
 	}
-	if err := SavePresetFile(path, "rescue"); err != nil {
+	if err := SavePresetFile(path, "rescue", map[string]bool{"xray": true, "hud": false}); err != nil {
 		t.Fatalf("SavePresetFile: %v", err)
 	}
 
@@ -161,12 +161,15 @@ func TestOfflinePresetsSaveLoadAndTransientWarning(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	warnings, err := LoadPresetFile(path, "rescue")
+	warnings, world, err := LoadPresetFile(path, "rescue")
 	if err != nil {
 		t.Fatalf("LoadPresetFile: %v", err)
 	}
 	if len(warnings) != 0 {
 		t.Fatalf("unexpected warnings: %v", warnings)
+	}
+	if on, ok := world["hud"]; !world["xray"] || !ok || on {
+		t.Fatalf("world tools saved offline came back as %v", world)
 	}
 	saved := SavedInfos(path)
 	lg, _ := findInfo(saved, "lavaguard")
@@ -184,7 +187,7 @@ func TestOfflinePresetsSaveLoadAndTransientWarning(t *testing.T) {
 	}
 	liveMgr.Stop()
 
-	warnings, err = LoadPresetFile(path, "with_transient")
+	warnings, _, err = LoadPresetFile(path, "with_transient")
 	if err != nil {
 		t.Fatalf("LoadPresetFile(with_transient): %v", err)
 	}
@@ -202,10 +205,10 @@ func TestOfflinePresetsSaveLoadAndTransientWarning(t *testing.T) {
 		t.Fatal("freecam must remain disabled after offline preset load")
 	}
 
-	if _, err := LoadPresetFile(path, "missing"); !errors.Is(err, ErrPresetNotFound) {
+	if _, _, err := LoadPresetFile(path, "missing"); !errors.Is(err, ErrPresetNotFound) {
 		t.Fatalf("missing preset = %v, want ErrPresetNotFound", err)
 	}
-	if err := SavePresetFile(path, "../bad"); !errors.Is(err, ErrInvalidPresetName) {
+	if err := SavePresetFile(path, "../bad", nil); !errors.Is(err, ErrInvalidPresetName) {
 		t.Fatalf("bad name = %v, want ErrInvalidPresetName", err)
 	}
 }

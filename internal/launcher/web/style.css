@@ -124,14 +124,14 @@ button.chip:disabled { color: var(--muted); cursor: not-allowed; }
 /* Tabs: pick one filter or section. */
 .tabs { display: flex; flex-wrap: wrap; gap: 2px; }
 .tab {
-  min-height: 30px; padding: 4px 10px; border: 0; border-radius: var(--r); background: transparent;
+  display: inline-flex; align-items: center; min-height: 30px; padding: 4px 10px; border: 0; border-radius: var(--r); background: transparent;
   color: var(--muted); font-size: 14px; text-decoration: none; cursor: pointer; white-space: nowrap;
 }
 .tab:hover { color: var(--deepslate); background: var(--calcite); }
 .tab:is([aria-pressed="true"], [aria-current="true"]) { background: var(--deepslate); color: #fff; }
 .tab .n { margin-left: 3px; font-variant-numeric: tabular-nums; opacity: 0.8; }
 
-.seg { display: inline-flex; gap: 2px; padding: 2px; background: var(--calcite); border-radius: var(--r); }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; background: var(--calcite); border-radius: var(--r); }
 .seg button { min-height: 26px; padding: 1px 12px; border: 0; background: transparent; cursor: pointer; font-size: 14px; }
 .seg button:hover:not(:disabled) { background: var(--seam); }
 .seg button[aria-pressed="true"] { background: var(--glow); font-weight: 600; }
@@ -232,6 +232,9 @@ body.dragging { cursor: col-resize; user-select: none; }
 .panes-pick { display: flex; }
 .panes-pick button { display: grid; place-items: center; width: 34px; color: #a9afb9; }
 .panes-pick button[aria-pressed="true"] { color: #fff; }
+.deck #quick-cut { min-height: 36px; border: 1px solid #6d727d; background: transparent; color: #fff; }
+.deck #quick-cut:hover:not(:disabled) { background: rgb(255 255 255 / 0.12); }
+.deck #quick-cut:disabled { color: #a9afb9; }
 .panic { min-height: 36px; padding: 0 20px; border: 0; border-radius: var(--r); background: #d42a1a; color: #fff; font-weight: 700; cursor: pointer; }
 .panic:hover:not(:disabled) { background: #e8402f; }
 .panic:disabled { background: #4a4d56; color: #b9bec7; cursor: not-allowed; }

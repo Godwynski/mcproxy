@@ -23,6 +23,24 @@ func classicConfig(c *BuilderConfig) {
 	c.BlocksPerTick, c.LineOfSight, c.AirPlace, c.Reach = 1, true, false, 4.2
 }
 
+// poseThenPlace sends two inputs. The server turns a block, and lets go of a chest, by the input before
+// the click, so the first may only turn or crouch and the second places.
+func poseThenPlace(t *testing.T, ctx *fakeCtx, w *World, m *AutoBuilder, tick uint64, flags ...int) (pose, place *packet.PlayerAuthInput) {
+	t.Helper()
+	pose = authInput(w.Self.Pos, tick, flags...)
+	m.OnClientPacket(ctx, w, pose)
+	if got := placedCells(ctx, pose); len(got) != 0 {
+		t.Fatalf("placed at %v before the server knows how the player stands", got)
+	}
+	place = authInput(w.Self.Pos, tick+1, flags...)
+	m.OnClientPacket(ctx, w, place)
+	if pose.Yaw != place.Yaw || pose.Pitch != place.Pitch || pose.InputData.Load(packet.InputFlagSneaking) != place.InputData.Load(packet.InputFlagSneaking) {
+		t.Fatalf("the two inputs differ: yaw %v then %v, sneaking %v then %v", pose.Yaw, place.Yaw,
+			pose.InputData.Load(packet.InputFlagSneaking), place.InputData.Load(packet.InputFlagSneaking))
+	}
+	return pose, place
+}
+
 // echoInventory plays the server's answer to the builder's unanswered uses: BDS re-sends the whole
 // inventory with the used stack lowered by each use it handled.
 func echoInventory(ctx Ctx, w *World, m *AutoBuilder) {
@@ -192,8 +210,7 @@ func TestAutoBuilderAimedBlocksRideTheInput(t *testing.T) {
 	}
 	m.rebuildBlueprint()
 	w.Inventory[0] = item(13, 64)
-	in := authInput(w.Self.Pos, 1)
-	m.OnClientPacket(ctx, w, in)
+	_, in := poseThenPlace(t, ctx, w, m, 1)
 	if _, onInput := in.ItemInteractionData.Value(); !onInput || len(sentUses(ctx)) != 0 {
 		t.Fatalf("stairs need this tick's aim, so they must ride the input alone: input %v, standalone %d", onInput, len(sentUses(ctx)))
 	}

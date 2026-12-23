@@ -130,12 +130,12 @@ func TestAreaMineDownCommandShiftsDeeperAndStarts(t *testing.T) {
 
 func TestAreaMineFallingGravelAndNonPickToolPreservesPickaxe(t *testing.T) {
 	blocks := map[protocol.BlockPos]string{
-		{1, 64, 0}: "minecraft:stone",
-		{1, 65, 0}: "minecraft:gravel", // falling block directly overhead
-		{2, 64, 0}: "minecraft:lava",   // adjacent lava (plugged when areaPlugFluids=true + filler present)
-		{1, 63, 0}: "minecraft:stone",
-		{0, 64, 0}: "minecraft:air",
-		{1, 64, 1}: "minecraft:stone",
+		{1, 64, 0}:  "minecraft:stone",
+		{1, 65, 0}:  "minecraft:gravel", // falling block directly overhead
+		{2, 64, 0}:  "minecraft:lava",   // adjacent lava (plugged when areaPlugFluids=true + filler present)
+		{1, 63, 0}:  "minecraft:stone",
+		{0, 64, 0}:  "minecraft:air",
+		{1, 64, 1}:  "minecraft:stone",
 		{1, 64, -1}: "minecraft:stone",
 	}
 	w := areaFillTestWorld(mgl32.Vec3{0.5, 64 + EyeHeight, 0.5}, blocks)
@@ -280,5 +280,93 @@ func TestAreaMineUrgentFluidWalkGoalTargetsDistantWaterSource(t *testing.T) {
 	goals := m.areaUrgentFluidWalkGoals(w, miner.Pos{X: 0, Y: 64, Z: 0})
 	if len(goals) != 1 || goals[0] != (miner.Pos{X: 7, Y: 64, Z: 0}) {
 		t.Fatalf("areaUrgentFluidWalkGoals = %v, want [(7,64,0)]", goals)
+	}
+}
+
+// Out of stone, Area Mine used to floor caves with whatever full block was held or stocked.
+func TestAreaMineNeverUsesValuablesOrStorageAsFloor(t *testing.T) {
+	w := areaFillTestWorld(mgl32.Vec3{0.5, 64 + EyeHeight, 0.5}, map[protocol.BlockPos]string{})
+	for i := range w.Inventory {
+		w.Inventory[i] = protocol.ItemInstance{}
+	}
+	give := func(slot int, id int32, name string, count uint16) {
+		w.ItemNames[id] = "minecraft:" + name
+		w.Inventory[slot] = boreBlockItem(id, count)
+	}
+	give(0, 901, "diamond_block", 64)
+	give(1, 902, "white_shulker_box", 1)
+	give(2, 903, "crafting_table", 5)
+	give(9, 904, "chest", 20)
+	give(10, 905, "oak_planks", 64)
+	m := NewDiamondMiner()
+	m.area.active = true
+	if areaHasAnyFiller(w, nil) {
+		t.Fatalf("filler found: hotbar %d, inventory %d", areaFillerSlot(w, nil), areaMainFillerSlot(w))
+	}
+	if src, ok := m.areaNeedsFillerRestock(w); ok {
+		t.Fatalf("restocks slot %d", src)
+	}
+
+	give(4, 906, "cobblestone", 3)
+	give(5, 907, "end_stone", 40)
+	give(11, 908, "dirt", 12)
+	if got := areaFillerSlot(w, nil); got != 5 {
+		t.Fatalf("hotbar filler = %d, want the biggest stack (5)", got)
+	}
+	w.Self.HeldSlot = 4
+	if got := areaFillerSlot(w, nil); got != 4 {
+		t.Fatalf("hotbar filler = %d, want the held stack (4)", got)
+	}
+	if got := areaMainFillerSlot(w); got != 11 {
+		t.Fatalf("inventory filler = %d, want 11", got)
+	}
+}
+
+// Standing over an empty room, Area Mine used to floor a 7×7 patch and then dig it all up again.
+func TestAreaMineLaysOnlyTheFloorItNeeds(t *testing.T) {
+	blocks := map[protocol.BlockPos]string{}
+	for x := int32(-6); x <= 6; x++ {
+		for z := int32(-6); z <= 6; z++ {
+			blocks[protocol.BlockPos{x, 69, z}] = "minecraft:air"
+		}
+	}
+	blocks[protocol.BlockPos{0, 69, 0}] = "minecraft:stone"
+	w := areaFillTestWorld(mgl32.Vec3{0.5, 70 + EyeHeight, 0.5}, blocks)
+	m := NewDiamondMiner()
+	m.area.setCorners(miner.Pos{X: -6, Y: 60, Z: -6}, miner.Pos{X: 6, Y: 72, Z: 6}, packet.DimensionOverworld)
+	m.area.active = true
+	m.area.fill.reset()
+	feet := miner.Pos{Y: 70}
+
+	span := func() (n int, far int32) {
+		got := m.areaCollectPlacements(w, w.Self.Pos, feet)
+		for _, c := range got {
+			far = max(far, absInt32(c.pos[0]), absInt32(c.pos[2]))
+		}
+		return len(got), far
+	}
+	if n, _ := span(); n != 0 {
+		t.Fatalf("lays %d blocks inside the box, which it would only have to dig out again", n)
+	}
+	m.consecutiveFailures = 1 // no way across: bridge further
+	if n, far := span(); far != 3 || n < 24 {
+		t.Fatalf("after a failed route it lays %d blocks up to %d away, want 3", n, far)
+	}
+	hole := miner.Pos{X: 1, Y: 69} // the way down goes through here
+	m.plan = miner.Plan{Steps: []miner.Step{{Feet: hole, Kind: miner.Down, Dir: miner.Pos{X: 1}}}}
+	m.planKind = minerPlanOre
+	for _, c := range m.areaCollectPlacements(w, w.Self.Pos, feet) {
+		if c.pos == (protocol.BlockPos{hole.X, hole.Y, hole.Z}) {
+			t.Fatal("fills the cell the route goes through")
+		}
+	}
+	m.plan, m.planKind, m.consecutiveFailures = miner.Plan{}, minerPlanNone, 0
+	m.area.min.Y = 70 // the floor under the box stays, so all of it in reach is laid
+	if n, far := span(); far != 4 || n < 24 {
+		t.Fatalf("lays %d blocks up to %d away under the box, want all in reach", n, far)
+	}
+	m.areaFillFloor.Value = false
+	if got := m.areaCollectPlacements(w, w.Self.Pos, feet); len(got) != 0 {
+		t.Fatalf("Area Fill Floor is off, but it lays %d blocks", len(got))
 	}
 }

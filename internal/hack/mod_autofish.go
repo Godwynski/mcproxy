@@ -53,8 +53,7 @@ func (m *AutoFish) useRod(ctx Ctx, w *World) error {
 	})
 }
 
-// OnServerPacket reels in on the bite event. Uncertain: the exact bite event on 1.26 is assumed
-// to be ActorEventFishhookHookTime (the fish is hooked); verify live.
+// OnServerPacket reels in on the bite event of your own hook (checked live on BDS 1.26.70).
 func (m *AutoFish) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
 	p, ok := pk.(*packet.ActorEvent)
 	if !ok || p.EventType != packet.ActorEventFishhookHookTime || m.wait >= 0 || w.Self.Dead || !m.holdingRod(w) {
@@ -63,6 +62,9 @@ func (m *AutoFish) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (packet.P
 	hook := w.Entities[p.EntityRuntimeID]
 	if hook == nil || strings.TrimPrefix(hook.Type, "minecraft:") != "fishing_hook" {
 		return pk, false
+	}
+	if hook.Owner != 0 && hook.Owner != w.Self.UniqueID {
+		return pk, false // someone fishing next to you
 	}
 	if hook.Pos.Sub(w.Self.Pos).Len() > autofishHookRange {
 		return pk, false

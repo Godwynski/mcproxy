@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/pion/ice/v4"
@@ -49,7 +50,7 @@ func TestNetherNetFrontend(t *testing.T) {
 	server := within(t, conns, "client joining the upstream server")
 	for _, state := range []string{"ON", "OFF"} {
 		chat(t, c, ".xray")
-		if msg := next[*packet.Text](t, c).Message; !strings.HasSuffix(msg, state) {
+		if msg := next[*packet.Text](t, c).Message; !strings.Contains(msg, state) {
 			t.Fatalf("expected %s, got %q", state, msg)
 		}
 	}
@@ -75,6 +76,24 @@ func TestNetherNetFrontend(t *testing.T) {
 		t.Fatalf("signaling port still open after shutdown: %v", err)
 	}
 	tcp.Close()
+}
+
+// A first join waits while you read "Trust this server?" in the game, and closing the proxy must not wait for it.
+func TestJoinWaitsForTheTrustPrompt(t *testing.T) {
+	parent, stop := context.WithCancel(t.Context())
+	ctx, cancel := joinContext(parent, nil)
+	defer cancel()
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		t.Fatal("a join that never finishes would be kept for good")
+	}
+	if left := time.Until(deadline); left < time.Minute {
+		t.Fatalf("only %v to answer the prompt", left)
+	}
+	stop()
+	if ctx.Err() == nil {
+		t.Fatal("closing the listener left the join waiting")
+	}
 }
 
 func TestNetherNetFrontendRejectsPublicAndBusyAddresses(t *testing.T) {

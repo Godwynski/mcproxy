@@ -167,7 +167,7 @@ func TestAutoTunnelStraightNetherLengthAndTopDown(t *testing.T) {
 
 	broken, _, finalPos := driveTunnel(m, w, blocks, 1, 200)
 	if at.Enabled() || at.state != tunnelStateHalted {
-		t.Fatalf("expected AutoTunnel to stop cleanly after 5 blocks; enabled=%v state=%v note=%q",
+		t.Fatalf("expected Tunnel to stop cleanly after 5 blocks; enabled=%v state=%v note=%q",
 			at.Enabled(), at.state, at.statusNote)
 	}
 	if at.advanced != 5 {
@@ -188,6 +188,27 @@ func TestAutoTunnelStraightNetherLengthAndTopDown(t *testing.T) {
 	}
 	if headIdx < 0 || feetIdx < 0 || headIdx >= feetIdx {
 		t.Fatalf("expected head (1,65,0) before feet (1,64,0); broken=%v", broken)
+	}
+}
+
+func TestAutoTunnelStraightStartsOnASlab(t *testing.T) {
+	w, blocks := netherTunnelWorld(-2, 12, 60, 70, -3, 3)
+	blocks[protocol.BlockPos{0, 63, 0}] = "minecraft:polished_blackstone_brick_slab"
+	blocks[protocol.BlockPos{3, 63, 0}] = "minecraft:polished_blackstone_brick_slab"
+	w.Self.Pos[1] -= 0.5
+	ctx, at := &fakeCtx{}, NewAutoTunnel()
+	m := NewManager(ctx, w, "", []Module{at})
+	if handled, err := m.Command(".autotunnel start east 6"); !handled || err != nil || !at.Enabled() {
+		t.Fatalf("start: %v %v %v", handled, err, ctx.said)
+	}
+	broken, _, pos := driveTunnel(m, w, blocks, 1, 900)
+	if len(broken) != 12 || pos[0] < 6 {
+		t.Fatalf("broke %v, ended at %v, said=%v", broken, pos, ctx.said)
+	}
+	for _, b := range broken {
+		if b[1] != 64 && b[1] != 65 {
+			t.Fatalf("dug %v, want the tunnel at the height of the slab's top cell", b)
+		}
 	}
 }
 
@@ -232,8 +253,8 @@ func TestAutoTunnelStopsOrDetoursAroundLavaAndNeverBreaksTouchingLava(t *testing
 		if at.Enabled() {
 			t.Fatalf("expected completion of 6-block tunnel after detour, still enabled (%s)", at.statusLine(w))
 		}
-		if at.lavaAvoided < 1 {
-			t.Fatalf("expected lavaAvoided >= 1, got %d", at.lavaAvoided)
+		if at.detours < 1 {
+			t.Fatalf("expected detours >= 1, got %d", at.detours)
 		}
 		if at.advanced < 6 {
 			t.Fatalf("expected advanced >= 6, got %d (note=%q)", at.advanced, at.statusNote)
@@ -313,7 +334,7 @@ func TestAutoTunnelBridgesSafeGapAndRejectsUnbridgeableGap(t *testing.T) {
 			}
 		}
 		if !foundBridge {
-			t.Fatalf("expected AutoTunnel to bridge gap at (2,63,0); placed=%v status=%q", placed, at.statusLine(w))
+			t.Fatalf("expected Tunnel to bridge gap at (2,63,0); placed=%v status=%q", placed, at.statusLine(w))
 		}
 		if at.advanced < 4 || at.Enabled() {
 			t.Fatalf("expected tunnel to finish 4 blocks across bridged gap; enabled=%v adv=%d note=%q",
@@ -424,7 +445,7 @@ func TestAutoTunnelEmergencyRetreatSealVitalsAndDebris(t *testing.T) {
 		}
 		foundMsg := false
 		for _, s := range ctx.said {
-			if strings.Contains(s, "Ancient Debris") && strings.Contains(s, "1, 64, 1") {
+			if strings.Contains(s, "Ancient Debris") && strings.Contains(s, "1 64 1") {
 				foundMsg = true
 			}
 		}
@@ -460,17 +481,17 @@ func TestAutoTunnelMutualExclusionAndLiveState(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := m.LiveState()
-	if st.Tunnel == "" || !strings.Contains(st.Tunnel, "tunneling") {
-		t.Fatalf("LiveState.Tunnel = %q, want tunneling status", st.Tunnel)
+	if want := "Tunneling east · 0 of 10 blocks · 0 dug"; st.Tunnel != want {
+		t.Fatalf("LiveState.Tunnel = %q, want %q", st.Tunnel, want)
 	}
 	if !w.Self.AutoTunnelActive() {
-		t.Fatal("expected w.Self.AutoTunnelActive() == true")
+		t.Fatal("expected w.Self.TunnelActive() == true")
 	}
 
 	// PacketMove refuses .goto while AutoTunnel is active.
 	_, _ = m.Command(".goto 2 64 0")
 	if pm.Enabled() {
-		t.Fatal("PacketMove should not start while AutoTunnel is active")
+		t.Fatal("Move should not start while Tunnel is active")
 	}
 
 	// Disabling cleanly releases AutoTunnel claim and updates LiveState.
@@ -478,7 +499,7 @@ func TestAutoTunnelMutualExclusionAndLiveState(t *testing.T) {
 		t.Fatal(err)
 	}
 	if w.Self.AutoTunnelActive() {
-		t.Fatal("expected w.Self.AutoTunnelActive() == false after disable")
+		t.Fatal("expected w.Self.TunnelActive() == false after disable")
 	}
 	if st2 := m.LiveState(); st2.Tunnel != "" {
 		t.Fatalf("LiveState.Tunnel after disable = %q, want empty", st2.Tunnel)
@@ -486,8 +507,8 @@ func TestAutoTunnelMutualExclusionAndLiveState(t *testing.T) {
 
 	// AutoTunnel refuses to enable while DiamondMiner is active.
 	_ = m.SetEnabled("diamondminer", true)
-	if err := at.OnEnable(ctx, w); err == nil || !strings.Contains(err.Error(), "DiamondMiner") {
-		t.Fatalf("expected DiamondMiner conflict error, got %v", err)
+	if err := at.OnEnable(ctx, w); err == nil || !strings.Contains(err.Error(), "Diamond Miner") {
+		t.Fatalf("expected Diamond Miner conflict error, got %v", err)
 	}
 }
 
@@ -499,11 +520,11 @@ func TestAutoTunnelNetherBlockHardnessKnown(t *testing.T) {
 		"minecraft:crimson_nylium",
 		"minecraft:warped_nylium",
 		"minecraft:polished_blackstone",
-		"minecraft:nether_bricks",
-		"minecraft:nether_quartz_ore",
+		"minecraft:nether_brick",
+		"minecraft:quartz_ore",
 		"minecraft:glowstone",
 		"minecraft:bone_block",
-		"minecraft:magma_block",
+		"minecraft:magma",
 	} {
 		ticks, ok := breakTicksFor(w, b, pick)
 		if !ok || ticks < 1 {
@@ -617,8 +638,8 @@ func TestAutoTunnel3x3CommandsAndBlockSelection(t *testing.T) {
 		t.Fatalf("dir = %v, want {1, 0, -1}", at.dir)
 	}
 	st := at.statusLine(w)
-	if !strings.Contains(st, "mode=3x3") || !strings.Contains(st, "walk=manual") || !strings.Contains(st, "pace=sprint_jump") || !strings.Contains(st, "slope=up") {
-		t.Fatalf("statusLine = %q, expected mode=3x3, walk=manual, pace=sprint_jump, slope=up", st)
+	if want := "3×3 tunnel northeast · 0 of 40 blocks · 0 dug"; st != want {
+		t.Fatalf("statusLine = %q, want %q", st, want)
 	}
 	_ = m.SetEnabled("autotunnel", false)
 

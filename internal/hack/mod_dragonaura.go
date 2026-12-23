@@ -2,7 +2,7 @@ package hack
 
 import "github.com/go-gl/mathgl/mgl32"
 
-// The ender dragon is far bigger than the default 0.6x1.8 box DistanceToBox assumes.
+// The ender dragon is far bigger than the one box DistanceToBox measures to.
 // shortcut: one static box around its position, not per-part hitboxes; tune these if live hits miss.
 const (
 	dragonHalfWidth = 4

@@ -31,7 +31,7 @@
   function openMini(x, z) {
     if (!lastMeta?.target_id) { toast("Wait for the map to load before adding a waypoint.", { error: true }); return; }
     const p = lastMeta.player;
-    miniSpot = { target_id: lastMeta.target_id, x: Math.floor(x), y: p?.has_position ? Math.floor(p.y) : 64, z: Math.floor(z), dimension: playerDim() };
+    miniSpot = { target_id: lastMeta.target_id, x: Math.floor(x), y: p?.has_position ? standY(p.y) : 64, z: Math.floor(z), dimension: playerDim() };
     byId("mini-wp-coords").textContent = `${miniSpot.x}, ${miniSpot.y}, ${miniSpot.z}`;
     miniName.value = "";
     miniPop.hidden = false;
@@ -119,11 +119,14 @@
     places.render();
     drawScene(fullSurface);
   }
+  // Where you last were in this world, so the map does not open on an unexplored corner between games.
+  const spotKey = (meta) => "map.last." + (meta?.target_id || "");
+  const lastSpot = (meta) => store.get(spotKey(meta), null);
   function pickDim(dim) {
     peekDim = dim === playerDim() ? null : dim;
     homeAfter = false;
     fullSurface.followPlayer = false;
-    fullSurface.center = peekCenter(lastMeta, dim);
+    fullSurface.center = peekCenter(lastMeta, dim, lastSpot(lastMeta));
     dimShown();
     fetchTile(fullSurface);
   }
@@ -133,7 +136,7 @@
     homeAfter = false;
     fullSurface.followPlayer = true;
     const p = lastMeta?.player;
-    fullSurface.center = p?.has_position ? { x: p.x, z: p.z } : peekCenter(lastMeta, playerDim());
+    fullSurface.center = p?.has_position ? { x: p.x, z: p.z } : peekCenter(lastMeta, playerDim(), lastSpot(lastMeta));
     if (away) dimShown(); else drawScene(fullSurface);
     fetchTile(fullSurface);
   }
@@ -142,7 +145,7 @@
   const toScreen = (s, wx, wz) => worldToScreen(wx, wz, s.center, s.scale, s.size);
   const toWorld = (s, px, py) => screenToWorld(px, py, s.center, s.scale, s.size);
 
-  const TOOLS = { w: 46, h: 112 }; // the zoom buttons, in the top right corner
+  const TOOLS = matchMedia("(pointer: coarse)").matches ? { w: 60, h: 150 } : { w: 46, h: 112 }; // the zoom buttons, in the top right corner
   function spreadAlongEdge(size, list, rawCoord, min = 22, step = 24) {
     const max = size - 22;
     let coord = Math.max(min, Math.min(max, rawCoord));
@@ -498,11 +501,10 @@
     if (!lastMeta?.target_id) return;
     const key = "chunkbase-link:" + lastMeta.target_id;
     try {
-      const saved = localStorage.getItem(key) || "";
-      const settings = parseChunkbaseLink(saved);
+      const settings = worldSeedMap(localStorage, lastMeta);
       if (trigger === cbOpen && settings) { closeChunkbase(); launchChunkbase(settings); return; }
       cbSetup = { key, target: lastMeta.target_id, trigger };
-      cbInput.value = saved;
+      cbInput.value = localStorage.getItem(key) || "";
       cbError.textContent = "";
       cbForm.hidden = false;
       cbInput.focus();
@@ -536,7 +538,7 @@
   function renderReadout() {
     const p = lastMeta.player;
     const portal = p?.has_position ? portalSide(p.x, p.z, playerDim()) : null;
-    byId("map-coords").textContent = p?.has_position ? `You are at ${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)}` : "Not in game";
+    byId("map-coords").textContent = p?.has_position ? `You are at ${Math.floor(p.x)}, ${standY(p.y)}, ${Math.floor(p.z)}` : "Not in game";
     byId("map-portal").textContent = portal ? `${portal.x}, ${portal.z} in the ${dimensionBadge(portal.dimension).label}` : "";
     cbOpen.disabled = cbLink.disabled = !lastMeta.target_id;
     byId("mini-wp-here").disabled = !lastMeta.target_id;
@@ -557,7 +559,7 @@
         closeMini();
         places.closeAll();
         endCities.close({ quiet: true });
-        for (const s of surfaces) { s.followPlayer = true; s.center = peekCenter(meta, s.dim()); }
+        for (const s of surfaces) { s.followPlayer = true; s.center = peekCenter(meta, s.dim(), lastSpot(meta)); }
       } else if (playerDim() !== wasIn) {
         // You went through a portal: the map comes along, unless you are naming a spot back there.
         closeMini();
@@ -565,6 +567,7 @@
         if (peekDim === null) fullSurface.followPlayer = true;
       }
       if (viewDim() !== wasShown) places.dimChanged(viewDim());
+      if (meta.player?.has_position) store.set(spotKey(meta), { x: meta.player.x, z: meta.player.z, dimension: meta.player.dimension ?? 0 });
       trail = sampleBreadcrumbs(trail, meta);
       for (const s of surfaces) {
         if (meta.player?.has_position && s.followPlayer && s.dim() === playerDim()) s.center = { x: meta.player.x, z: meta.player.z };

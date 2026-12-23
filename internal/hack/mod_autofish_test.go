@@ -119,3 +119,21 @@ func TestAutoFishCancelsRecastWhenRodSwapped(t *testing.T) {
 		t.Fatalf("expected reel after cancel")
 	}
 }
+
+func TestAutoFishLeavesOtherPlayersHooksAlone(t *testing.T) {
+	m, w, ctx := fishSetup(t)
+	cast := func(rt uint64, owner int64) {
+		w.ObserveServer(&packet.AddActor{EntityRuntimeID: rt, EntityUniqueID: int64(rt), EntityType: "minecraft:fishing_hook",
+			Position: mgl32.Vec3{3, 64, 3}, EntityMetadata: protocol.EntityMetadata{protocol.EntityDataKeyOwner: owner}})
+	}
+	cast(60, -777)
+	m.OnServerPacket(ctx, w, bite(60, packet.ActorEventFishhookHookTime))
+	if len(ctx.toServer) != 0 {
+		t.Fatal("reeled in on a friend's bite")
+	}
+	cast(61, w.Self.UniqueID)
+	m.OnServerPacket(ctx, w, bite(61, packet.ActorEventFishhookHookTime))
+	if len(ctx.toServer) != 1 {
+		t.Fatalf("own bite: %d packets, want 1", len(ctx.toServer))
+	}
+}

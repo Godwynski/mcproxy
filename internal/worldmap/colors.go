@@ -85,6 +85,54 @@ var exactBlockColors = map[string]color.NRGBA{
 	"sponge":                {R: 196, G: 192, B: 74, A: 255},
 }
 
+type namedColor struct {
+	name string
+	c    color.NRGBA
+}
+
+// woodColors are planks colours; the longer names come first because "oak" also ends "dark_oak".
+var woodColors = []namedColor{
+	{"dark_oak", color.NRGBA{R: 67, G: 43, B: 20, A: 255}}, {"pale_oak", color.NRGBA{R: 228, G: 218, B: 216, A: 255}},
+	{"oak", color.NRGBA{R: 162, G: 130, B: 78, A: 255}}, {"spruce", color.NRGBA{R: 115, G: 85, B: 49, A: 255}},
+	{"birch", color.NRGBA{R: 192, G: 175, B: 121, A: 255}}, {"jungle", color.NRGBA{R: 160, G: 115, B: 81, A: 255}},
+	{"acacia", color.NRGBA{R: 168, G: 90, B: 50, A: 255}}, {"mangrove", color.NRGBA{R: 118, G: 54, B: 49, A: 255}},
+	{"cherry", color.NRGBA{R: 226, G: 179, B: 173, A: 255}}, {"bamboo", color.NRGBA{R: 194, G: 173, B: 81, A: 255}},
+	{"crimson", color.NRGBA{R: 101, G: 49, B: 71, A: 255}}, {"warped", color.NRGBA{R: 43, G: 105, B: 99, A: 255}},
+}
+
+// dyeColors are wool colours.
+var dyeColors = []namedColor{
+	{"white", color.NRGBA{R: 234, G: 236, B: 237, A: 255}}, {"light_gray", color.NRGBA{R: 142, G: 142, B: 135, A: 255}},
+	{"gray", color.NRGBA{R: 63, G: 68, B: 72, A: 255}}, {"black", color.NRGBA{R: 21, G: 21, B: 26, A: 255}},
+	{"brown", color.NRGBA{R: 114, G: 72, B: 41, A: 255}}, {"red", color.NRGBA{R: 161, G: 39, B: 35, A: 255}},
+	{"orange", color.NRGBA{R: 241, G: 118, B: 20, A: 255}}, {"yellow", color.NRGBA{R: 249, G: 198, B: 40, A: 255}},
+	{"lime", color.NRGBA{R: 112, G: 185, B: 26, A: 255}}, {"green", color.NRGBA{R: 85, G: 110, B: 28, A: 255}},
+	{"cyan", color.NRGBA{R: 21, G: 138, B: 145, A: 255}}, {"light_blue", color.NRGBA{R: 58, G: 175, B: 217, A: 255}},
+	{"blue", color.NRGBA{R: 53, G: 57, B: 157, A: 255}}, {"purple", color.NRGBA{R: 122, G: 42, B: 173, A: 255}},
+	{"magenta", color.NRGBA{R: 190, G: 69, B: 180, A: 255}}, {"pink", color.NRGBA{R: 238, G: 141, B: 172, A: 255}},
+}
+
+// madeOf finds the colour of the material a shaped block is cut from: stone_brick_stairs is stone_bricks.
+func madeOf(short string) (color.NRGBA, bool) {
+	for _, shape := range []string{"_double_slab", "_slab", "_stairs", "_wall"} {
+		if base, ok := strings.CutSuffix(short, shape); ok {
+			for _, name := range []string{base, base + "s", base + "_block"} {
+				if c, ok := exactBlockColors[name]; ok {
+					return c, true
+				}
+			}
+		}
+	}
+	for _, set := range [][]namedColor{woodColors, dyeColors} {
+		for _, n := range set {
+			if strings.HasPrefix(short, n.name+"_") {
+				return n.c, true
+			}
+		}
+	}
+	return color.NRGBA{}, false
+}
+
 // IsAirName reports whether a block name represents air.
 func IsAirName(name string) bool {
 	short := strings.TrimPrefix(name, "minecraft:")
@@ -100,6 +148,11 @@ func BlockColor(name string) color.NRGBA {
 	switch {
 	case strings.Contains(short, "leaves"):
 		return color.NRGBA{R: 59, G: 122, B: 44, A: 255}
+	}
+	if c, ok := madeOf(strings.TrimPrefix(short, "stripped_")); ok {
+		return c
+	}
+	switch {
 	case strings.Contains(short, "log") || strings.Contains(short, "wood") || strings.Contains(short, "planks"):
 		return color.NRGBA{R: 156, G: 122, B: 76, A: 255}
 	case strings.Contains(short, "water"):
@@ -114,6 +167,20 @@ func BlockColor(name string) color.NRGBA {
 		return color.NRGBA{R: 235, G: 240, B: 245, A: 255}
 	case strings.Contains(short, "ice"):
 		return color.NRGBA{R: 143, G: 196, B: 240, A: 255}
+	case strings.Contains(short, "glass"):
+		return color.NRGBA{R: 191, G: 220, B: 227, A: 255}
+	case strings.Contains(short, "deepslate"):
+		return exactBlockColors["deepslate"]
+	case strings.Contains(short, "blackstone"):
+		return exactBlockColors["blackstone"]
+	case strings.HasPrefix(short, "brick"):
+		return color.NRGBA{R: 150, G: 97, B: 83, A: 255}
+	case strings.Contains(short, "copper"):
+		return exactBlockColors["copper_ore"]
+	case strings.Contains(short, "bookshelf") || strings.Contains(short, "crafting_table") || strings.HasPrefix(short, "wooden_"):
+		return color.NRGBA{R: 162, G: 130, B: 78, A: 255}
+	case strings.Contains(short, "torch") || strings.Contains(short, "lantern") || short == "glowstone":
+		return color.NRGBA{R: 249, G: 212, B: 120, A: 255}
 	case strings.Contains(short, "wheat") || strings.Contains(short, "carrots") || strings.Contains(short, "potatoes") || strings.Contains(short, "beetroot"):
 		return color.NRGBA{R: 150, G: 175, B: 56, A: 255}
 	default:

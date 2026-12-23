@@ -34,12 +34,12 @@ func newSocialWithClock(now func() time.Time) *Social {
 	if now == nil {
 		now = time.Now
 	}
-	b := NewBase("social", "Social", CatOther, "Alerts on Realm joins, leaves, and render-range players; provides .players and .seen.")
+	b := NewBase("social", "Social", CatOther, "Tells you when players join, leave or come near enough to see. .players lists who is online, .seen <player> when someone was last on.")
 	return &Social{
 		Base:        b,
 		alertJoins:  b.Bool("alert_joins", "Alert joins", true),
 		alertLeaves: b.Bool("alert_leaves", "Alert leaves", true),
-		alertRange:  b.Bool("alert_range", "Alert render range", false),
+		alertRange:  b.Bool("alert_range", "Alert when in sight", false),
 		sound:       b.Bool("sound", "Sound", true),
 		tracker:     social.NewPlayerTracker("", now),
 		now:         now,
@@ -106,13 +106,13 @@ func (m *Social) processServerPacket(ctx Ctx, w *World, pk packet.Packet, alerts
 		alerted := false
 		if m.alertJoins.Value {
 			for _, rec := range joined {
-				m.sayAlert(ctx, rec.Name, "joined the Realm", true)
+				m.sayAlert(ctx, rec.Name, "joined", true)
 				alerted = true
 			}
 		}
 		if m.alertLeaves.Value {
 			for _, rec := range left {
-				m.sayAlert(ctx, rec.Name, "left the Realm", false)
+				m.sayAlert(ctx, rec.Name, "left", false)
 				alerted = true
 			}
 		}
@@ -122,7 +122,7 @@ func (m *Social) processServerPacket(ctx Ctx, w *World, pk packet.Packet, alerts
 
 	case *packet.AddPlayer:
 		if m.tracker.EnterRange(p.AbilityData.EntityUniqueID, p.Username, w.Self.Name) && alerts && ctx != nil && m.alertRange.Value {
-			m.sayAlert(ctx, p.Username, "entered render range", true)
+			m.sayAlert(ctx, p.Username, "is near enough to see", true)
 			if m.sound.Value {
 				m.playSound(ctx, w)
 			}
@@ -130,7 +130,7 @@ func (m *Social) processServerPacket(ctx Ctx, w *World, pk packet.Packet, alerts
 
 	case *packet.RemoveActor:
 		if name, ok := m.tracker.LeaveRange(p.EntityUniqueID); ok && alerts && ctx != nil && m.alertRange.Value {
-			m.sayAlert(ctx, name, "left render range", false)
+			m.sayAlert(ctx, name, "is out of sight", false)
 			if m.sound.Value {
 				m.playSound(ctx, w)
 			}
@@ -192,7 +192,7 @@ func (m *Social) HandleCommand(ctx Ctx, _ *World, cmd string, args []string) err
 		query := strings.Join(args, " ")
 		rec, ok := m.tracker.Seen(query, IsFriend)
 		if !ok {
-			return ctx.Say(fmt.Sprintf("No record for %q.", query))
+			return ctx.Say(fmt.Sprintf("%q has not been seen.", query))
 		}
 		tag := ""
 		if rec.Friend {
@@ -203,13 +203,13 @@ func (m *Social) HandleCommand(ctx Ctx, _ *World, cmd string, args []string) err
 			if since.IsZero() {
 				since = rec.LastSeen
 			}
-			return ctx.Say(fmt.Sprintf("%s%s is §aonline§r (since %s).", rec.Name, tag, since.UTC().Format("15:04:05 UTC")))
+			return ctx.Say(fmt.Sprintf("%s%s is §aonline§r (since %s).", rec.Name, tag, since.Local().Format("15:04")))
 		}
 		age := m.now().UTC().Sub(rec.LastSeen.UTC()).Truncate(time.Second)
 		if age < 0 {
 			age = 0
 		}
-		return ctx.Say(fmt.Sprintf("%s%s last seen %s (%s ago).", rec.Name, tag, rec.LastSeen.UTC().Format("2006-01-02 15:04:05 UTC"), age))
+		return ctx.Say(fmt.Sprintf("%s%s was last seen %s ago (%s).", rec.Name, tag, age, rec.LastSeen.Local().Format("Jan 2, 15:04")))
 	}
 	return nil
 }

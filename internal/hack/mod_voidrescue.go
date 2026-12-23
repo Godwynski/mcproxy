@@ -342,7 +342,7 @@ func (m *VoidRescue) OnTick(ctx Ctx, w *World) error {
 		feet := m.feetY(w)
 		switch {
 		case feet >= float32(m.safeY.Value):
-			_ = ctx.Say(fmt.Sprintf("VoidRescue: safe at Y=%d (%d rocket(s) used). You're gliding: steer to land.", int(feet), m.fired))
+			_ = ctx.Say(fmt.Sprintf("VoidRescue: safe at Y=%d (%s used). You're gliding: steer to land.", int(feet), Count(m.fired, "rocket")))
 			m.finish(w)
 			return nil
 		case w.Self.OnGround && m.stateTicks > 5:

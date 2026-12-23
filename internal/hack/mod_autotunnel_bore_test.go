@@ -98,7 +98,7 @@ func runBoreAutoSim(t *testing.T, w *World, blocks map[protocol.BlockPos]string,
 	}
 
 	body := restingBody(w.Self.Pos, true)
-	solid := worldSolid(w)
+	solid := worldTops(w)
 	var res boreSimResult
 
 	if opts.maxTicks <= 0 {
@@ -467,8 +467,12 @@ func TestAutoTunnelBoreCardinalSolidDiggingAndTopDown(t *testing.T) {
 		if !ok || len(acts) == 0 || acts[0].Action != protocol.PlayerActionAbortBreak {
 			t.Fatalf("expected PlayerActionAbortBreak on tick 2, got %+v", acts)
 		}
-		if eng.statusSummary() == "" {
-			t.Fatalf("expected non-empty statusSummary")
+		if got := eng.statusSummary(); got != "" {
+			t.Fatalf("a straight bore has no parts to report, got %q", got)
+		}
+		eng.hasTarget, eng.legs, eng.legIdx = true, make([]boreLeg, 3), 1
+		if got := eng.statusSummary(); got != "part 2 of 3" {
+			t.Fatalf("statusSummary = %q, want part 2 of 3", got)
 		}
 	})
 }
@@ -681,11 +685,11 @@ func TestAutoTunnelBoreFloorOnlyAndBlockedWall(t *testing.T) {
 
 	t.Run("halts_on_solid_wall_when_dig_interior_false", func(t *testing.T) {
 		blocks := map[protocol.BlockPos]string{
-			{0, 63, 0}: "minecraft:netherrack",
-			{1, 63, 0}: "minecraft:netherrack",
+			{0, 63, 0}:  "minecraft:netherrack",
+			{1, 63, 0}:  "minecraft:netherrack",
 			{1, 63, -1}: "minecraft:netherrack",
-			{1, 63, 1}: "minecraft:netherrack",
-			{2, 64, 0}: "minecraft:netherrack",
+			{1, 63, 1}:  "minecraft:netherrack",
+			{2, 64, 0}:  "minecraft:netherrack",
 		}
 		w := boreTestWorld(mgl32.Vec3{0.5, 64 + EyeHeight, 0.5}, -90, blocks)
 		cfg := boreConfig{
@@ -1663,7 +1667,7 @@ func TestAutoTunnelBoreDoesNotRemineRecentlyBrokenBlockWhileAwaitingUpdate(t *te
 	if len(acts3) != 1 || acts3[0].Action != protocol.PlayerActionStartBreak || acts3[0].BlockPos != (protocol.BlockPos{1, 64, 0}) {
 		t.Fatalf("tick 3: expected StartBreak at (1,64,0), got %+v", acts3)
 	}
-	_ = stepTick(4) // CrackBreak
+	_ = stepTick(4)   // CrackBreak
 	p5 := stepTick(5) // PredictDestroyBlock + StopBreak
 	acts5, _ := p5.BlockActions.Value()
 	if len(acts5) < 1 || acts5[0].Action != protocol.PlayerActionPredictDestroyBlock {
@@ -1681,6 +1685,36 @@ func TestAutoTunnelBoreDoesNotRemineRecentlyBrokenBlockWhileAwaitingUpdate(t *te
 	eng.onBlockUpdate(w, protocol.BlockPos{1, 64, 0}, mcstructure.HashBlockState("minecraft:air", nil))
 	if _, stillHeld := eng.recentlyBroken[miner.Pos{X: 1, Y: 64, Z: 0}]; stillHeld {
 		t.Fatalf("expected UpdateBlock(air) to clear recentlyBroken entry")
+	}
+}
+
+func TestAutoTunnelBoreCountsWhatTheServerBreaksFirst(t *testing.T) {
+	target := protocol.BlockPos{1, 64, 0}
+	blocks := map[protocol.BlockPos]string{{0, 63, 0}: "minecraft:netherrack", {1, 63, 0}: "minecraft:netherrack", target: "minecraft:netherrack"}
+	w := boreTestWorld(mgl32.Vec3{0.5, 64 + EyeHeight, 0.5}, -90, blocks)
+	cfg := boreConfig{Direction: "east", WalkMode: "auto", Length: 1, Width: 3, Height: 3, DigInterior: true, Lookahead: 1, PlacePerTick: 4, PickReserve: 10}
+	ctx := &fakeCtx{}
+	var eng boreEngine
+	eng.reset(w, miner.Pos{X: 0, Y: 64, Z: 0}, miner.Pos{X: 1, Z: 0}, -90)
+	var breaker blockBreaker
+	breakSlot, dug := -1, 0
+	var breakTool, breakBlockName string
+	step := func(tick uint64) {
+		w.Self.Tick = tick
+		eng.onTick(ctx, w, cfg)
+		eng.step(ctx, w, authInput(w.Self.Pos, tick), cfg, &breaker, &breakSlot, &breakTool, &breakBlockName, &dug, nil, -90, mgl32.Vec2{}, true)
+	}
+	tick := uint64(1)
+	for ; !breaker.active && tick < 20; tick++ {
+		step(tick)
+	}
+	if !breaker.active || breaker.pos != target || dug != 0 {
+		t.Fatalf("break did not start: %+v dug=%d", breaker, dug)
+	}
+	blocks[target] = "minecraft:air"
+	step(tick)
+	if breaker.active || dug != 1 {
+		t.Fatalf("breaking = %v, dug = %d; want false and 1", breaker.active, dug)
 	}
 }
 
@@ -1739,8 +1773,8 @@ func TestAutoTunnel3x3IgnoresDebrisStopByDefault(t *testing.T) {
 
 func TestAutoTunnel3x3NonPickFallbackPreservesPickaxe(t *testing.T) {
 	w := boreTestWorld(mgl32.Vec3{0.5, 64 + EyeHeight, 0.5}, -90, map[protocol.BlockPos]string{})
-	w.Inventory[0] = item(2, 1)            // minecraft:diamond_pickaxe
-	w.Inventory[1] = boreBlockItem(3, 64)  // minecraft:netherrack
+	w.Inventory[0] = item(2, 1)           // minecraft:diamond_pickaxe
+	w.Inventory[1] = boreBlockItem(3, 64) // minecraft:netherrack
 	for s := 2; s < 9; s++ {
 		w.Inventory[s] = protocol.ItemInstance{}
 	}
@@ -1968,7 +2002,7 @@ func TestAutoTunnel3x3RepeatedShellSendYieldsToDig(t *testing.T) {
 				sends++
 			}
 		}
-		if strings.Contains(eng.statusNote, "digging netherrack at (1,66,0)") || strings.Contains(eng.statusNote, "selecting tool for netherrack at (1,66,0)") {
+		if strings.Contains(eng.statusNote, "digging netherrack at 1 66 0") || strings.Contains(eng.statusNote, "selecting tool for netherrack at 1 66 0") {
 			dugStarted = true
 			break
 		}

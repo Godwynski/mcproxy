@@ -121,6 +121,15 @@ func (p *Proxy) AutoBuildStatus() AutoBuildView {
 	return view
 }
 
+// AutoBuildStorage lists the containers around the player that a build could take blocks from.
+func (p *Proxy) AutoBuildStorage() ([]mcstructure.Pos, error) {
+	_, s, err := p.builderSession()
+	if err != nil {
+		return nil, err
+	}
+	return s.hacks.BuilderStorageNear(), nil
+}
+
 func (p *Proxy) AutoBuildControl(input AutoBuildRequest) error {
 	target, s, err := p.builderSession()
 	if err != nil {

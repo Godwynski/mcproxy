@@ -227,7 +227,7 @@ func (b *AutoBuilder) tryCraft(ctx Ctx, w *World, p *packet.PlayerAuthInput) boo
 	}
 	face, reachable := b.interactionFace(w, p.Position, pos)
 	if !reachable {
-		return b.planMovement(w, p.Position, []mcstructure.Pos{pos}, true)
+		return b.planMovement(w, p.Position, []mcstructure.Pos{pos}, walkTouch)
 	}
 	if b.requestSupplyWindow(w, p, face, protocol.ContainerTypeWorkbench) {
 		b.activity = "Opening the designated crafting table"
@@ -311,6 +311,11 @@ func builderCombinedSlot(slot int, stack protocol.ItemInstance) protocol.StackRe
 
 func (b *AutoBuilder) supplyNeeds(w *World) []mcstructure.MaterialSummary {
 	materials := b.computeMaterialSummaries(w)
+	if b.job != nil && b.tick < b.supportWanted && builderItemCount(w, b.job.Config.Scaffold) == 0 {
+		if need := b.job.Config.MaxScaffold - len(b.job.Scaffolds); need > 0 && b.job.Config.Scaffold != "" {
+			materials = append(materials, mcstructure.MaterialSummary{ItemName: b.job.Config.Scaffold, Needed: need, Missing: need})
+		}
+	}
 	if b.job == nil || b.job.Config.Material != "full" {
 		return materials
 	}

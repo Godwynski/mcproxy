@@ -8,9 +8,10 @@ import (
 )
 
 var toolMaterialRank = map[string]int{
-	"netherite": 6,
-	"diamond":   5,
-	"iron":      4,
+	"netherite": 7,
+	"diamond":   6,
+	"iron":      5,
+	"copper":    4,
 	"stone":     3,
 	"golden":    2,
 	"wooden":    1,
@@ -183,55 +184,4 @@ func toolRank(itemName, kind string) int {
 		return 0
 	}
 	return toolMaterialRank[strings.TrimSuffix(n, suffix)]
-}
-
-// preferredTools returns tool kinds in priority order for blockName.
-func preferredTools(blockName string) []string {
-	b := strings.TrimPrefix(blockName, "minecraft:")
-	switch {
-	case b == "" || b == "air" || b == "cave_air" || b == "void_air" || b == "bedrock":
-		return nil
-	case strings.HasSuffix(b, "_leaves") || strings.Contains(b, "leaves"):
-		return []string{"shears", "hoe"}
-	case b == "wool" || strings.HasSuffix(b, "_wool") || b == "web" || b == "cobweb":
-		return []string{"shears"}
-	case b == "hay_block" || strings.Contains(b, "hay") || b == "moss_block" ||
-		b == "nether_wart_block" || b == "warped_wart_block" || b == "shroomlight" ||
-		b == "sponge" || b == "sculk" || b == "target":
-		return []string{"hoe"}
-	case b == "dirt" || b == "coarse_dirt" || b == "dirt_with_roots" || b == "grass_block" ||
-		b == "grass_path" || b == "podzol" || b == "mycelium" || b == "mud" || b == "packed_mud" ||
-		b == "clay" || b == "gravel" || b == "sand" || b == "red_sand" || b == "snow" ||
-		b == "snow_layer" || b == "soul_sand" || b == "soul_soil" || b == "farmland" ||
-		b == "concrete_powder" || strings.HasSuffix(b, "_concrete_powder"):
-		return []string{"shovel"}
-	case strings.HasSuffix(b, "_log") || strings.HasSuffix(b, "_wood") ||
-		strings.HasSuffix(b, "_planks") || b == "planks" ||
-		strings.HasSuffix(b, "_stem") || strings.HasSuffix(b, "_hyphae") ||
-		b == "crafting_table" || b == "bookshelf" || b == "chest" ||
-		b == "trapped_chest" || b == "barrel":
-		return []string{"axe"}
-	case strings.Contains(b, "ore") || strings.Contains(b, "stone") || strings.Contains(b, "deepslate") ||
-		b == "netherrack" || b == "crimson_nylium" || b == "warped_nylium" ||
-		b == "granite" || b == "diorite" || b == "andesite" ||
-		b == "tuff" || b == "calcite" || b == "basalt" || b == "smooth_basalt" || b == "polished_basalt" ||
-		b == "blackstone" || b == "polished_blackstone" || b == "gilded_blackstone" ||
-		b == "magma" || b == "magma_block" || b == "bone_block" ||
-		b == "dripstone_block" || b == "terracotta" || strings.HasSuffix(b, "_terracotta") ||
-		b == "obsidian" || b == "crying_obsidian" || b == "ancient_debris" ||
-		b == "ice" || b == "packed_ice" || b == "blue_ice" ||
-		b == "mob_spawner" || b == "trial_spawner" || b == "ender_chest" ||
-		strings.Contains(b, "furnace") || b == "smoker" || b == "lit_smoker" ||
-		b == "amethyst_block" || b == "budding_amethyst" ||
-		strings.HasSuffix(b, "_bricks") || b == "nether_brick" || b == "red_nether_brick" || b == "brick_block" ||
-		b == "prismarine" || b == "quartz_block" || b == "anvil" || b == "hopper" ||
-		b == "dispenser" || b == "dropper" || strings.Contains(b, "shulker_box") ||
-		strings.Contains(b, "copper_chest") || strings.HasPrefix(b, "raw_") ||
-		b == "diamond_block" || b == "emerald_block" || b == "gold_block" ||
-		b == "iron_block" || b == "netherite_block" || b == "lapis_block" ||
-		b == "redstone_block" || b == "coal_block" || b == "copper_block":
-		return []string{"pickaxe"}
-	default:
-		return nil
-	}
 }

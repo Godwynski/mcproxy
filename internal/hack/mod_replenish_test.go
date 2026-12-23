@@ -153,3 +153,49 @@ func TestAutoReplenishDisabledSendsNothing(t *testing.T) {
 		t.Fatalf("disabled replenish acted: drop=%v server=%d client=%d", drop, len(ctx.toServer), len(ctx.toClient))
 	}
 }
+
+func TestItemMaxStack(t *testing.T) {
+	for name, want := range map[string]int{
+		"": 0, "minecraft:cobblestone": 64, "minecraft:golden_apple": 64, "minecraft:oak_sign": 16, "minecraft:banner": 16,
+		"minecraft:blue_egg": 16, "minecraft:bucket": 16, "minecraft:cod_bucket": 1, "minecraft:lava_bucket": 1,
+		"minecraft:bundle": 1, "minecraft:red_bundle": 1, "minecraft:green_harness": 1, "minecraft:music_disc_cat": 1,
+		"minecraft:creeper_banner_pattern": 1, "minecraft:bamboo_chest_raft": 1, "minecraft:bed": 1, "minecraft:minecart": 1,
+		"minecraft:copper_pickaxe": 1, "minecraft:copper_boots": 1, "minecraft:iron_spear": 1, "minecraft:iron_nautilus_armor": 1,
+	} {
+		if got := itemMaxStack(name); got != want {
+			t.Errorf("itemMaxStack(%q) = %d, want %d", name, got, want)
+		}
+	}
+	if minerStackable("minecraft:filled_map") || minerStackable("minecraft:cod_bucket") || !minerStackable("minecraft:cobblestone") {
+		t.Error("the miner merges what cannot stack, or not what can")
+	}
+}
+
+func TestAutoReplenishWaitsAfterARefusal(t *testing.T) {
+	w := testWorld()
+	openTestUserInventory(w)
+	ctx := &fakeCtx{}
+	m := NewAutoReplenish()
+	w.Inventory[0], w.Inventory[9] = item(13, 2), item(13, 30)
+	_ = m.OnTick(ctx, w)
+	reqs := sentTo[*packet.ItemStackRequest](ctx.toServer)
+	if len(reqs) != 1 {
+		t.Fatalf("want 1 request, got %d", len(reqs))
+	}
+	serverInv(ctx, w, &packet.ItemStackResponse{Responses: []protocol.ItemStackResponse{
+		{RequestID: reqs[0].Requests[0].RequestID, Status: protocol.ItemStackResponseStatusError},
+	}})
+	if w.Inventory[0].Stack.Count != 2 || w.Inventory[9].Stack.Count != 30 {
+		t.Fatalf("refused move not undone: %d and %d", w.Inventory[0].Stack.Count, w.Inventory[9].Stack.Count)
+	}
+	for range refusedRetryTicks {
+		_ = m.OnTick(ctx, w)
+	}
+	if n := len(sentTo[*packet.ItemStackRequest](ctx.toServer)); n != 1 {
+		t.Fatalf("asked again right away: %d requests", n)
+	}
+	_ = m.OnTick(ctx, w)
+	if n := len(sentTo[*packet.ItemStackRequest](ctx.toServer)); n != 2 {
+		t.Fatalf("never asked again: %d requests", n)
+	}
+}

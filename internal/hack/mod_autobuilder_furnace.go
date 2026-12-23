@@ -120,7 +120,7 @@ func (b *AutoBuilder) tryFurnace(w *World, p *packet.PlayerAuthInput) bool {
 	}
 	plan, reachable := b.interactionFace(w, p.Position, pos)
 	if !reachable {
-		return b.planMovement(w, p.Position, []mcstructure.Pos{pos}, true)
+		return b.planMovement(w, p.Position, []mcstructure.Pos{pos}, walkTouch)
 	}
 	if b.requestSupplyWindow(w, p, plan, protocol.ContainerTypeFurnace) {
 		b.activity = "Opening the designated furnace"

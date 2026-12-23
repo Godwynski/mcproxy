@@ -15,7 +15,9 @@ type ChestStealer struct {
 	valuables *BoolSetting
 	autoclose *BoolSetting
 
-	ticks int
+	ticks   int
+	from    *OpenContainer // the container refused belongs to
+	refused map[int]bool   // its slots the server would not let go of
 }
 
 func init() { Register(func() Module { return NewChestStealer() }) }
@@ -57,6 +59,9 @@ func (m *ChestStealer) OnTick(ctx Ctx, w *World) error {
 	}
 
 	c := w.Container
+	if m.from != c {
+		m.from, m.refused = c, map[int]bool{}
+	}
 	srcSlot, dstSlot, moveCount := m.nextMove(w, c)
 	if srcSlot < 0 {
 		if m.autoclose.Value {
@@ -128,6 +133,9 @@ func (m *ChestStealer) OnTick(ctx Ctx, w *World) error {
 			w.applyStackSlots(ctx, r)
 			return
 		}
+		if m.from == c {
+			m.refused[srcSlot] = true
+		}
 		// Undo only slots that still show this move; a later move may have changed them since.
 		if w.Container == c && srcSlot < len(c.Content) && sameStack(c.Content[srcSlot], newSrc) {
 			c.Content[srcSlot] = src
@@ -155,7 +163,7 @@ func (m *ChestStealer) OnTick(ctx Ctx, w *World) error {
 
 func (m *ChestStealer) nextMove(w *World, c *OpenContainer) (srcSlot, dstSlot int, moveCount uint16) {
 	for i, it := range c.Content {
-		if it.Stack.NetworkID == 0 || it.Stack.Count == 0 {
+		if it.Stack.NetworkID == 0 || it.Stack.Count == 0 || m.refused[i] {
 			continue
 		}
 		name := w.ItemName(it)
@@ -205,7 +213,8 @@ func cheststealerIsValuable(name string, it protocol.ItemInstance) bool {
 	if base == "" {
 		return false
 	}
-	for _, kw := range []string{"diamond", "netherite", "emerald", "gold", "iron", "enchanted"} {
+	for _, kw := range []string{"diamond", "netherite", "emerald", "gold", "iron", "enchanted",
+		"ancient_debris", "elytra", "totem", "shulker", "trident", "mace", "heavy_core", "nether_star", "beacon", "smithing_template", "music_disc"} {
 		if strings.Contains(base, kw) {
 			return true
 		}

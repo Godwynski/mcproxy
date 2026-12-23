@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"image/color"
 	"math"
-	"strings"
 
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
@@ -167,17 +166,14 @@ func nametagsLabelPos(e *Entity) mgl32.Vec3 {
 }
 
 func nametagsFormat(w *World, e *Entity) string {
-	name := e.Name
-	if name == "" {
-		name = strings.TrimPrefix(e.Type, "minecraft:")
-	}
+	name := e.Label()
 	if e.IsPlayer && IsFriend(e.Name) {
 		name = "§b" + name + "§r"
 	}
 	dist := espBucketDistance(w.Distance(e))
 	if e.Health > 0 {
 		hp := max(1, int(math.Round(float64(e.Health))))
-		return fmt.Sprintf("%s §c%d❤§r §7%dm", name, hp, dist)
+		return GameText(fmt.Sprintf("%s §c%d❤§r §7%dm", name, hp, dist))
 	}
 	return fmt.Sprintf("%s §7%dm", name, dist)
 }

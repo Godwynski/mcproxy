@@ -3,16 +3,11 @@ package hack
 import (
 	"fmt"
 	"image/color"
-	"math"
-	"os"
-	"path/filepath"
-	"sort"
-	"strconv"
+	"log/slog"
 	"strings"
 	"time"
 
 	"mcproxy/internal/mcstructure"
-	"mcproxy/internal/xray"
 
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
@@ -27,11 +22,10 @@ const (
 	// A cell re-sent as air counts as refused only if nothing lands by this many input ticks later:
 	// a batch can straddle server ticks, so a neighbour's air refresh may beat the cell's own result.
 	builderRefusalWindowTicks = 3
-	builderInvCooldownTicks          = 4
-	builderAutoLayerFallback         = 1
+	builderInvCooldownTicks   = 4
+	builderAutoLayerFallback  = 1
 
-	// Measured on BDS 1.26.66 (cmd/placebench): placements up to 7.6 blocks from the eye land,
-	// 8.0 is refused. Realms run the same server, so 7 leaves a margin for position lag.
+	// Up to the point clicked. The server's own limit depends on the direction: see clickAllowed.
 	builderDefaultReach = 6.0
 	builderMaxReach     = 7.0
 	// BDS accepted 32 placements in one tick. An elytra pass by a dense wall on the local BDS built
@@ -49,15 +43,16 @@ const (
 	cellUnloaded builderCellState = iota
 	cellDone
 	cellEmpty
-	cellNeedsSecondSlab
+	cellNeedsMore // a slab of a double one, two candles of four
 	cellWrong
 )
 
 type builderPlaceMeta struct {
-	block        mcstructure.PlacedBlock
-	doubleSecond bool
-	scaffold     bool
-	adjusting    bool
+	block     mcstructure.PlacedBlock
+	left      int // items the cell still took when this one was sent
+	scaffold  bool
+	adjusting bool
+	was       uint32 // adjusting: the block when it was clicked
 }
 
 type builderCandidate struct {
@@ -145,9 +140,12 @@ type AutoBuilder struct {
 	completedAnnounced bool
 	gamemodeWarned     bool
 
-	pendingInv  *builderInventoryMove
-	invCooldown int
-	maxAttempts *IntSetting
+	pendingInv    *builderInventoryMove
+	box           boxWork // the shulker box put down from the inventory
+	lent          *lentBox
+	supportWanted uint64 // until when support blocks are fetched: some were needed and none carried
+	invCooldown   int
+	maxAttempts   *IntSetting
 
 	tick          uint64
 	dirty         bool
@@ -185,8 +183,22 @@ type AutoBuilder struct {
 	events               []string
 	layerEval            uint64
 	lastIdleDecision     uint64
+	drain                builderDrain
+	insideCap, insideOff int32 // first layer that must wait (0: none), see syncInsideCap; and the cap that led nowhere
+	insideEval           uint64
+	ground               int32  // lowest feet height of the player during this job
+	leave                bool   // the inside is done: go out before the walls grow
+	left                 bool   // and stay out as long as there is work out there
+	idleAt, idleFrom     uint64 // input ticks: last found nothing to place, and since when without a break
 	idlePosition         mgl32.Vec3
 	navigator            *builderNavigator
+	poolState            builderPools
+	climb                builderClimb
+	cleanWalks           int
+	looseSeen            map[mcstructure.Pos]bool // hanging support blocks walked to already
+	pose                 builderPose              // sent with the input at poseTick
+	poseTick             uint64
+	sneakFrom            uint64 // tick of the sneak we started, 0 when none
 	storage              builderStorage
 	furnaceVisit         uint64
 	craftRecipes         map[string][]builderRecipe
@@ -207,38 +219,39 @@ func init() { Register(func() Module { return NewAutoBuilder() }) }
 
 // NewAutoBuilder returns a disabled, transient AutoBuilder module.
 func NewAutoBuilder() *AutoBuilder {
-	b := NewBase("autobuilder", "AutoBuilder", CatWorld,
+	b := NewBase("autobuilder", "AutoBuild", CatWorld,
 		"Survival-only .mcstructure auto-builder with 3D hologram, smart orientation, and inventory staging.")
 	m := &AutoBuilder{
-		Base:         b,
-		file:         b.textSetting("file", "Structure File", ""),
-		mode:         b.Enum("mode", "Mode", "build", "build", "preview"),
-		reach:        b.Float("reach", "Reach", builderDefaultReach, 2.0, builderMaxReach, 0.1),
-		delay:        b.Int("delay", "Delay (ticks)", 2, 1, 20),
-		layerMode:    b.Enum("layer_mode", "Layer Mode", "auto", "auto", "single", "all"),
-		autoPull:     b.Bool("auto_pull", "Auto-Pull From Inv", true),
-		smartOrient:  b.Bool("smart_orient", "Smart Orientation", true),
-		strictStates: b.Bool("strict_states", "Strict Block States", true),
-		hologram:     b.Bool("hologram", "3D Hologram", true),
-		maxHologram:  b.Int("max_hologram", "Max Hologram Blocks", 80, 10, 250),
-		hud:          b.Bool("hud", "Progress HUD", true),
-		filterBlock:  b.textSetting("filter", "Block Filter", ""),
-		showLabels:   b.Bool("labels", "Block Labels", false),
-		autoSelect:   b.Bool("auto_select", "Auto-Select Slot", false),
-		airPlace:     b.Bool("air_place", "Air Place (no support needed)", true),
+		Base:          b,
+		navigator:     newBuilderNavigator(),
+		file:          b.textSetting("file", "Structure File", ""),
+		mode:          b.Enum("mode", "Mode", "build", "build", "preview"),
+		reach:         b.Float("reach", "Reach", builderDefaultReach, 2.0, builderMaxReach, 0.1),
+		delay:         b.Int("delay", "Delay (ticks)", 2, 1, 20),
+		layerMode:     b.Enum("layer_mode", "Layer Mode", "auto", "auto", "single", "all"),
+		autoPull:      b.Bool("auto_pull", "Auto-Pull From Inv", true),
+		smartOrient:   b.Bool("smart_orient", "Smart Orientation", true),
+		strictStates:  b.Bool("strict_states", "Strict Block States", true),
+		hologram:      b.Bool("hologram", "3D Hologram", true),
+		maxHologram:   b.Int("max_hologram", "Max Hologram Blocks", 80, 10, 250),
+		hud:           b.Bool("hud", "Progress HUD", true),
+		filterBlock:   b.textSetting("filter", "Block Filter", ""),
+		showLabels:    b.Bool("labels", "Block Labels", false),
+		autoSelect:    b.Bool("auto_select", "Auto-Select Slot", false),
+		airPlace:      b.Bool("air_place", "Air Place (no support needed)", true),
 		blocksPerTick: b.Int("blocks_per_tick", "Blocks per Batch", builderDefaultBatch, 1, builderMaxBatch),
 		lineOfSight:   b.Bool("line_of_sight", "Require Line of Sight", false),
-		realmSafe:    b.Bool("realm_safe", "Realm-Safe Timing", false),
-		minHealth:    b.Int("min_health", "Minimum Health", 8, 1, 20),
-		minHunger:    b.Int("min_hunger", "Minimum Hunger", 8, 1, 20),
-		avoidMobs:    b.Bool("avoid_mobs", "Avoid Hostile Mobs", true),
-		allowNight:   b.Bool("allow_night", "Build at Night", false),
-		mirror:       "none",
-		restoreSlot:  -1,
-		borrowedSlot: -1,
-		attempts:     map[mcstructure.Pos]int{},
-		maxAttempts:  b.Int("max_attempts", "Maximum Placement Attempts", 4, 1, 20),
-		activeShapes: map[uint64]builderShapeSig{},
+		realmSafe:     b.Bool("realm_safe", "Realm-Safe Timing", false),
+		minHealth:     b.Int("min_health", "Minimum Health", 8, 1, 20),
+		minHunger:     b.Int("min_hunger", "Minimum Hunger", 8, 1, 20),
+		avoidMobs:     b.Bool("avoid_mobs", "Avoid Hostile Mobs", true),
+		allowNight:    b.Bool("allow_night", "Build at Night", false),
+		mirror:        "none",
+		restoreSlot:   -1,
+		borrowedSlot:  -1,
+		attempts:      map[mcstructure.Pos]int{},
+		maxAttempts:   b.Int("max_attempts", "Maximum Placement Attempts", 4, 1, 20),
+		activeShapes:  map[uint64]builderShapeSig{},
 	}
 	m.places.reset()
 	return m
@@ -278,9 +291,14 @@ func builderSurvival(w *World) bool {
 
 func (m *AutoBuilder) resetTransient(w *World) {
 	m.stopNavigation()
+	m.climb = builderClimb{}
+	m.box = boxWork{}
+	m.drain = builderDrain{}
+	m.supportWanted = 0
 	m.cooldown = 0
 	m.swapSettle = 0
 	m.lastIdleDecision = 0
+	m.insideCap, m.insideOff, m.insideEval, m.ground, m.leave, m.left = 0, 0, 0, 0, false, false
 	m.invCooldown = 0
 	m.restoreSlot = -1
 	m.borrowedSlot = -1
@@ -372,9 +390,7 @@ func (m *AutoBuilder) OnDisable(ctx Ctx, w *World) error {
 	if err := m.clearHologram(ctx); err != nil {
 		return err
 	}
-	if err := m.clearHUD(ctx); err != nil {
-		return err
-	}
+	m.clearHUD(w)
 	return persistErr
 }
 
@@ -382,34 +398,51 @@ func (m *AutoBuilder) stopBuilderRuntime(ctx Ctx, w *World) {
 	if m.eater != nil && ctx != nil && w != nil {
 		_ = m.eater.OnDisable(ctx, w)
 	}
-	m.stopExcavation(ctx, w)
+	m.stopExcavation(w)
 	m.releaseBorrowedSlot(ctx, w)
 	m.closeBuilderStorage(ctx, w)
-	m.cleaning, m.cleanupOnly, m.repairing = false, false, false
+	m.cleaning, m.cleanupOnly, m.repairing, m.finishCleanupStarted = false, false, false, false
 	m.returning = false
 	m.resetTransient(w)
+	if w != nil {
+		m.releasePuppet(ctx, w, w.Self.Yaw, w.Self.Pitch)
+	}
 }
 
 func (m *AutoBuilder) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
+	if m.navigator.pup.onServer(w, pk) {
+		return nil, true
+	}
 	m.observeServerPacket(w, pk)
 	m.observeStorage(w, pk)
 	if m.eater != nil {
 		m.eater.OnServerPacket(ctx, w, pk)
 	}
 	switch p := pk.(type) {
+	case *packet.MovePlayer:
+		if p.EntityRuntimeID == w.Self.RuntimeID { // teleported: the route starts somewhere else
+			m.stopNavigation()
+			if m.climb.on {
+				m.climbStopped()
+			}
+		}
 	case *packet.Respawn:
-		m.stopExcavation(ctx, w)
+		m.dropPuppet(w)
+		m.stopExcavation(w)
+		m.excavation.breaker.reset() // nothing to abort where the player is now
 		m.releaseBorrowedSlot(ctx, w)
 		m.resetTransient(w)
 		_ = m.clearHologram(ctx)
-		_ = m.clearHUD(ctx)
+		m.clearHUD(w)
 		m.pauseBuilderOnLoss(ctx, w, "Construction interrupted by respawn")
 	case *packet.ChangeDimension:
-		m.stopExcavation(ctx, w)
+		m.dropPuppet(w)
+		m.stopExcavation(w)
+		m.excavation.breaker.reset() // nothing to abort where the player is now
 		m.releaseBorrowedSlot(ctx, w)
 		m.resetTransient(w)
 		clear(m.activeShapes)
-		_ = m.clearHUD(ctx)
+		m.clearHUD(w)
 		m.pauseBuilderOnLoss(ctx, w, "Construction interrupted by a dimension change")
 	case *packet.LevelChunk:
 		if m.peeking && p.Dimension == m.originDim {
@@ -425,17 +458,17 @@ func (m *AutoBuilder) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 		if p.PredictionType == packet.PredictionTypePlayer {
 			m.noteDrift(w.Self.Tick, p.Tick, p.Position)
 		}
-		if m.navigator != nil && len(m.navigator.route) > 0 {
+		if len(m.navigator.route) > 0 {
 			m.navigator.failures++
 		}
 	case *packet.SetPlayerGameType, *packet.SetDefaultGameType:
 		if m.mode.Value == "build" && !builderSurvival(w) {
-			m.stopExcavation(ctx, w)
+			m.stopExcavation(w)
 			m.releaseBorrowedSlot(ctx, w)
 			m.resetTransient(w)
 			if !m.gamemodeWarned && ctx != nil {
 				m.gamemodeWarned = true
-				_ = ctx.Say("§eAutoBuilder:§r paused (survival mode only; switch back to Survival or use .build preview)")
+				_ = ctx.Say("§eAutoBuild:§r paused (survival mode only; switch back to Survival or use .build preview)")
 			}
 			m.dirty = true
 		} else if builderSurvival(w) {
@@ -473,13 +506,13 @@ func (m *AutoBuilder) confirmBlockUpdate(w *World, pos mcstructure.Pos, rid uint
 		if state == cellDone && !inf.meta.scaffold && w.Self.Tick >= inf.sentTick {
 			m.noteRoundTrip(w.Self.Tick - inf.sentTick)
 		}
-		m.settlePlacement(pos, inf, state, rid)
+		m.settlePlacement(w, pos, inf, state, rid)
 		return
 	}
 	m.landedLate(w, pos, rid)
 }
 
-func (m *AutoBuilder) settlePlacement(pos mcstructure.Pos, inf inFlightPlacement[builderPlaceMeta], state builderCellState, rid uint32) {
+func (m *AutoBuilder) settlePlacement(w *World, pos mcstructure.Pos, inf inFlightPlacement[builderPlaceMeta], state builderCellState, rid uint32) {
 	switch {
 	case state == cellDone:
 		m.places.clearConfirmed(pos, true)
@@ -491,14 +524,22 @@ func (m *AutoBuilder) settlePlacement(pos mcstructure.Pos, inf inFlightPlacement
 		}
 		delete(m.tuneOwned, pos)
 	case state == cellWrong && m.job != nil && m.tunableBlock(inf.meta.block, rid):
+		if inf.meta.adjusting && rid == inf.meta.was {
+			return // still the old block: another click now would turn it one step too far
+		}
 		m.places.remove(pos)
+		delete(m.attempts, pos) // that try worked, whether it placed the block or turned it one step
 		if !inf.meta.adjusting {
 			if m.tuneOwned == nil {
 				m.tuneOwned = make(map[mcstructure.Pos]bool)
 			}
 			m.tuneOwned[pos] = true
 		}
-	case state == cellNeedsSecondSlab && !inf.meta.doubleSecond:
+	case state == cellWrong: // it landed, turned or shaped differently: nothing more to wait for
+		name, got, _ := mcstructure.VanillaState(rid)
+		slog.Debug("autobuild placed a wrong state", "pos", pos, "block", inf.meta.block.Name, "want", inf.meta.block.States, "id", rid, "found", name, "got", got, "eye", w.Self.Pos.Sub(builderCenter(pos)))
+		m.places.remove(pos)
+	case state == cellNeedsMore && inf.meta.block.ItemsLeft(rid) < inf.meta.left:
 		m.places.remove(pos)
 		delete(m.attempts, pos)
 	}
@@ -507,12 +548,12 @@ func (m *AutoBuilder) settlePlacement(pos mcstructure.Pos, inf inFlightPlacement
 func (m *AutoBuilder) reconcilePlacements(w *World) {
 	for pos, inf := range m.places.inFlight {
 		if loaded, rid, name := m.blockInfoAt(w, pos); loaded {
-			m.settlePlacement(pos, inf, classifyBuilderBlock(inf.meta.block, rid, name, true), rid)
+			m.settlePlacement(w, pos, inf, classifyBuilderBlock(inf.meta.block, rid, name, true), rid)
 		}
 	}
 }
 
-func (m *AutoBuilder) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
+func (m *AutoBuilder) onClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
 	if eq, ok := pk.(*packet.MobEquipment); ok {
 		if eq.EntityRuntimeID == w.Self.RuntimeID && eq.WindowID == protocol.WindowIDInventory &&
 			m.restoreSlot >= 0 && int(eq.HotBarSlot) != m.borrowedSlot {
@@ -529,6 +570,7 @@ func (m *AutoBuilder) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 		return pk, false
 	}
 	m.claims[p.Tick%uint64(len(m.claims))] = builderClaim{tick: p.Tick, pos: p.Position}
+	m.excavation.breaker.flushAbort(p)
 
 	if m.restoreSlot >= 0 && !m.excavation.active && !m.realmSafe.Value {
 		m.releaseBorrowedSlot(ctx, w)
@@ -543,7 +585,7 @@ func (m *AutoBuilder) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 		!w.Self.SlotBorrowed() && w.Container == nil && m.pendingInv == nil && p.InputData.Present() &&
 		(p.InputData.Len() <= packet.InputFlagPerformItemInteraction || !p.InputData.Load(packet.InputFlagPerformItemInteraction)) &&
 		(p.InputData.Len() <= packet.InputFlagPerformBlockActions || !p.InputData.Load(packet.InputFlagPerformBlockActions)) {
-		if b, cs, ok := m.lookAtBlueprintCell(w); ok && (cs == cellEmpty || cs == cellNeedsSecondSlab) {
+		if b, cs, ok := m.lookAtBlueprintCell(w); ok && (cs == cellEmpty || cs == cellNeedsMore) {
 			if slot := findHotbarItemForBlock(w, b); slot >= 0 && w.Self.HeldSlot != slot {
 				equipHotbarSlot(ctx, w, slot)
 				m.dirty = true
@@ -564,12 +606,18 @@ func (m *AutoBuilder) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 		}
 		_ = m.eater.OnDisable(ctx, w)
 	}
-	if reason := m.builderDanger(w, p.Position); reason != "" {
-		if reason != "Waiting for stable footing" || m.navigator == nil || len(m.navigator.route) == 0 {
+	reason := m.builderDanger(w, p.Position)
+	inWater := reason == builderInWater && m.job != nil && m.job.Config.automatic() && m.job.Config.AutoRecover
+	if inWater {
+		if !m.navigator.wading {
+			m.stopNavigation()
+		}
+	} else if reason != "" {
+		if reason != "Waiting for stable footing" || len(m.navigator.route) == 0 && !m.climb.on {
 			m.closeBuilderStorage(ctx, w)
-			m.stopExcavation(ctx, w)
+			m.stopExcavation(w)
 			m.releaseBorrowedSlot(ctx, w)
-			if m.job != nil && m.job.Config.AutoRecover && (reason == "Creeper nearby" || reason == "Hostile mob nearby") && m.retreatFromThreat(w, p) {
+			if m.job != nil && m.job.Config.AutoRecover && (reason == "Creeper nearby" || reason == "Hostile mob nearby") && m.retreatFromThreat(ctx, w, p) {
 				return p, false
 			}
 			m.stopNavigation()
@@ -583,16 +631,16 @@ func (m *AutoBuilder) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 			}
 			return p, false
 		}
-	} else if m.navigator != nil && m.navigator.retreat {
+	} else if m.navigator.retreat {
 		m.stopNavigation()
 	}
-	if m.driveMovement(w, p) {
+	if m.driveMovement(ctx, w, p) || m.climbInput(ctx, w, p) {
 		return p, false
 	}
 	if m.excavation.active {
 		if !p.InputData.Present() || p.InputData.Len() <= packet.InputFlagPerformBlockActions ||
 			p.InputData.Load(packet.InputFlagPerformBlockActions) || w.Self.BreakingByOther(breakOwnerAutoBuilder) {
-			m.stopExcavation(ctx, w)
+			m.stopExcavation(w)
 			m.releaseBorrowedSlot(ctx, w)
 			return p, false
 		}
@@ -633,6 +681,20 @@ func (m *AutoBuilder) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 		m.activity = "Waiting for the open inventory window to close"
 		return p, false
 	}
+	if inWater && !m.springOpen(w) {
+		done := m.finishCleanupStarted && !m.cleaning // a support laid now would stay
+		if !waiting && (done || !m.stopWater(ctx, w, p, true)) && !m.wadeOut(w, p) {
+			m.releaseBorrowedSlot(ctx, w)
+			m.activity = builderInWater
+		}
+		return p, false
+	}
+	if m.job != nil && m.job.Box != nil && m.job.State == "running" && (waiting || m.serveBox(ctx, w, p)) {
+		return p, false // nothing else until the player has the box back
+	}
+	if m.lent != nil && m.job != nil && m.job.State == "running" && (waiting || m.serveLentBox(ctx, w, p)) {
+		return p, false
+	}
 	if !waiting && m.cleanScaffolding(ctx, w, p) {
 		return p, false
 	}
@@ -647,6 +709,10 @@ func (m *AutoBuilder) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 	}
 
 	m.syncAutoLayer(w)
+	m.syncInsideCap(w)
+	if m.leave && (waiting || m.walkOut(w, p)) {
+		return p, false
+	}
 	if !waiting && m.repairing && m.repairNearby(ctx, w, p) {
 		return p, false
 	}
@@ -657,20 +723,46 @@ func (m *AutoBuilder) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 	if waiting && (!found || cand.hotbarSlot < 0 || cand.hotbarSlot != w.Self.HeldSlot && !rollover) {
 		return p, false // anything else waits until the server has answered
 	}
+	if !found && inWater { // the plan's block cannot go into the source from here
+		m.drain.spring = nil
+		return p, false
+	}
+	if !found && m.climb.on {
+		if !m.tryScaffold(ctx, w, p) {
+			m.climbOn(ctx, w)
+		}
+		return p, false
+	}
 	if !found {
-		m.releaseBorrowedSlot(ctx, w)
+		// Keep the support block or tool in hand between the tick that selects it and the one that uses it.
+		keep := false
+		if m.job != nil && m.borrowedSlot >= 0 && m.borrowedSlot == w.Self.HeldSlot {
+			held := w.ItemName(w.Inventory[w.Self.HeldSlot])
+			keep = held == m.job.Config.Scaffold || strings.HasSuffix(held, "_hoe") || strings.HasSuffix(held, "_shovel") || strings.HasSuffix(held, "candle") || held == "minecraft:bucket" || isShulkerBox(held)
+		}
+		if !keep {
+			m.releaseBorrowedSlot(ctx, w)
+		}
 		m.lastIdleDecision, m.idlePosition = p.Tick+5, p.Position
-		m.activity = "Waiting for reachable work or materials"
+		m.activity = builderWaiting
+		if p.Tick > m.idleAt+10 || p.Tick < m.idleAt {
+			m.idleFrom = p.Tick
+		}
+		m.idleAt = p.Tick
 		if m.job != nil && m.job.Smelting != nil && m.tryFurnace(w, p) {
 			return p, false
 		}
-		if m.supplyFromStorage(ctx, w, p) || m.planMovement(w, p.Position, nil, false) {
+		if m.refill(ctx, w, p) || m.fetch(ctx, w, p, p.Tick >= m.idleFrom+builderPlanWait) || m.tryTuneState(ctx, w, p) || m.planMovement(w, p.Position, nil, walkPlace) || m.walkToTune(w, p) {
 			return p, false
 		}
-		if m.tryTuneState(w, p) || m.repairNearby(ctx, w, p) || m.prepareTerrain(ctx, w, p) || m.tryCraft(ctx, w, p) ||
-			m.tryFurnace(w, p) || m.gatherNearby(ctx, w, p) || m.tryScaffold(ctx, w, p) {
+		if m.wadeOut(w, p) || m.stopWater(ctx, w, p, false) || m.repairNearby(ctx, w, p) || m.prepareTerrain(ctx, w, p) || m.tryCraft(ctx, w, p) ||
+			m.tryFurnace(w, p) || m.gatherNearby(ctx, w, p) || m.mayWalkOn(w) || m.tryScaffold(ctx, w, p) ||
+			m.walkToUnsupported(w, p) || m.startClimb(ctx, w, p) {
 			return p, false
 		}
+		m.liftInsideCap(p)
+		m.reachFurther(w, p)
+		m.releaseBorrowedSlot(ctx, w)
 		return p, false
 	}
 
@@ -697,13 +789,16 @@ func (m *AutoBuilder) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 	if m.placeBatch(ctx, w, p, cand) {
 		return p, false
 	}
-	if cand.plan.NeedSneak && p.InputData.Len() > packet.InputFlagSneaking {
-		p.InputData.Set(packet.InputFlagSneaking)
-	}
+	pose := builderPose{sneak: cand.plan.NeedSneak}
 	if m.smartOrient.Value && cand.plan.HasAim {
-		p.Yaw = cand.plan.AimYaw
-		p.HeadYaw = cand.plan.AimYaw
-		p.Pitch = cand.plan.AimPitch
+		pose.aim, pose.yaw, pose.pitch = true, cand.plan.AimYaw, cand.plan.AimPitch
+	}
+	if pose != (builderPose{}) {
+		posed := m.pose == pose && m.poseTick+1 == p.Tick
+		m.pose, m.poseTick = pose, p.Tick
+		if !posed {
+			return p, false // the server places by how the player stood one input earlier
+		}
 	}
 
 	supPos := protocol.BlockPos{cand.plan.Support.X, cand.plan.Support.Y, cand.plan.Support.Z}
@@ -721,8 +816,8 @@ func (m *AutoBuilder) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 		}
 		m.activity = "Waiting for server confirmation"
 		m.places.send(cand.block.Pos, p.Tick, slot, builderPlaceMeta{
-			block:        cand.block,
-			doubleSecond: cand.plan.Support == cand.block.Pos && cand.block.DoublePlace,
+			block: cand.block,
+			left:  m.itemsLeft(w, cand.block),
 		})
 		m.attempts[cand.block.Pos]++
 		m.places.uses.note(w, slot, 1, p.Tick)
@@ -730,6 +825,31 @@ func (m *AutoBuilder) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 		m.dirty = true
 	}
 	return p, false
+}
+
+// applyPose writes this tick's pose into p. The server follows the start and stop flags of a sneak,
+// not the "is sneaking" one, so both ends are sent unless the player is sneaking anyway.
+func (m *AutoBuilder) applyPose(p *packet.PlayerAuthInput) {
+	now := m.poseTick == p.Tick
+	if p.InputData.Len() > packet.InputFlagStopSneaking && !p.InputData.Load(packet.InputFlagSneaking) {
+		switch {
+		case now && m.pose.sneak:
+			if m.sneakFrom == 0 {
+				m.sneakFrom = p.Tick
+			}
+			if m.sneakFrom == p.Tick {
+				p.InputData.Set(packet.InputFlagStartSneaking)
+			}
+			p.InputData.Set(packet.InputFlagSneaking)
+			p.InputData.Set(packet.InputFlagSneakDown)
+		case m.sneakFrom != 0:
+			p.InputData.Set(packet.InputFlagStopSneaking)
+			m.sneakFrom = 0
+		}
+	}
+	if now && m.pose.aim {
+		p.Yaw, p.HeadYaw, p.Pitch = m.pose.yaw, m.pose.yaw, m.pose.pitch
+	}
 }
 
 func (m *AutoBuilder) OnTick(ctx Ctx, w *World) error {
@@ -743,14 +863,14 @@ func (m *AutoBuilder) OnTick(ctx Ctx, w *World) error {
 		if wantFile == "" {
 			m.unloadBlueprint()
 		} else if err := m.loadStructureFile(wantFile, w, !m.hasOrigin); err != nil {
-			_ = ctx.Say("§cAutoBuilder:§r " + err.Error())
+			_ = ctx.Say("§cAutoBuild:§r " + err.Error())
 			m.loadedFile = wantFile
 		}
 	}
 
 	if w == nil || w.Self.Dead {
 		m.stopNavigation()
-		_ = m.clearHUD(ctx)
+		m.clearHUD(w)
 		if w != nil {
 			m.pauseBuilderOnLoss(ctx, w, "Construction interrupted by death")
 		}
@@ -827,7 +947,7 @@ func (m *AutoBuilder) OnTick(ctx Ctx, w *World) error {
 			}
 			m.releaseBorrowedSlot(ctx, w)
 			_ = m.clearHologram(ctx)
-			_ = ctx.Say(fmt.Sprintf("§aAutoBuilder:§r completed %s (%d/%d blocks placed)",
+			_ = ctx.Say(fmt.Sprintf("§aAutoBuild:§r completed %s (%d/%d blocks placed)",
 				m.displayName(), stats.done, stats.total))
 			_ = ctx.SendToClient(&packet.PlaySound{
 				SoundName:                "note.pling",
@@ -860,10 +980,8 @@ func (m *AutoBuilder) OnTick(ctx Ctx, w *World) error {
 				return err
 			}
 		}
-	} else if m.hudActive {
-		if err := m.clearHUD(ctx); err != nil {
-			return err
-		}
+	} else {
+		m.clearHUD(w)
 	}
 	return nil
 }
@@ -893,8 +1011,9 @@ func (m *AutoBuilder) syncAutoLayer(w *World) {
 			if !m.scoped(block) || m.skipCells[block.Pos] || m.attempts[block.Pos] >= m.maxAttempts.Value {
 				continue
 			}
+			block = m.now(w, block)
 			st, _, _ := m.classifyWorldCell(w, block)
-			if st != cellEmpty && st != cellNeedsSecondSlab {
+			if st != cellEmpty && st != cellNeedsMore {
 				continue
 			}
 			if firstIncomplete < 0 {
@@ -919,1140 +1038,62 @@ func (m *AutoBuilder) syncAutoLayer(w *World) {
 	}
 }
 
-func (m *AutoBuilder) activeLayerRange() (minY, maxY int32) {
-	if m.blueprint == nil || len(m.blueprint.Layers) == 0 {
-		return 0, -1
-	}
-	last := int32(len(m.blueprint.Layers) - 1)
-	switch m.layerMode.Value {
-	case "single":
-		y := min(max(0, m.activeLayer), last)
-		return y, y
-	case "all":
-		return 0, last
-	default: // "auto"
-		y := min(max(0, m.activeLayer), last)
-		hi := min(last, y+builderAutoLayerFallback)
-		return y, hi
-	}
-}
-
-func (m *AutoBuilder) pickNextCandidate(w *World, eye mgl32.Vec3, tick uint64) (builderCandidate, bool) {
-	if m.blueprint == nil {
-		return builderCandidate{}, false
-	}
-	reach := math.Min(m.reach.Value, builderMaxReach)
-	serverEye, drifted := m.serverEye(eye, tick)
-	minY, maxY := m.activeLayerRange()
-	feet := eye.Sub(mgl32.Vec3{0, EyeHeight, 0})
-
-	supportFn := func(p mcstructure.Pos) (bool, string) {
-		return m.supportAt(w, p)
-	}
-
-	var best builderCandidate
-	found := false
-	algorithm := "bottom_up"
-	if m.job != nil {
-		algorithm = m.job.Config.Algorithm
-	}
-	point := builderFloor(eye)
-	radius := int32(math.Ceil(reach))
-	loX, hiX := max(point.X-radius, m.blueprint.BoundsMin.X), min(point.X+radius, m.blueprint.BoundsMax.X)
-	loZ, hiZ := max(point.Z-radius, m.blueprint.BoundsMin.Z), min(point.Z+radius, m.blueprint.BoundsMax.Z)
-	if m.job != nil && m.layerMode.Value != "single" && algorithm != "bottom_up" {
-		minY, maxY = 0, int32(len(m.blueprint.Layers)-1)
-	}
-	minY, maxY = max(minY, point.Y-radius-m.origin.Y), min(maxY, point.Y+radius-m.origin.Y)
-
-	for y := minY; y <= maxY; y++ {
-		for x := loX; x <= hiX; x++ {
-			for z := loZ; z <= hiZ; z++ {
-				i, ok := m.blueprint.ByPos[mcstructure.Pos{X: x, Y: m.origin.Y + y, Z: z}]
-				if !ok {
-					continue
-				}
-				b := m.blueprint.Blocks[i]
-				if !m.scoped(b) || m.skipCells[b.Pos] || !m.matchesFilter(w, b) {
-					continue
-				}
-				if m.places.busy(b.Pos) {
-					continue
-				}
-				if m.attempts[b.Pos] >= m.maxAttempts.Value {
-					continue
-				}
-				if m.places.skipped(b.Pos, tick) {
-					continue
-				}
-				dist := blockCenterDist(eye, protocol.BlockPos{b.Pos.X, b.Pos.Y, b.Pos.Z})
-				if dist > reach {
-					continue
-				}
-				if drifted && blockCenterDist(serverEye, protocol.BlockPos{b.Pos.X, b.Pos.Y, b.Pos.Z}) > builderServerReach {
-					continue
-				}
-
-				cellState, _, _ := m.classifyWorldCell(w, b)
-				if cellState != cellEmpty && cellState != cellNeedsSecondSlab {
-					continue
-				}
-				if !m.placementSpace(w, feet, b) {
-					continue
-				}
-
-				doubleStep := cellState == cellNeedsSecondSlab
-				clickable := func(plan mcstructure.PlacementPlan) bool { return m.reachable(w, eye, plan, reach) }
-				plan, ok := mcstructure.PlanPlacementWhere(b, supportFn, doubleStep, clickable)
-				if !ok && !doubleStep && m.airPlace.Value {
-					plan, ok = mcstructure.PlanAirPlacement(b, clickable)
-				}
-				if !ok {
-					continue
-				}
-				if blockCenterDist(eye, protocol.BlockPos{plan.Support.X, plan.Support.Y, plan.Support.Z}) > reach+0.5 {
-					continue
-				}
-
-				hbSlot := m.stockedHotbarSlot(w, b)
-				mainSlot := -1
-				if hbSlot < 0 {
-					if !m.autoPull.Value {
-						continue
-					}
-					mainSlot = findMainInvItemForBlock(w, b)
-					if mainSlot < 0 {
-						continue
-					}
-				}
-
-				cand := builderCandidate{
-					block:      b,
-					plan:       plan,
-					hotbarSlot: hbSlot,
-					mainSlot:   mainSlot,
-					dist:       dist,
-				}
-				if !found || m.outranks(cand, best, w.Self.HeldSlot, algorithm) {
-					best = cand
-					found = true
-				}
-			}
-		}
-		// In "auto" layer mode, if the primary active layer already has a buildable block in reach,
-		// finish it before spilling onto activeLayer+1.
-		if found && m.layerMode.Value == "auto" && algorithm == "bottom_up" {
-			break
-		}
-	}
-	return best, found
-}
-
-func (m *AutoBuilder) outranks(a, b builderCandidate, held int, algorithm string) bool {
-	switch algorithm {
-	case "nearest":
-		if a.dist != b.dist {
-			return a.dist < b.dist
-		}
-	case "materials":
-		if (a.hotbarSlot == held) != (b.hotbarSlot == held) {
-			return a.hotbarSlot == held
-		}
-	case "sections":
-		as, bs := a.block.Local, b.block.Local
-		if as.X/16 != bs.X/16 {
-			return as.X/16 < bs.X/16
-		}
-		if as.Z/16 != bs.Z/16 {
-			return as.Z/16 < bs.Z/16
-		}
-	case "adaptive":
-		if (a.block.Layer == m.activeLayer) != (b.block.Layer == m.activeLayer) {
-			return a.block.Layer == m.activeLayer
-		}
-		aCost, bCost := a.dist, b.dist
-		if a.hotbarSlot != held {
-			aCost += 0.55
-		}
-		if b.hotbarSlot != held {
-			bCost += 0.55
-		}
-		if aCost != bCost {
-			return aCost < bCost
-		}
-	}
-	return betterBuilderCandidate(a, b)
-}
-
-func betterBuilderCandidate(a, b builderCandidate) bool {
-	if a.block.Layer != b.block.Layer {
-		return a.block.Layer < b.block.Layer
-	}
-	aHot := a.hotbarSlot >= 0
-	bHot := b.hotbarSlot >= 0
-	if aHot != bHot {
-		return aHot
-	}
-	if a.plan.Priority != b.plan.Priority {
-		return a.plan.Priority < b.plan.Priority
-	}
-	return a.dist < b.dist
-}
-
-func playerIntersectsBlock(feet mgl32.Vec3, pos mcstructure.Pos) bool {
-	const eps = 0.001
-	pMinX, pMaxX := float64(feet.X())-0.3+eps, float64(feet.X())+0.3-eps
-	pMinY, pMaxY := float64(feet.Y())+eps, float64(feet.Y())+1.8-eps
-	pMinZ, pMaxZ := float64(feet.Z())-0.3+eps, float64(feet.Z())+0.3-eps
-
-	bMinX, bMaxX := float64(pos.X), float64(pos.X+1)
-	bMinY, bMaxY := float64(pos.Y), float64(pos.Y+1)
-	bMinZ, bMaxZ := float64(pos.Z), float64(pos.Z+1)
-
-	return pMinX < bMaxX && pMaxX > bMinX &&
-		pMinY < bMaxY && pMaxY > bMinY &&
-		pMinZ < bMaxZ && pMaxZ > bMinZ
-}
-
-func (m *AutoBuilder) blockInfoAt(w *World, pos mcstructure.Pos) (ok bool, hash uint32, name string) {
-	if w == nil || w.Self.Dimension != m.originDim {
-		return false, 0, ""
-	}
-	if w.BlockIDAt != nil {
-		rid, got := w.BlockIDAt(pos.X, pos.Y, pos.Z)
-		if !got {
-			return false, 0, ""
-		}
-		return true, rid, m.blockName(rid)
-	}
-	if w.BlockAt != nil || w.BlockStateAt != nil {
-		n, states, got := w.BlockState(pos.X, pos.Y, pos.Z)
-		if got {
-			return true, mcstructure.HashBlockState(n, states), n
-		}
-	}
-	return false, 0, ""
-}
-
-func (m *AutoBuilder) blockName(rid uint32) string {
-	if n, known := xray.BlockName(rid); known {
-		return n
-	}
-	if m.blueprint != nil {
-		if n, known := m.blueprint.PaletteHashToName[rid]; known {
-			return n
-		}
-	}
-	n, _, _ := mcstructure.VanillaState(rid)
-	return n
-}
-
-func (m *AutoBuilder) supportAt(w *World, pos mcstructure.Pos) (bool, string) {
-	ok, rid, name := m.blockInfoAt(w, pos)
-	if !ok {
-		return false, ""
-	}
-	if rid != 0 && replaceableBlockHashes[rid] {
-		return false, name
-	}
-	if name != "" {
-		if mcstructure.IsReplaceableBlock(name) || mcstructure.IsNonSolidBlock(name) {
-			return false, name
-		}
-		return true, name
-	}
-	return false, ""
-}
-
-func (m *AutoBuilder) classifyWorldCell(w *World, b mcstructure.PlacedBlock) (builderCellState, uint32, string) {
-	ok, rid, name := m.blockInfoAt(w, b.Pos)
-	if !ok {
-		return cellUnloaded, 0, ""
-	}
-	return classifyBuilderBlock(b, rid, name, m.strictStates.Value), rid, name
-}
-
-func classifyBuilderBlock(b mcstructure.PlacedBlock, rid uint32, name string, strict bool) builderCellState {
-	if rid == b.ExactHash {
-		return cellDone
-	}
-	if name != "" && name == b.Name && len(b.States) == 0 {
-		return cellDone
-	}
-	if mcstructure.SameIgnoringNeighborShape(rid, b.Name, b.States) {
-		return cellDone // stair corners and pane/fence/wall connections follow the neighbours
-	}
-	if !strict && name != "" && mcstructure.CanonicalBlockName(name) == mcstructure.CanonicalBlockName(b.Name) {
-		return cellDone
-	}
-	if b.DoublePlace {
-		_, states, _ := mcstructure.VanillaState(rid)
-		item, _, double, skip := mcstructure.ResolveSurvivalItem(name, states)
-		if name != "" && !skip && !double && item == b.ItemName {
-			return cellNeedsSecondSlab
-		}
-	}
-
-	if replaceableBlockHashes[rid] || (name != "" && mcstructure.IsReplaceableBlock(name)) {
-		return cellEmpty
-	}
-	return cellWrong
-}
-
-func (m *AutoBuilder) computeStats(w *World, eye mgl32.Vec3) builderStats {
-	if m.blueprint == nil {
-		return builderStats{}
-	}
-	reach := math.Min(m.reach.Value, builderMaxReach)
-	var st builderStats
-	evaluate := func(b mcstructure.PlacedBlock, linked bool) {
-		if !m.scoped(b) {
-			return
-		}
-		st.total++
-		if m.skipCells[b.Pos] {
-			return
-		}
-		cs, _, _ := m.classifyWorldCell(w, b)
-		switch cs {
-		case cellDone:
-			st.done++
-		case cellWrong:
-			st.wrong++
-			st.remaining++
-		case cellUnloaded:
-			st.unloaded++
-			st.remaining++
-		case cellEmpty, cellNeedsSecondSlab:
-			st.remaining++
-			if !linked && blockCenterDist(eye, protocol.BlockPos{b.Pos.X, b.Pos.Y, b.Pos.Z}) <= reach &&
-				findHotbarItemForBlock(w, b) >= 0 {
-				st.readyInReach++
-			}
-		}
-	}
-	for _, b := range m.blueprint.Blocks {
-		evaluate(b, false)
-	}
-	for _, b := range m.blueprint.Linked {
-		evaluate(b, true)
-	}
-	return st
-}
-
-func matchesBlueprintItem(invItemName string, b mcstructure.PlacedBlock) bool {
-	if invItemName == "" {
-		return false
-	}
-	norm := strings.ToLower(strings.TrimSpace(invItemName))
-	if norm == b.ItemName {
-		return true
-	}
-	for _, alt := range b.AltItems {
-		if norm == alt {
-			return true
-		}
-	}
-	return mcstructure.CanonicalBlockName(norm) == mcstructure.CanonicalBlockName(b.ItemName)
-}
-
-func findHotbarItemForBlock(w *World, b mcstructure.PlacedBlock) int {
-	if w == nil {
-		return -1
-	}
-	limit := min(9, len(w.Inventory))
-	for i := 0; i < limit; i++ {
-		it := w.Inventory[i]
-		if it.Stack.NetworkID == 0 || it.Stack.Count == 0 {
-			continue
-		}
-		if builderStackMatches(w, it, b) {
-			return i
-		}
-	}
-	return -1
-}
-
-func findMainInvItemForBlock(w *World, b mcstructure.PlacedBlock) int {
-	if w == nil || len(w.Inventory) <= 9 {
-		return -1
-	}
-	limit := min(36, len(w.Inventory))
-	for i := 9; i < limit; i++ {
-		it := w.Inventory[i]
-		if it.Stack.NetworkID == 0 || it.Stack.Count == 0 {
-			continue
-		}
-		if builderStackMatches(w, it, b) {
-			return i
-		}
-	}
-	return -1
-}
-
-func isProtectedHotbarItem(name string) bool {
-	base := strings.TrimPrefix(strings.ToLower(name), "minecraft:")
-	if base == "" {
-		return false
-	}
-	if itemMaxDurability(base) > 0 {
-		return true
-	}
-	switch base {
-	case "totem_of_undying", "water_bucket", "lava_bucket", "milk_bucket", "powder_snow_bucket",
-		"ender_pearl", "firework_rocket", "potion", "splash_potion", "lingering_potion",
-		"cooked_beef", "cooked_porkchop", "cooked_chicken", "cooked_mutton", "cooked_salmon",
-		"cooked_cod", "bread", "golden_apple", "enchanted_golden_apple", "golden_carrot",
-		"baked_potato", "apple", "melon_slice", "sweet_berries", "glow_berries", "carrot",
-		"pumpkin_pie", "cookie", "dried_kelp", "chorus_fruit", "mushroom_stew", "rabbit_stew",
-		"beetroot_soup", "suspicious_stew", "honey_bottle":
-		return true
-	}
-	return false
-}
-
-func (m *AutoBuilder) pickHotbarStageDest(w *World) (int, bool) {
-	if w == nil {
-		return -1, false
-	}
-	limit := min(9, len(w.Inventory))
-	// Prefer empty slot first.
-	for i := 0; i < limit; i++ {
-		it := w.Inventory[i]
-		if it.Stack.NetworkID == 0 || it.Stack.Count == 0 {
-			return i, true
-		}
-	}
-	// Otherwise pick a non-protected hotbar slot.
-	for i := limit - 1; i >= 0; i-- {
-		if !isProtectedHotbarItem(w.ItemName(w.Inventory[i])) {
-			return i, true
-		}
-	}
-	return -1, false
-}
-
-func (m *AutoBuilder) stageToHotbar(ctx Ctx, w *World, src int) bool {
-	if w == nil || m.pendingInv != nil || w.Container != nil || src < 9 || src >= min(36, len(w.Inventory)) {
-		return false
-	}
-	dst, ok := m.pickHotbarStageDest(w)
-	if !ok {
-		return false
-	}
-	from, to := w.Inventory[src], w.Inventory[dst]
-	if from.Stack.NetworkID == 0 || from.Stack.Count == 0 {
-		return false
-	}
-
-	var act protocol.StackRequestAction
-	var nextFrom protocol.ItemInstance
-	if to.Stack.NetworkID == 0 || to.Stack.Count == 0 {
-		place := &protocol.PlaceStackRequestAction{}
-		place.Count = byte(from.Stack.Count)
-		place.Source, place.Destination = minerSlotInfo(src, from), minerSlotInfo(dst, to)
-		act = place
-	} else {
-		act = &protocol.SwapStackRequestAction{
-			Source:      minerSlotInfo(src, from),
-			Destination: minerSlotInfo(dst, to),
-		}
-		nextFrom = to
-	}
-
-	move := &builderInventoryMove{id: w.Inv.NextRequestID(), deadline: m.tick + 120,
-		inventory: map[byte]protocol.ItemInstance{byte(src): nextFrom, byte(dst): from}}
-	move.finished = func(ok bool) {
-		if ok {
-			m.updateLoanStack(from, w.Inventory[dst])
-			m.updateLoanStack(to, w.Inventory[src])
-		}
-	}
-	m.pendingInv = move
-	fail := func() {
-		if m.pendingInv == move {
-			m.pendingInv = nil
-		}
-	}
-	if err := w.Inv.Send(ctx, w.Self.RuntimeID, protocol.ItemStackRequest{
-		RequestID: move.id,
-		Actions:   []protocol.StackRequestAction{act},
-	}, fail, func(r protocol.ItemStackResponse) { m.finishMove(ctx, w, move, r) }); err != nil {
-		fail()
-		return false
-	}
-	return true
-}
-
-func (m *AutoBuilder) anchorAtPlayer(w *World) {
-	if w == nil {
+// syncInsideCap keeps Full auto from walling itself out: while a block that is out of reach from beside the
+// build could go down now, nothing is built above its layer, so the player can still walk in.
+func (m *AutoBuilder) syncInsideCap(w *World) {
+	if m.insideEval != 0 && m.tick < m.insideEval+10 {
 		return
 	}
-	feet := w.Self.Feet()
-	m.origin = mcstructure.Pos{
-		X: int32(math.Floor(float64(feet.X()))),
-		Y: int32(math.Floor(float64(feet.Y()))),
-		Z: int32(math.Floor(float64(feet.Z()))),
+	was, feet := m.insideCap, standCell(w, w.Self.Pos.Sub(mgl32.Vec3{0, EyeHeight, 0})).Y
+	if w.Self.OnGround && (m.insideEval == 0 || feet < m.ground) {
+		m.ground = feet
 	}
-	m.originDim = w.Self.Dimension
-	m.hasOrigin = true
-}
-
-func (m *AutoBuilder) rebuildBlueprint() {
-	if m.structure == nil {
-		m.blueprint = nil
+	m.insideEval, m.insideCap = m.tick, 0
+	if m.job == nil || !m.job.Config.automatic() || m.layerMode.Value == "single" {
 		return
 	}
-	m.blueprint = m.structure.Transform(m.displayName(), m.origin, m.rotation, m.mirror)
-	m.activeLayer = 0
-	m.completedAnnounced = false
-	clear(m.places.inFlight)
-	clear(m.lateDrops)
-	clear(m.places.skipUntil)
-	clear(m.attempts)
-	m.dirty = true
-	m.hasEval = false
-}
-
-func (m *AutoBuilder) unloadBlueprint() {
-	m.structure = nil
-	m.blueprint = nil
-	m.loadedFile = ""
-	m.hasOrigin = false
-	m.activeLayer = 0
-	m.placedCount = 0
-	m.completedAnnounced = false
-	clear(m.places.inFlight)
-	clear(m.lateDrops)
-	clear(m.places.skipUntil)
-	clear(m.attempts)
-	m.dirty = true
-	m.hasEval = false
-}
-
-func (m *AutoBuilder) displayName() string {
-	if m.loadedFile != "" {
-		return filepath.Base(m.loadedFile)
-	}
-	if m.file.Value != "" {
-		return filepath.Base(m.file.Value)
-	}
-	return "structure"
-}
-
-func (m *AutoBuilder) structureDirs() []string {
-	var dirs []string
-	if m.configDir != "" {
-		dirs = append(dirs, filepath.Join(m.configDir, "structures"))
-	}
-	dirs = append(dirs, "structures")
-	return dirs
-}
-
-func (m *AutoBuilder) resolveStructurePath(name string) (string, error) {
-	clean := strings.TrimSpace(name)
-	if clean == "" {
-		return "", fmt.Errorf("specify a .mcstructure file")
-	}
-	candidates := []string{clean}
-	if !strings.HasSuffix(strings.ToLower(clean), ".mcstructure") {
-		candidates = append(candidates, clean+".mcstructure")
-	}
-	var search []string
-	for _, c := range candidates {
-		search = append(search, c)
-		if !filepath.IsAbs(c) {
-			for _, dir := range m.structureDirs() {
-				search = append(search, filepath.Join(dir, c))
-			}
+	lo, hi, fetches := m.blueprint.BoundsMin, m.blueprint.BoundsMax, m.job.Config.usesStorage() || carriedBoxes(w) > 0
+	for y, layer := range m.blueprint.Layers {
+		if lo.Y+int32(y) > m.ground+3 {
+			break // too high to walk in anyway
 		}
-	}
-	for _, p := range search {
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
-			return p, nil
-		}
-	}
-	return "", fmt.Errorf("structure %q not found (put .mcstructure files in %s)", name, m.structureDirs()[0])
-}
-
-func (m *AutoBuilder) loadStructureFile(name string, w *World, anchor bool) error {
-	path, err := m.resolveStructurePath(name)
-	if err != nil {
-		return err
-	}
-	st, err := mcstructure.LoadFile(path)
-	if err != nil {
-		return err
-	}
-	m.structure = st
-	m.loadedFile = name
-	m.file.Value = name
-	if anchor || !m.hasOrigin {
-		m.anchorAtPlayer(w)
-	}
-	m.rebuildBlueprint()
-	return nil
-}
-
-func (m *AutoBuilder) listStructureFiles() ([]string, string) {
-	seen := map[string]bool{}
-	var files []string
-	dirs := m.structureDirs()
-	for _, dir := range dirs {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			if e.IsDir() {
+		for _, i := range layer {
+			block := m.blueprint.Blocks[i]
+			edge := min(block.Pos.X-lo.X, hi.X-block.Pos.X, block.Pos.Z-lo.Z, hi.Z-block.Pos.Z)
+			if float64(edge) <= m.reach.Value-2 || !m.scoped(block) || m.skipCells[block.Pos] ||
+				m.attempts[block.Pos] >= m.maxAttempts.Value || !m.matchesFilter(w, block) {
 				continue
 			}
-			if strings.HasSuffix(strings.ToLower(e.Name()), ".mcstructure") && !seen[e.Name()] {
-				seen[e.Name()] = true
-				files = append(files, e.Name())
-			}
-		}
-	}
-	sort.Strings(files)
-	primary := "structures"
-	if len(dirs) > 0 {
-		primary = dirs[0]
-	}
-	return files, primary
-}
-
-func (m *AutoBuilder) computeMaterialSummaries(w *World) []mcstructure.MaterialSummary {
-	if m.blueprint == nil {
-		return nil
-	}
-	need := map[string]int{}
-	targets := map[string]mcstructure.PlacedBlock{}
-	for _, b := range m.blueprint.Blocks {
-		if !m.scoped(b) || m.skipCells[b.Pos] {
-			continue
-		}
-		cs, _, _ := m.classifyWorldCell(w, b)
-		if cs == cellDone {
-			continue
-		}
-		if b.ItemName == "" {
-			continue
-		}
-		need[b.ItemName]++
-		if b.DoublePlace && cs != cellNeedsSecondSlab {
-			need[b.ItemName]++
-		}
-		targets[b.ItemName] = b
-	}
-	invCounts := map[string]int{}
-	names := make([]string, 0, len(need))
-	for name := range need {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	if w != nil {
-		for _, it := range w.Inventory {
-			if it.Stack.NetworkID == 0 || it.Stack.Count == 0 {
+			if state, _, _ := m.classifyWorldCell(w, block); state != cellEmpty && state != cellNeedsMore {
 				continue
 			}
-			name := w.ItemName(it)
-			if target, ok := targets[name]; ok && builderStackMatches(w, it, target) {
-				invCounts[name] += int(it.Stack.Count)
+			if !fetches && findHotbarItemForBlock(w, block) < 0 && findMainInvItemForBlock(w, block) < 0 || m.needsSupport(w, block) {
 				continue
 			}
-			for _, candidate := range names {
-				if builderStackMatches(w, it, targets[candidate]) {
-					invCounts[candidate] += int(it.Stack.Count)
-					break
-				}
+			if limit := int32(y) + 1; limit != m.insideOff {
+				m.insideCap, m.left = limit, false
 			}
+			return
 		}
 	}
-	out := make([]mcstructure.MaterialSummary, 0, len(need))
-	for itemName, n := range need {
-		have := invCounts[itemName]
-		miss := max(0, n-have)
-		out = append(out, mcstructure.MaterialSummary{
-			ItemName:  itemName,
-			Needed:    n,
-			Have:      have,
-			Missing:   miss,
-			StackSize: mcstructure.StackSizeOr64(itemName),
-		})
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Missing != out[j].Missing {
-			return out[i].Missing > out[j].Missing
-		}
-		if out[i].Needed != out[j].Needed {
-			return out[i].Needed > out[j].Needed
-		}
-		return out[i].ItemName < out[j].ItemName
-	})
-	return out
+	m.leave = m.leave || was > 0
 }
 
-func (m *AutoBuilder) chestHintFor(w *World, itemName string) string {
-	if m.mgr == nil || w == nil {
-		return ""
-	}
-	mod, ok := m.mgr.byID["chestindex"]
-	if !ok {
-		return ""
-	}
-	ci, ok := mod.(*ChestIndex)
-	if !ok {
-		return ""
-	}
-	short := strings.TrimPrefix(itemName, "minecraft:")
-	dim := w.Self.Dimension
-	matches := ci.Search(short, &dim)
-	if len(matches) == 0 {
-		return ""
-	}
-	best := matches[0]
-	bestDist := math.MaxFloat64
-	for _, cm := range matches {
-		dx := float64(cm.X) + 0.5 - float64(w.Self.Pos.X())
-		dy := float64(cm.Y) + 0.5 - float64(w.Self.Pos.Y())
-		dz := float64(cm.Z) + 0.5 - float64(w.Self.Pos.Z())
-		d := dx*dx + dy*dy + dz*dz
-		if d < bestDist {
-			bestDist = d
-			best = cm
-		}
-	}
-	return fmt.Sprintf(" [chest @(%d,%d,%d) x%d]", best.X, best.Y, best.Z, best.Count)
-}
-
-func (m *AutoBuilder) HandleCommand(ctx Ctx, w *World, _ string, args []string) error {
-	if len(args) == 0 || strings.EqualFold(args[0], "status") {
-		return ctx.Say(m.statusLine(w))
-	}
-	sub := strings.ToLower(args[0])
-	if m.job != nil {
-		switch sub {
-		case "start", "resume", "stop", "pause", "preview", "restart", "verify", "repair", "recalculate", "emergency":
-			if err := m.controlJob(ctx, w, BuilderCommand{Action: sub}); err != nil {
-				return ctx.Say("AutoBuild: " + err.Error())
-			}
-			return ctx.Say(m.statusLine(w))
-		case "load", "here", "origin", "move", "rotate", "mirror", "layer", "clear":
-			return ctx.Say("Apply placement changes on the AutoBuild tab.")
-		}
-	}
-	switch sub {
-	case "help":
-		return ctx.Say("Usage: .build <list|load <file> [here]|here|origin <x> <y> <z>|move <dx> <dy> <dz>|rotate [deg|cw|ccw]|mirror [none|x|z]|layer [auto|single|all|+|-|n]|mode [manual|semi|automatic|full]|filter [held|all|<block>]|labels [on|off]|autoselect [on|off]|airplace [on|off]|realmsafe [on|off]|night [on|off]|replace [on|off]|terrain [on|off]|look|mats|missing|preview|start|stop|clear|status>")
-
-	case "look":
-		if m.blueprint == nil || w == nil {
-			return ctx.Say("AutoBuilder: load a structure first (.build load <file>)")
-		}
-		focus, cs, ok := m.lookAtBlueprintCell(w)
-		if !ok {
-			return ctx.Say("AutoBuilder: look directly at a highlighted blueprint block within 8 blocks.")
-		}
-		hint := formatBuilderBlockHint(focus)
-		invNote := "missing" + m.chestHintFor(w, focus.ItemName)
-		if hb := findHotbarItemForBlock(w, focus); hb >= 0 {
-			invNote = fmt.Sprintf("hotbar slot %d", hb+1)
-		} else if main := findMainInvItemForBlock(w, focus); main >= 0 {
-			invNote = fmt.Sprintf("inventory slot %d", main+1)
-		}
-		stateNote := "place"
-		if cs == cellWrong {
-			_, _, found := m.blockInfoAt(w, focus.Pos)
-			stateNote = fmt.Sprintf("replace %s", strings.TrimPrefix(found, "minecraft:"))
-		} else if cs == cellNeedsSecondSlab {
-			stateNote = "2nd slab"
-		}
-		return ctx.Say(fmt.Sprintf("AutoBuilder @(%d,%d,%d): %s [%s | %s]", focus.Pos.X, focus.Pos.Y, focus.Pos.Z, hint, stateNote, invNote))
-
-	case "mode":
-		if len(args) < 2 {
-			cur := m.mode.Value
-			if m.job != nil {
-				cur = m.job.Config.Mode
-			}
-			return ctx.Say("AutoBuilder mode = " + cur)
-		}
-		arg := strings.ToLower(args[1])
-		if m.job != nil {
-			if err := m.controlJob(ctx, w, BuilderCommand{Action: "set_mode", Mode: arg}); err != nil {
-				return ctx.Say("AutoBuild: " + err.Error())
-			}
-			return ctx.Say("AutoBuilder mode = " + m.job.Config.Mode)
-		}
-		switch arg {
-		case "manual", "preview":
-			_ = m.mode.Set("preview")
-		case "semi", "build":
-			_ = m.mode.Set("build")
-		default:
-			return ctx.Say("Usage: .build mode <manual|semi> (or use AutoBuild tab for automatic/full)")
-		}
-		m.dirty = true
-		return ctx.Say("AutoBuilder mode = " + m.mode.Value)
-
-	case "night":
-		if len(args) >= 2 {
-			_ = m.allowNight.Set(args[1])
-		} else {
-			m.allowNight.Value = !m.allowNight.Value
-		}
-		if m.job != nil {
-			m.job.Config.AllowNight = m.allowNight.Value
-			_ = m.checkpoint()
-		}
-		return ctx.Say("AutoBuilder build at night " + onOff(m.allowNight.Value))
-
-	case "replace":
-		if m.job == nil {
-			return ctx.Say("AutoBuilder: configure a job in the AutoBuild tab to enable block replacement.")
-		}
-		if len(args) >= 2 {
-			m.job.Config.Replace = strings.EqualFold(args[1], "on") || strings.EqualFold(args[1], "true")
-		} else {
-			m.job.Config.Replace = !m.job.Config.Replace
-		}
-		m.repairing = m.job.Config.Replace && m.job.Config.Mode != "manual"
-		_ = m.checkpoint()
-		return ctx.Say("AutoBuilder replace conflicts " + onOff(m.job.Config.Replace))
-
-	case "terrain":
-		if m.job == nil {
-			return ctx.Say("AutoBuilder: configure a job in the AutoBuild tab to enable terrain clearing.")
-		}
-		if len(args) >= 2 {
-			m.job.Config.Terrain = strings.EqualFold(args[1], "on") || strings.EqualFold(args[1], "true")
-		} else {
-			m.job.Config.Terrain = !m.job.Config.Terrain
-		}
-		_ = m.checkpoint()
-		return ctx.Say("AutoBuilder terrain clearing " + onOff(m.job.Config.Terrain))
-
-	case "filter":
-		if len(args) < 2 {
-			cur := normalizeBuilderFilter(m.filterBlock.Value)
-			if cur == "" {
-				cur = "all"
-			}
-			return ctx.Say("AutoBuilder block filter = " + cur + " (.build filter <held|all|<block>>)")
-		}
-		norm := normalizeBuilderFilter(strings.Join(args[1:], " "))
-		m.filterBlock.Value = norm
-		m.dirty = true
-		m.hasEval = false
-		m.layerEval = 0
-		if m.job != nil {
-			m.job.Config.FilterBlock = norm
-			_ = m.checkpoint()
-		}
-		if norm == "" {
-			norm = "all"
-		}
-		return ctx.Say("AutoBuilder block filter = " + norm)
-
-	case "labels":
-		if len(args) >= 2 {
-			_ = m.showLabels.Set(args[1])
-		} else {
-			m.showLabels.Value = !m.showLabels.Value
-		}
-		m.dirty = true
-		m.hasEval = false
-		if m.job != nil {
-			m.job.Config.Labels = m.showLabels.Value
-			_ = m.checkpoint()
-		}
-		return ctx.Say("AutoBuilder block labels " + onOff(m.showLabels.Value))
-
-	case "autoselect":
-		if len(args) >= 2 {
-			_ = m.autoSelect.Set(args[1])
-		} else {
-			m.autoSelect.Value = !m.autoSelect.Value
-		}
-		if m.job != nil {
-			m.job.Config.AutoSelect = m.autoSelect.Value
-			_ = m.checkpoint()
-		}
-		return ctx.Say("AutoBuilder manual auto-select " + onOff(m.autoSelect.Value))
-
-	case "airplace":
-		if len(args) >= 2 {
-			_ = m.airPlace.Set(args[1])
-		} else {
-			m.airPlace.Value = !m.airPlace.Value
-		}
-		if m.job != nil {
-			m.job.Config.AirPlace = m.airPlace.Value
-			_ = m.checkpoint()
-		}
-		m.dirty, m.hasEval = true, false
-		return ctx.Say("AutoBuilder air place " + onOff(m.airPlace.Value))
-
-	case "realmsafe":
-		if len(args) >= 2 {
-			_ = m.realmSafe.Set(args[1])
-		} else {
-			m.realmSafe.Value = !m.realmSafe.Value
-		}
-		if m.job != nil {
-			m.job.Config.RealmSafe = m.realmSafe.Value
-			_ = m.checkpoint()
-		}
-		return ctx.Say("AutoBuilder Realm-safe timing " + onOff(m.realmSafe.Value))
-
-	case "list":
-		files, dir := m.listStructureFiles()
-		if len(files) == 0 {
-			return ctx.Say(fmt.Sprintf("AutoBuilder: no .mcstructure files in %s", dir))
-		}
-		return ctx.Say(fmt.Sprintf("AutoBuilder structures (%s): %s", dir, strings.Join(files, ", ")))
-
-	case "load":
-		if len(args) < 2 {
-			return ctx.Say("Usage: .build load <file> [here]")
-		}
-		anchorHere := false
-		nameParts := args[1:]
-		if len(nameParts) > 1 && strings.EqualFold(nameParts[len(nameParts)-1], "here") {
-			anchorHere = true
-			nameParts = nameParts[:len(nameParts)-1]
-		}
-		fileArg := strings.Join(nameParts, " ")
-		if err := m.loadStructureFile(fileArg, w, anchorHere || !m.hasOrigin); err != nil {
-			return ctx.Say("§cAutoBuilder:§r " + err.Error())
-		}
-		var top []string
-		for i, mat := range m.computeMaterialSummaries(w) {
-			if i >= 5 {
-				break
-			}
-			top = append(top, fmt.Sprintf("%s %s", strings.TrimPrefix(mat.ItemName, "minecraft:"), mcstructure.FormatStackCount(mat.Needed)))
-		}
-		skipMsg := ""
-		if m.structure.Skipped > 0 {
-			skipMsg = fmt.Sprintf(", skipped %d non-survival", m.structure.Skipped)
-		}
-		return ctx.Say(fmt.Sprintf("AutoBuilder loaded %s (%dx%dx%d, %d blocks%s) at (%d,%d,%d). Top mats: %s",
-			m.displayName(), m.blueprint.Size[0], m.blueprint.Size[1], m.blueprint.Size[2],
-			len(m.blueprint.Blocks), skipMsg, m.origin.X, m.origin.Y, m.origin.Z, strings.Join(top, ", ")))
-
-	case "here":
-		if m.structure == nil {
-			return ctx.Say("AutoBuilder: load a structure first (.build load <file>)")
-		}
-		m.anchorAtPlayer(w)
-		m.rebuildBlueprint()
-		return ctx.Say(fmt.Sprintf("AutoBuilder origin set to (%d,%d,%d)", m.origin.X, m.origin.Y, m.origin.Z))
-
-	case "origin":
-		if len(args) < 4 {
-			return ctx.Say("Usage: .build origin <x> <y> <z>")
-		}
-		x, err1 := strconv.Atoi(args[1])
-		y, err2 := strconv.Atoi(args[2])
-		z, err3 := strconv.Atoi(args[3])
-		if err1 != nil || err2 != nil || err3 != nil {
-			return ctx.Say("Usage: .build origin <x> <y> <z>")
-		}
-		m.origin = mcstructure.Pos{X: int32(x), Y: int32(y), Z: int32(z)}
-		if w != nil {
-			m.originDim = w.Self.Dimension
-		}
-		m.hasOrigin = true
-		m.rebuildBlueprint()
-		return ctx.Say(fmt.Sprintf("AutoBuilder origin set to (%d,%d,%d)", m.origin.X, m.origin.Y, m.origin.Z))
-
-	case "move":
-		if len(args) < 4 {
-			return ctx.Say("Usage: .build move <dx> <dy> <dz>")
-		}
-		dx, err1 := strconv.Atoi(args[1])
-		dy, err2 := strconv.Atoi(args[2])
-		dz, err3 := strconv.Atoi(args[3])
-		if err1 != nil || err2 != nil || err3 != nil {
-			return ctx.Say("Usage: .build move <dx> <dy> <dz>")
-		}
-		if !m.hasOrigin {
-			m.anchorAtPlayer(w)
-		}
-		m.origin.X += int32(dx)
-		m.origin.Y += int32(dy)
-		m.origin.Z += int32(dz)
-		m.rebuildBlueprint()
-		return ctx.Say(fmt.Sprintf("AutoBuilder moved origin to (%d,%d,%d)", m.origin.X, m.origin.Y, m.origin.Z))
-
-	case "rotate":
-		if len(args) < 2 || strings.EqualFold(args[1], "cw") {
-			m.rotation = mcstructure.NormalizeRotation(m.rotation + 90)
-		} else if strings.EqualFold(args[1], "ccw") {
-			m.rotation = mcstructure.NormalizeRotation(m.rotation - 90)
-		} else {
-			deg, err := strconv.Atoi(args[1])
-			if err != nil {
-				return ctx.Say("Usage: .build rotate [0|90|180|270|cw|ccw]")
-			}
-			m.rotation = mcstructure.NormalizeRotation(deg)
-		}
-		m.rebuildBlueprint()
-		return ctx.Say(fmt.Sprintf("AutoBuilder rotation = %d°", m.rotation))
-
-	case "mirror":
-		if len(args) < 2 {
-			switch m.mirror {
-			case "none":
-				m.mirror = "x"
-			case "x":
-				m.mirror = "z"
-			default:
-				m.mirror = "none"
-			}
-		} else {
-			m.mirror = mcstructure.NormalizeMirror(args[1])
-		}
-		m.rebuildBlueprint()
-		return ctx.Say("AutoBuilder mirror = " + m.mirror)
-
-	case "layer":
-		if len(args) < 2 {
-			return ctx.Say(fmt.Sprintf("AutoBuilder layer mode=%s layer=%d", m.layerMode.Value, m.activeLayer))
-		}
-		arg := strings.ToLower(args[1])
-		switch arg {
-		case "auto", "single", "all":
-			_ = m.layerMode.Set(arg)
-			m.dirty = true
-			return ctx.Say(fmt.Sprintf("AutoBuilder layer mode = %s (layer %d)", m.layerMode.Value, m.activeLayer))
-		case "+", "up":
-			m.activeLayer++
-			if m.blueprint != nil && int(m.activeLayer) >= len(m.blueprint.Layers) {
-				m.activeLayer = max(0, int32(len(m.blueprint.Layers)-1))
-			}
-			_ = m.layerMode.Set("single")
-			m.dirty = true
-			return ctx.Say(fmt.Sprintf("AutoBuilder layer = %d (single mode)", m.activeLayer))
-		case "-", "down":
-			m.activeLayer = max(0, m.activeLayer-1)
-			_ = m.layerMode.Set("single")
-			m.dirty = true
-			return ctx.Say(fmt.Sprintf("AutoBuilder layer = %d (single mode)", m.activeLayer))
-		default:
-			n, err := strconv.Atoi(arg)
-			if err != nil || n < 0 {
-				return ctx.Say("Usage: .build layer [auto|single|all|+|-|<n>]")
-			}
-			m.activeLayer = int32(n)
-			if m.blueprint != nil && int(m.activeLayer) >= len(m.blueprint.Layers) {
-				m.activeLayer = max(0, int32(len(m.blueprint.Layers)-1))
-			}
-			_ = m.layerMode.Set("single")
-			m.dirty = true
-			return ctx.Say(fmt.Sprintf("AutoBuilder layer = %d (single mode)", m.activeLayer))
-		}
-
-	case "mats", "materials", "missing":
-		if m.blueprint == nil {
-			return ctx.Say("AutoBuilder: load a structure first (.build load <file>)")
-		}
-		mats := m.computeMaterialSummaries(w)
-		if len(mats) == 0 {
-			return ctx.Say("AutoBuilder: all blueprint blocks are already placed!")
-		}
-		onlyMissing := sub == "missing"
-		var lines []string
-		for _, mat := range mats {
-			if onlyMissing && mat.Missing == 0 {
-				continue
-			}
-			short := strings.TrimPrefix(mat.ItemName, "minecraft:")
-			if mat.Missing > 0 {
-				hint := m.chestHintFor(w, mat.ItemName)
-				lines = append(lines, fmt.Sprintf("%s need %s (have %d, missing %s)%s",
-					short, mcstructure.FormatStackCount(mat.Needed), mat.Have, mcstructure.FormatStackCount(mat.Missing), hint))
-			} else {
-				lines = append(lines, fmt.Sprintf("%s need %s (OK)", short, mcstructure.FormatStackCount(mat.Needed)))
-			}
-			if len(lines) >= 8 {
-				break
-			}
-		}
-		if len(lines) == 0 {
-			return ctx.Say("AutoBuilder: you have all required materials in inventory!")
-		}
-		return ctx.Say("AutoBuilder materials:\n" + strings.Join(lines, "\n"))
-
-	case "preview":
-		if m.structure == nil {
-			return ctx.Say("AutoBuilder: load a structure first (.build load <file>)")
-		}
-		_ = m.mode.Set("preview")
-		if !m.hasOrigin {
-			m.anchorAtPlayer(w)
-			m.rebuildBlueprint()
-		}
-		m.setEnabled(true)
-		m.dirty = true
-		return ctx.Say(fmt.Sprintf("AutoBuilder preview §aON§r (%s at %d,%d,%d)", m.displayName(), m.origin.X, m.origin.Y, m.origin.Z))
-
-	case "start":
-		if m.structure == nil {
-			return ctx.Say("AutoBuilder: load a structure first (.build load <file>)")
-		}
-		if w != nil && !builderSurvival(w) {
-			return ctx.Say(fmt.Sprintf("§cAutoBuilder:§r survival mode only (current gamemode %d); use .build preview to inspect", w.Self.GameMode))
-		}
-		_ = m.mode.Set("build")
-		if !m.hasOrigin {
-			m.anchorAtPlayer(w)
-			m.rebuildBlueprint()
-		}
-		m.resetTransient(w)
-		m.completedAnnounced = false
-		m.setEnabled(true)
-		return ctx.Say(fmt.Sprintf("AutoBuilder §aON§r — building %s (%d blocks) at (%d,%d,%d) rot=%d° mirror=%s",
-			m.displayName(), len(m.blueprint.Blocks), m.origin.X, m.origin.Y, m.origin.Z, m.rotation, m.mirror))
-
-	case "stop", "pause":
-		m.setEnabled(false)
-		m.releaseBorrowedSlot(ctx, w)
-		m.resetTransient(w)
-		_ = m.clearHologram(ctx)
-		_ = m.clearHUD(ctx)
-		return ctx.Say("AutoBuilder §cOFF§r (blueprint kept loaded).")
-
-	case "clear":
-		m.setEnabled(false)
-		m.releaseBorrowedSlot(ctx, w)
-		m.resetTransient(w)
-		m.unloadBlueprint()
-		_ = m.clearHologram(ctx)
-		_ = m.clearHUD(ctx)
-		return ctx.Say("AutoBuilder cleared.")
-
-	default:
-		return ctx.Say("Usage: .build <list|load|here|origin|move|rotate|mirror|layer|filter|labels|autoselect|airplace|realmsafe|mats|missing|preview|start|stop|clear|status>")
+// liftInsideCap gives up on the inside once the player has stood idle for long: it cannot be reached.
+func (m *AutoBuilder) liftInsideCap(p *packet.PlayerAuthInput) {
+	if m.insideCap > 0 && p.Tick >= m.idleFrom+builderLookTicks && len(m.navigator.route) == 0 {
+		m.insideOff, m.insideCap = m.insideCap, 0
 	}
 }
 
-func (m *AutoBuilder) statusLine(w *World) string {
-	if m.blueprint == nil {
-		return fmt.Sprintf("AutoBuilder [%s] no structure loaded (.build load <file>)", onOff(m.Enabled()))
+// reachFurther lets Full auto use the longest reach once nothing else gets it on. A Reach set below the
+// default is a choice, and stays.
+func (m *AutoBuilder) reachFurther(w *World, p *packet.PlayerAuthInput) {
+	if m.job == nil || !m.job.Config.automatic() || m.reach.Value < builderDefaultReach || m.reach.Value >= builderMaxReach ||
+		p.Tick < m.idleFrom+builderLookTicks || len(m.navigator.route) > 0 || len(m.climbTargets(w, posFromVec3(p.Position))) == 0 {
+		return
 	}
-	var eye mgl32.Vec3
-	if w != nil {
-		eye = w.Self.Pos
-	}
-	st := m.computeStats(w, eye)
-	gmNote := "survival"
-	if w != nil && !builderSurvival(w) {
-		gmNote = fmt.Sprintf("non-survival(%d)", w.Self.GameMode)
-	}
-	return fmt.Sprintf("AutoBuilder [%s] %s mode=%s gm=%s origin=(%d,%d,%d) rot=%d° mirror=%s layer=%s:%d progress=%d/%d wrong=%d",
-		onOff(m.Enabled()), m.displayName(), m.mode.Value, gmNote,
-		m.origin.X, m.origin.Y, m.origin.Z, m.rotation, m.mirror,
-		m.layerMode.Value, m.activeLayer, st.done, st.total, st.wrong)
+	m.reach.Value = builderMaxReach
+	m.climb.tried, m.navigator.nowhere, m.idleFrom = nil, false, p.Tick
+	m.addJobEvent(fmt.Sprintf("Using Reach %v for the last blocks.", builderMaxReach))
 }

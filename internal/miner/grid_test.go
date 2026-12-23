@@ -37,6 +37,9 @@ func TestClassify(t *testing.T) {
 		"barrier": Unbreakable, "end_portal_frame": Unbreakable, "reinforced_deepslate": Unbreakable,
 		"kelp": Water, "mob_spawner": Avoid, "chest": Unbreakable, "barrel": Unbreakable,
 		"red_shulker_box": Unbreakable, "oak_door": Unbreakable, "white_wool": Unbreakable, "crafting_table": Unbreakable,
+		"leaf_litter": Passable, "minecraft:wildflowers": Passable, "oak_sapling": Passable, "red_tulip": Passable, "reeds": Passable, "rail": Passable, "stone_button": Passable, "light_block_7": Passable,
+		"stone_pressure_plate": Solid, "sweet_berry_bush": Solid, "wheat": Solid,
+		"moss_carpet": Passable, "red_carpet": Passable, "oak_slab": Solid,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := Classify(name); got != want {

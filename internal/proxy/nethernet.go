@@ -1,9 +1,11 @@
 package proxy
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net"
+	"time"
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/pion/ice/v4"
@@ -11,6 +13,14 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft"
 	"golang.org/x/oauth2"
 )
+
+// joinTimeout is how long a joining game may take to connect. On a first join it waits for you to answer
+// "Trust this server?", which the library's 20 seconds turned into "Multiplayer Connection Failed".
+const joinTimeout = 2 * time.Minute
+
+func joinContext(parent context.Context, _ *nethernet.Conn) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(parent, joinTimeout)
+}
 
 // ListenNetherNet uses the same loopback port for HTTP signaling and gameplay
 // datagrams, so MuMu can forward each with a separate TCP/UDP bridge.
@@ -47,6 +57,7 @@ func listenNetherNet(addr, keyPath string, target Target, src oauth2.TokenSource
 	network := minecraft.NetherNet{Log: log, ListenConfig: nethernet.ListenConfig{
 		API:                 webrtc.NewAPI(webrtc.WithSettingEngine(settings)),
 		IssueServerIdentity: issue,
+		ConnContext:         joinContext,
 	}}
 	p, err := listen(network, udp.LocalAddr().String(), target, src, log)
 	if err != nil {

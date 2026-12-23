@@ -17,10 +17,12 @@ const (
 	beaconShapeNamespace uint64  = 0x5750 << 48
 	beaconClampDist      float64 = 64.0
 	beaconRenderDist     float32 = 96.0
-	beaconLabelScale     float32 = 1.6
-	beaconSelectedScale  float32 = 2.6
-	beaconMoveThreshold  float32 = 4.0
-	beaconMinInterval            = time.Second
+	// Label scale per block of distance, so a label is as easy to read at 64 blocks as at 10.
+	beaconLabelScale    float32 = 0.17
+	beaconSelectedScale float32 = 0.22
+	beaconMinScale      float32 = 1
+	beaconMoveThreshold float32 = 4.0
+	beaconMinInterval           = time.Second
 )
 
 var (
@@ -44,6 +46,7 @@ type beaconSig struct {
 	text string
 	pos  mgl32.Vec3
 	col  color.RGBA
+	size float32
 }
 
 type beaconEntry struct {
@@ -103,7 +106,12 @@ func (b *beaconTracker) Sync(dim int32, px, py, pz float32, targets []beaconTarg
 			}
 		}
 		text := fmt.Sprintf("%s %dm", t.name, int(math.Round(dist)))
-		desired[t.key] = beaconSig{dim: dim, text: text, pos: pos, col: t.col}
+		perBlock := beaconLabelScale
+		if t.col == beaconColorSelected {
+			perBlock = beaconSelectedScale
+		}
+		size := max(beaconMinScale, perBlock*float32(min(math.Round(dist), beaconClampDist)))
+		desired[t.key] = beaconSig{dim: dim, text: text, pos: pos, col: t.col, size: size}
 	}
 
 	var delta []protocol.PrimitiveShape
@@ -126,16 +134,12 @@ func (b *beaconTracker) Sync(dim int32, px, py, pz float32, targets []beaconTarg
 			id = b.allocID()
 		}
 		b.active[key] = beaconEntry{id: id, sig: sig}
-		scale := beaconLabelScale
-		if sig.col == beaconColorSelected {
-			scale = beaconSelectedScale
-		}
 		delta = append(delta, protocol.PrimitiveShape{
 			NetworkID:         id,
 			DimensionID:       protocol.Option(sig.dim),
 			Type:              protocol.Option(protocol.PrimitiveShapeText),
 			Location:          protocol.Option(sig.pos),
-			Scale:             protocol.Option(scale),
+			Scale:             protocol.Option(sig.size),
 			MaxRenderDistance: protocol.Option(beaconRenderDist),
 			Colour:            protocol.Option(sig.col),
 			ExtraShapeData: &protocol.TextShape{

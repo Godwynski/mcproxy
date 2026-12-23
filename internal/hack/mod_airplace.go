@@ -79,9 +79,8 @@ func (m *AirPlace) rewrite(w *World, use *protocol.UseItemTransactionData, eye m
 	if name, loaded := w.Block(target[0], target[1], target[2]); !loaded || !isAirBlock(name) {
 		return false
 	}
-	feet := eye.Sub(mgl32.Vec3{0, EyeHeight, 0})
-	fx, fy, fz := int32(math.Floor(float64(feet.X()))), int32(math.Floor(float64(feet.Y()))), int32(math.Floor(float64(feet.Z())))
-	if target[0] == fx && target[2] == fz && (target[1] == fy || target[1] == fy+1) {
+	feet := posFromVec3(eye.Sub(mgl32.Vec3{0, EyeHeight, 0}))
+	if target[0] == feet.X && target[2] == feet.Z && (target[1] == feet.Y || target[1] == feet.Y+1) {
 		return false // would place inside the player
 	}
 	*use = clickBlockUse(w, target, 1, mgl32.Vec3{0.5, 0.5, 0.5}, int(use.HotBarSlot), use.HeldItem, eye)

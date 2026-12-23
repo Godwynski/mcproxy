@@ -336,3 +336,27 @@ func TestClientSlotPickAfterOurSwitchStillCounts(t *testing.T) {
 		t.Fatal("pick of slot 7 swallowed by an expired echo")
 	}
 }
+
+func TestAutoEatKeepsPreciousFoodForLast(t *testing.T) {
+	w := testWorld()
+	w.ItemNames[40], w.ItemNames[41] = "minecraft:enchanted_golden_apple", "minecraft:bread"
+	w.Inventory[0], w.Inventory[5] = item(40, 1), item(41, 3)
+	if slot, _, ok := autoeatFindAllowedFood(w, nil); !ok || slot != 5 {
+		t.Fatalf("slot %d ok=%v, want the bread in slot 5", slot, ok)
+	}
+	if slot, _, ok := autoeatFindAllowedFood(w, map[string]bool{"minecraft:enchanted_golden_apple": true}); !ok || slot != 0 {
+		t.Fatalf("slot %d ok=%v, want the one allowed food", slot, ok)
+	}
+	w.Inventory[5] = item(13, 1) // cobblestone
+	w.Self.Hunger = 7
+	if _, _, ok := autoeatFindAllowedFood(w, nil); ok {
+		t.Fatal("spent the apple while there is still hunger to sprint")
+	}
+	w.Self.Hunger = 6
+	if slot, _, ok := autoeatFindAllowedFood(w, nil); !ok || slot != 0 {
+		t.Fatalf("slot %d ok=%v, want the apple when nothing else is left", slot, ok)
+	}
+	if _, _, ok := autoeatFindAllowedFood(w, map[string]bool{"minecraft:bread": true}); ok {
+		t.Fatal("ate a food that is not allowed")
+	}
+}

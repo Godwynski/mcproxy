@@ -1,6 +1,7 @@
 package hack
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -44,22 +45,22 @@ func TestSupervisorTemporaryPacketToKeysRecoveryAndReengage(t *testing.T) {
 		})
 		env.step()
 	}
-	if env.mod.moveMode.Value != "keys" || !env.mod.sv.packetRecovering {
+	if !env.mod.keyMode() || env.mod.packetMode() || !env.mod.sv.packetRecovering {
 		t.Fatalf("expected temporary keys recovery after correction burst, move=%q recovering=%v reason=%q",
 			env.mod.moveMode.Value, env.mod.sv.packetRecovering, env.mod.sv.recoveryReason)
 	}
-	if !strings.Contains(env.mod.statusLine(env.w), "recovery=packet-resync(1/3)") {
+	if !strings.Contains(env.mod.statusLine(env.w), "getting unstuck") {
 		t.Fatalf("statusLine missing recovery telemetry: %s", env.mod.statusLine(env.w))
 	}
 
 	// After settling in temporary keys mode, supervisor should re-engage packet mode automatically.
 	for i := 0; i < minerPacketKeysStepTicks+minerPacketSettleTicks+5; i++ {
 		env.step()
-		if env.mod.moveMode.Value == "packet" && !env.mod.sv.packetRecovering {
+		if env.mod.packetMode() && !env.mod.sv.packetRecovering {
 			break
 		}
 	}
-	if env.mod.moveMode.Value != "packet" || env.mod.sv.packetRecovering {
+	if !env.mod.packetMode() || env.mod.sv.packetRecovering {
 		t.Fatalf("did not re-engage packet mode after temporary keys recovery: move=%q recovering=%v",
 			env.mod.moveMode.Value, env.mod.sv.packetRecovering)
 	}
@@ -80,18 +81,93 @@ func TestSupervisorRepeatedCorrectionsExhaustRetries(t *testing.T) {
 			if !env.mod.sv.packetRecovering {
 				t.Fatalf("attempt %d: expected packetRecovering=true", attempt+1)
 			}
-			env.mod.moveMode.Value = "packet"
+			env.mod.sv.keysFallback = false
 			env.mod.sv.packetRecovering = false
 		}
 	}
 	if env.mod.sv.packetRecovering {
 		t.Fatalf("expected packetRecovering=false once retries exhausted")
 	}
-	if env.mod.moveMode.Value != "keys" {
+	if !env.mod.keyMode() || env.mod.packetMode() {
 		t.Fatalf("expected permanent keys fallback, got %q", env.mod.moveMode.Value)
 	}
 	if env.mod.sv.recoveryReason != "keys-fallback(retries-exhausted)" {
 		t.Fatalf("recoveryReason = %q, want keys-fallback(retries-exhausted)", env.mod.sv.recoveryReason)
+	}
+}
+
+// Falling back to keys is for this run only: it must never reach hacks.json as the user's choice.
+func TestKeysFallbackLeavesTheMovementSettingAlone(t *testing.T) {
+	env := newPacketMinerEnv(t)
+	env.mod.SetWalker(&fakeMinerWalker{}, nil)
+	for attempt := 0; attempt <= minerMaxPacketRecoveries; attempt++ { // temporary, then for good
+		startSupervisorTestMiner(t, env)
+		env.step()
+		env.mod.sv.packetRecoverCount = attempt
+		env.mod.handlePacketRejection(env.ctx, env.w, "repeated lag")
+		if got := env.mod.moveMode.String(); got != "packet" || !env.mod.keyMode() {
+			t.Fatalf("attempt %d: setting = %q keyMode = %v, want packet and true", attempt, got, env.mod.keyMode())
+		}
+		if _, err := env.mgr.Command(".miner stop"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	startSupervisorTestMiner(t, env)
+	if !env.mod.packetMode() {
+		t.Fatal("the next run must start with packets again")
+	}
+}
+
+func TestMinerStopsWhenMuMuTakesNoKeys(t *testing.T) {
+	env := newMinerTestEnv(t, miner.Pos{X: 0, Y: 0, Z: 0}, true)
+	env.fillBox(-8, -4, -8, 8, 6, 24, "minecraft:stone")
+	env.fillBox(0, 0, 0, 0, 1, 0, "minecraft:air")
+	if _, err := env.mgr.Command(".miner area pos1 -3 0 17"); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = env.mgr.Command(".miner area pos2 -2 0 18")
+	_, _ = env.mgr.Command(".miner area start side")
+	press := func(err error) {
+		env.walker.mu.Lock()
+		env.walker.err = err
+		env.walker.mu.Unlock()
+		env.mod.yaw.stop()
+		env.mod.forwardHeld = false
+		env.mod.setForward(env.ctx, env.w, true)
+		_ = env.mod.OnTick(env.ctx, env.w)
+	}
+	gone := errors.New("Start MuMu, then try again.")
+	press(gone)
+	if env.mod.state == minerStateHalted {
+		t.Fatalf("one refused press must not stop the miner: %q", env.lastSaid())
+	}
+	press(nil)
+	if env.mod.walkFails != 0 {
+		t.Fatalf("an accepted press must start the count again, got %d", env.mod.walkFails)
+	}
+	for range minerMaxWalkFails {
+		press(gone)
+	}
+	if env.mod.state != minerStateHalted {
+		t.Fatal("kept mining although MuMu takes no keys")
+	}
+	want := "Diamond Miner: area mining stopped: cannot press keys in MuMu. Start MuMu, then try again. Or set Move with to Packets."
+	if got := env.lastSaid(); got != want {
+		t.Fatalf("said %q, want %q", got, want)
+	}
+}
+
+// With packet movement the keys are only the way round a spot the server refuses, so "use Packets" is no advice.
+func TestMinerStopNamesTheServerWhenPacketsWereRefused(t *testing.T) {
+	env := newPacketMinerEnv(t)
+	startSupervisorTestMiner(t, env)
+	env.mod.walkMu.Lock()
+	env.mod.walkError, env.mod.walkFails = errors.New("Start MuMu, then try again."), minerMaxWalkFails
+	env.mod.walkMu.Unlock()
+	_ = env.mod.OnTick(env.ctx, env.w)
+	got := env.lastSaid()
+	if env.mod.state != minerStateHalted || !strings.Contains(got, "the server keeps moving you back here") || strings.Contains(got, "to Packets") {
+		t.Fatalf("state=%s, said %q", env.mod.state, got)
 	}
 }
 

@@ -109,7 +109,7 @@ func TestDebrisTunnelStaysFiveBelowLavaAndAwayFromLavaFields(t *testing.T) {
 		why  string
 	}{
 		// 3 above the head: the old 2-block margin let the tunnel pass right under it.
-		{"pool overhead", []protocol.BlockPos{{3, 68, 0}}, "ceiling lava"},
+		{"pool overhead", []protocol.BlockPos{{3, 68, 0}}, "lava in the ceiling"},
 		{"lava field beside", []protocol.BlockPos{{1, 64, 4}, {2, 64, 4}, {3, 64, 4}, {4, 64, 4}, {5, 64, 4}, {6, 64, 4}, {7, 64, 4}}, "too much lava"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -513,7 +513,7 @@ func TestAutoTunnelLeavesWhenFoodOrHungerReachesOne(t *testing.T) {
 		// Dropping to 1 food must halt and disconnect.
 		w.Inventory[7] = item(7, 1)
 		driveTunnel(m, w, blocks, 21, 5)
-		if at.Enabled() || !strings.Contains(strings.Join(ctx.said, "\n"), "low food (1 <= 1)") || !sentDisconnect(ctx) {
+		if at.Enabled() || !strings.Contains(strings.Join(ctx.said, "\n"), "low food: 1 left, and Keep food is 1") || !sentDisconnect(ctx) {
 			t.Fatalf("expected low food disconnect at 1 food: enabled=%v said=%v disconnected=%v", at.Enabled(), ctx.said, sentDisconnect(ctx))
 		}
 	})
@@ -524,7 +524,7 @@ func TestAutoTunnelLeavesWhenFoodOrHungerReachesOne(t *testing.T) {
 		ctx, at := &fakeCtx{}, NewAutoTunnel()
 		m := NewManager(ctx, w, "", []Module{at})
 		_, _ = m.Command(".autotunnel start debris east")
-		if at.Enabled() || !strings.Contains(strings.Join(ctx.said, "\n"), "food reserve reached") {
+		if at.Enabled() || !strings.Contains(strings.Join(ctx.said, "\n"), "Tunnel: not started, only 1 food left, and Keep food is 1") {
 			t.Fatalf("expected start refusal at 1 food: enabled=%v said=%v", at.Enabled(), ctx.said)
 		}
 	})
@@ -626,5 +626,183 @@ func TestAutoTunnelDebrisContinuesWithPartialDebrisStackWhenSlotsFull(t *testing
 	driveTunnel(m, w, blocks, 21, 40)
 	if at.Enabled() || !strings.Contains(strings.Join(ctx.said, "\n"), "inventory full") {
 		t.Fatalf("expected halt once ancient_debris stack hit 64: enabled=%v said=%v", at.Enabled(), ctx.said)
+	}
+}
+
+// Gravel resting on something is a floor on the way home and on an emergency retreat, floating gravel is not.
+func TestTunnelFloorAtGravel(t *testing.T) {
+	for _, tc := range []struct {
+		floor, below string
+		want         bool
+	}{
+		{"minecraft:netherrack", "minecraft:air", true},
+		{"minecraft:gravel", "minecraft:netherrack", true},
+		{"minecraft:gravel", "minecraft:gravel", true},
+		{"minecraft:gravel", "minecraft:air", false},
+		{"minecraft:gravel", "minecraft:lava", false},
+		{"minecraft:gravel", "", false},
+		{"minecraft:air", "minecraft:netherrack", false},
+		{"minecraft:lava", "minecraft:netherrack", false},
+		{"", "minecraft:netherrack", false},
+	} {
+		w, blocks := netherTunnelWorld(-2, 2, 60, 68, -2, 2)
+		for y, name := range map[int32]string{63: tc.floor, 62: tc.below} {
+			if name == "" {
+				delete(blocks, protocol.BlockPos{1, y, 0})
+			} else {
+				blocks[protocol.BlockPos{1, y, 0}] = name
+			}
+		}
+		if got := tunnelFloorAt(w, miner.Pos{X: 1, Y: 63}); got != tc.want {
+			t.Errorf("%q on %q: floor=%v, want %v", tc.floor, tc.below, got, tc.want)
+		}
+	}
+}
+
+// A hole in the floor of the dug tunnel is filled on the way home with a block from the hotbar.
+func TestAutoTunnelHomeFillsAHoleInTheFloor(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		holes []protocol.BlockPos
+		setup func(w *World, blocks map[protocol.BlockPos]string)
+		home  bool
+	}{
+		{"gravel floor needs nothing", nil, func(_ *World, blocks map[protocol.BlockPos]string) {
+			blocks[protocol.BlockPos{3, 63, 0}] = "minecraft:gravel"
+		}, true},
+		{"one block deep", []protocol.BlockPos{{3, 63, 0}}, nil, true},
+		{"deep shaft", []protocol.BlockPos{{3, 63, 0}, {3, 62, 0}, {3, 61, 0}}, nil, true},
+		{"two holes in a row", []protocol.BlockPos{{3, 63, 0}, {2, 63, 0}}, nil, true},
+		{"nothing to place", []protocol.BlockPos{{3, 63, 0}}, func(w *World, _ map[protocol.BlockPos]string) {
+			for i, it := range w.Inventory {
+				if tunnelPlaceBlocks[strings.TrimPrefix(w.ItemName(it), "minecraft:")] {
+					w.Inventory[i] = protocol.ItemInstance{}
+				}
+			}
+		}, false},
+		{"lava in the hole", nil, func(_ *World, blocks map[protocol.BlockPos]string) {
+			blocks[protocol.BlockPos{3, 63, 0}] = "minecraft:lava"
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, blocks := netherTunnelWorld(-4, 12, 58, 72, -4, 4)
+			at := NewAutoTunnel()
+			at.setConfigDir(t.TempDir())
+			ctx := &fakeCtx{}
+			m := NewManager(ctx, w, "", []Module{at})
+			_, _ = m.Command(".autotunnel start east 6")
+			driveTunnel(m, w, blocks, 1, 1500)
+			if selfFeetPos(w) != (miner.Pos{X: 6, Y: 64}) {
+				t.Fatalf("tunnel ended at %v: %v", selfFeetPos(w), ctx.said)
+			}
+			for _, h := range tc.holes {
+				blocks[h] = "minecraft:air"
+			}
+			if tc.setup != nil {
+				tc.setup(w, blocks)
+			}
+			if _, err := m.Command(".autotunnel home"); err != nil {
+				t.Fatal(err)
+			}
+			_, placed, _ := driveTunnel(m, w, blocks, 4000, 800)
+			said := strings.Join(ctx.said, "\n")
+			if !tc.home {
+				if len(placed) != 0 || at.Enabled() || !strings.Contains(said, "way home blocked: no floor at 3 63 0") || selfFeetPos(w).X != 4 {
+					t.Fatalf("placed=%v feet=%v said=%v", placed, selfFeetPos(w), ctx.said)
+				}
+				return
+			}
+			if selfFeetPos(w) != (miner.Pos{Y: 64}) || !strings.Contains(said, "back at the start") {
+				t.Fatalf("not home: placed=%v feet=%v said=%v", placed, selfFeetPos(w), ctx.said)
+			}
+			floorHoles := 0
+			for _, h := range tc.holes {
+				if h[1] == 63 {
+					floorHoles++
+				}
+			}
+			if len(placed) != floorHoles {
+				t.Fatalf("placed %v for holes %v", placed, tc.holes)
+			}
+			for _, p := range placed {
+				if p[1] != 63 {
+					t.Fatalf("placed %v, want only floor blocks", placed)
+				}
+			}
+			if w.Self.HeldSlot != 0 {
+				t.Fatalf("pickaxe not back in hand: slot %d", w.Self.HeldSlot)
+			}
+		})
+	}
+}
+
+// Being out of food stops the digging, but never the walk home; low health still stops both.
+func TestAutoTunnelWalksHomeHungry(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		hunger, health float32
+		home           bool
+	}{
+		{"no food left", 6, 20, true},
+		{"starving", 0, 20, true},
+		{"nearly dead", 0, 3, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, blocks := netherTunnelWorld(-4, 12, 58, 72, -4, 4)
+			at := NewAutoTunnel()
+			at.setConfigDir(t.TempDir())
+			ctx := &fakeCtx{}
+			m := NewManager(ctx, w, "", []Module{at})
+			_, _ = m.Command(".autotunnel start east 6")
+			driveTunnel(m, w, blocks, 1, 1500)
+			for i, it := range w.Inventory {
+				if autoeatIsFood(w.ItemName(it)) {
+					w.Inventory[i] = protocol.ItemInstance{}
+				}
+			}
+			w.Self.Hunger, w.Self.Health = tc.hunger, tc.health
+			_, _ = m.Command(".autotunnel home")
+			driveTunnel(m, w, blocks, 4000, 400)
+			said := strings.Join(ctx.said, "\n")
+			if tc.home && (selfFeetPos(w) != (miner.Pos{Y: 64}) || !strings.Contains(said, "back at the start")) {
+				t.Fatalf("stayed at %v: %v", selfFeetPos(w), ctx.said)
+			}
+			if !tc.home && (selfFeetPos(w).X == 0 || !strings.Contains(said, "low health")) {
+				t.Fatalf("walked to %v with %v health: %v", selfFeetPos(w), tc.health, ctx.said)
+			}
+		})
+	}
+}
+
+// Near a lava sea there are dozens of debris to leave alone: one chat line, not one each.
+func TestAutoTunnelTellsAboutManySkippedDebrisOnce(t *testing.T) {
+	w, blocks := netherTunnelWorld(-6, 24, 58, 74, -10, 10)
+	for _, p := range []protocol.BlockPos{{8, 64, 6}, {12, 64, -6}, {16, 64, 6}} {
+		blocks[p] = "minecraft:ancient_debris"
+		blocks[protocol.BlockPos{p[0], p[1] + 1, p[2]}] = "minecraft:lava"
+	}
+	skips := func(ctx *fakeCtx) (out []string) {
+		for _, s := range ctx.said {
+			if strings.Contains(s, "skipping") {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	ctx, at, m := debrisRun(t, w, "debris")
+	driveTunnel(m, w, blocks, 1, 20)
+	if got := skips(ctx); len(got) != 1 || !strings.Contains(got[0], "skipping 3 Ancient Debris") || !strings.Contains(got[0], "8 64 6") {
+		t.Fatalf("three skipped at once: %q", got)
+	}
+	// One more a moment later waits its turn, then is told with its reason.
+	m.mu.Lock()
+	at.skipDebris(ctx, miner.Pos{X: 20, Y: 64}, "lava above it", true)
+	early := len(skips(ctx))
+	at.tickCount = at.skipSayAt
+	at.saySkipped(ctx)
+	at.saySkipped(ctx)
+	m.mu.Unlock()
+	if got := skips(ctx); early != 1 || len(got) != 2 || !strings.Contains(got[1], "at 20 64 0: lava above it") {
+		t.Fatalf("one more: early=%d said=%q", early, got)
 	}
 }

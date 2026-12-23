@@ -162,6 +162,19 @@ func TestBlockESPCustomSelectionStylesCommandsAndCleanup(t *testing.T) {
 	if !strings.Contains(m.blocks.Value, "obsidian") {
 		t.Fatalf("blocks setting = %q, want obsidian", m.blocks.Value)
 	}
+	status := func() string {
+		ctx.said = nil
+		_ = m.HandleCommand(ctx, w, ".blockesp", nil)
+		return strings.Join(ctx.said, "")
+	}
+	if got := status(); !strings.HasSuffix(got, "blocks: obsidian") {
+		t.Fatalf("status with one custom block: %q", got)
+	}
+	_ = m.ores.Set("true")
+	if got := status(); !strings.HasSuffix(got, "blocks: ores, obsidian") {
+		t.Fatalf("status with ores too: %q", got)
+	}
+	_ = m.ores.Set("false")
 
 	// Style "cube" emits 1 box + 6 faces = 7 shapes for obsidian only (chest preset is off).
 	if err := m.HandleCommand(ctx, w, ".blockesp", []string{"style", "cube"}); err != nil {

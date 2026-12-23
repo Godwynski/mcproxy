@@ -24,6 +24,7 @@ const (
 // at vanilla break timing via server-authoritative PlayerAuthInput.BlockActions.
 type VeinMiner struct {
 	*Base
+	mgr *Manager
 
 	lastBreak    protocol.BlockPos
 	hasLastBreak bool
@@ -44,6 +45,8 @@ func NewVeinMiner() *VeinMiner {
 		Base: NewBase("veinminer", "VeinMiner", CatWorld, "Mines ore veins (.vein) or 1x2 tunnels (.tunnel <len>) at vanilla speed."),
 	}
 }
+
+func (m *VeinMiner) setManager(mgr *Manager) { m.mgr = mgr }
 
 func (m *VeinMiner) Commands() []string { return []string{".vein", ".tunnel"} }
 
@@ -89,7 +92,12 @@ func (m *VeinMiner) OnEnable(_ Ctx, w *World) error {
 	m.syncWorldState(w)
 	return nil
 }
-func (m *VeinMiner) OnDisable(_ Ctx, w *World) error { m.resetAll(); m.syncWorldState(w); return nil }
+func (m *VeinMiner) OnDisable(_ Ctx, w *World) error {
+	m.hasLastBreak = false
+	m.cancelJob(true)
+	m.syncWorldState(w)
+	return nil
+}
 
 func (m *VeinMiner) OnServerPacket(_ Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
 	switch pk.(type) {
@@ -104,10 +112,12 @@ func (m *VeinMiner) HandleCommand(ctx Ctx, w *World, cmd string, args []string) 
 	if len(args) == 1 && strings.EqualFold(args[0], "stop") {
 		m.cancelJob(true)
 		m.syncWorldState(w)
-		return ctx.Say("Mining stopped.")
+		return ctx.Say("VeinMiner: mining stopped.")
 	}
-	if !m.Enabled() {
-		return ctx.Say("VeinMiner is disabled (use .veinminer to enable).")
+	if !m.Enabled() && m.mgr != nil { // asking for the job is asking for the module
+		if err := m.mgr.setEnabledLocked(m, true, false); err != nil {
+			return nil // already said why
+		}
 	}
 	switch cmd {
 	case ".vein":
@@ -130,17 +140,17 @@ func (m *VeinMiner) HandleCommand(ctx Ctx, w *World, cmd string, args []string) 
 
 func (m *VeinMiner) startVein(ctx Ctx, w *World) error {
 	if !m.hasLastBreak {
-		return ctx.Say("Start breaking a block first, then run .vein.")
+		return ctx.Say("VeinMiner: start breaking a block first, then run .vein.")
 	}
 	name, ok := w.Block(m.lastBreak.X(), m.lastBreak.Y(), m.lastBreak.Z())
 	if !ok || name == "" || isAirBlock(name) {
-		return ctx.Say("No known block at last break position.")
+		return ctx.Say("VeinMiner: no known block at last break position.")
 	}
 	if isForbiddenMineBlock(name) {
-		return ctx.Say("Refusing to mine forbidden block: " + name)
+		return ctx.Say("VeinMiner: refusing to mine forbidden block: " + name)
 	}
-	if _, known := blockHardness[strings.TrimPrefix(name, "minecraft:")]; !known {
-		return ctx.Say("Unknown block hardness: " + name)
+	if !blockBreakable(name) {
+		return ctx.Say("VeinMiner: " + strings.TrimPrefix(name, "minecraft:") + " can't be broken.")
 	}
 
 	under := underFeetPos(w)
@@ -181,22 +191,20 @@ func (m *VeinMiner) startVein(ctx Ctx, w *World) error {
 	}
 
 	if len(found) == 0 {
-		return ctx.Say("No reachable vein blocks found.")
+		return ctx.Say("VeinMiner: no reachable vein blocks found.")
 	}
 	m.cancelJob(true)
 	m.job = mineJobVein
 	m.veinBlock = name
 	m.queue = found
 	m.syncWorldState(w)
-	return ctx.Say(fmt.Sprintf("Mining %d %s block(s).", len(found), strings.TrimPrefix(name, "minecraft:")))
+	return ctx.Say(fmt.Sprintf("VeinMiner: mining %s of %s.", Count(len(found), "block"), plainName(name)))
 }
 
 func (m *VeinMiner) startTunnel(ctx Ctx, w *World, length int) error {
 	dx, dz := cardinalForward(w.Self.Yaw)
-	feet := w.Self.Feet()
-	fx := int32(math.Floor(float64(feet.X())))
-	fy := int32(math.Floor(float64(feet.Y())))
-	fz := int32(math.Floor(float64(feet.Z())))
+	feet := selfFeetPos(w)
+	fx, fy, fz := feet.X, feet.Y, feet.Z
 
 	queue := make([]protocol.BlockPos, 0, length*2)
 	for step := int32(1); step <= int32(length); step++ {
@@ -210,7 +218,7 @@ func (m *VeinMiner) startTunnel(ctx Ctx, w *World, length int) error {
 	m.job = mineJobTunnel
 	m.queue = queue
 	m.syncWorldState(w)
-	return ctx.Say(fmt.Sprintf("Tunnelling %d block(s) forward.", length))
+	return ctx.Say("VeinMiner: tunnelling " + Count(length, "block") + " forward.")
 }
 
 func (m *VeinMiner) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
@@ -340,7 +348,7 @@ func (m *VeinMiner) stepMining(ctx Ctx, w *World, p *packet.PlayerAuthInput, pla
 			if m.job == mineJobTunnel {
 				if !m.saidMoveForward {
 					m.saidMoveForward = true
-					_ = ctx.Say("move forward")
+					_ = ctx.Say("VeinMiner: move forward to keep digging")
 				}
 				return
 			}
@@ -380,127 +388,13 @@ func cardinalForward(yaw float32) (int32, int32) {
 
 func isForbiddenMineBlock(name string) bool {
 	b := strings.TrimPrefix(name, "minecraft:")
-	return b == "bedrock" || b == "chest" || strings.HasSuffix(b, "_chest") || strings.Contains(b, "spawner")
-}
-
-// blockHardness maps common vanilla block names (without "minecraft:") to their hardness.
-// Unknown blocks are omitted and skipped.
-var blockHardness = map[string]float64{
-	"stone":                              1.5,
-	"cobblestone":                        2.0,
-	"granite":                            1.5,
-	"diorite":                            1.5,
-	"andesite":                           1.5,
-	"tuff":                               1.5,
-	"calcite":                            0.75,
-	"dripstone_block":                    1.5,
-	"deepslate":                          3.0,
-	"cobbled_deepslate":                  3.5,
-	"netherrack":                         0.4,
-	"crimson_nylium":                     0.4,
-	"warped_nylium":                      0.4,
-	"basalt":                             1.25,
-	"smooth_basalt":                      1.25,
-	"polished_basalt":                    1.25,
-	"blackstone":                         1.5,
-	"polished_blackstone":                2.0,
-	"polished_blackstone_bricks":         1.5,
-	"cracked_polished_blackstone_bricks": 1.5,
-	"gilded_blackstone":                  1.5,
-	"nether_brick":                       2.0,
-	"nether_bricks":                      2.0,
-	"red_nether_brick":                   2.0,
-	"red_nether_bricks":                  2.0,
-	"cracked_nether_bricks":              2.0,
-	"chiseled_nether_bricks":             2.0,
-	"magma":                              0.5,
-	"magma_block":                        0.5,
-	"glowstone":                          0.3,
-	"shroomlight":                        1.0,
-	"nether_wart_block":                  1.0,
-	"warped_wart_block":                  1.0,
-	"bone_block":                         2.0,
-	"end_stone":                          3.0,
-	"sandstone":                          0.8,
-	"red_sandstone":                      0.8,
-	"coal_ore":                           3.0,
-	"iron_ore":                           3.0,
-	"copper_ore":                         3.0,
-	"gold_ore":                           3.0,
-	"redstone_ore":                       3.0,
-	"lit_redstone_ore":                   3.0,
-	"lapis_ore":                          3.0,
-	"diamond_ore":                        3.0,
-	"emerald_ore":                        3.0,
-	"quartz_ore":                         3.0,
-	"nether_quartz_ore":                  3.0,
-	"nether_gold_ore":                    3.0,
-	"deepslate_coal_ore":                 4.5,
-	"deepslate_iron_ore":                 4.5,
-	"deepslate_copper_ore":               4.5,
-	"deepslate_gold_ore":                 4.5,
-	"deepslate_redstone_ore":             4.5,
-	"lit_deepslate_redstone_ore":         4.5,
-	"deepslate_lapis_ore":                4.5,
-	"deepslate_diamond_ore":              4.5,
-	"deepslate_emerald_ore":              4.5,
-	"ancient_debris":                     30.0,
-	"obsidian":                           50.0,
-	"crying_obsidian":                    50.0,
-	"dirt":                               0.5,
-	"coarse_dirt":                        0.5,
-	"dirt_with_roots":                    0.5,
-	"grass_block":                        0.6,
-	"podzol":                             0.5,
-	"mycelium":                           0.6,
-	"mud":                                0.5,
-	"clay":                               0.6,
-	"gravel":                             0.6,
-	"sand":                               0.5,
-	"red_sand":                           0.5,
-	"soul_sand":                          0.5,
-	"soul_soil":                          0.5,
-	"snow":                               0.2,
-	"oak_log":                            2.0,
-	"spruce_log":                         2.0,
-	"birch_log":                          2.0,
-	"jungle_log":                         2.0,
-	"acacia_log":                         2.0,
-	"dark_oak_log":                       2.0,
-	"mangrove_log":                       2.0,
-	"cherry_log":                         2.0,
-	"pale_oak_log":                       2.0,
-	"crimson_stem":                       2.0,
-	"warped_stem":                        2.0,
-	"crimson_hyphae":                     2.0,
-	"warped_hyphae":                      2.0,
-	"oak_planks":                         2.0,
-	"spruce_planks":                      2.0,
-	"birch_planks":                       2.0,
-	"jungle_planks":                      2.0,
-	"acacia_planks":                      2.0,
-	"dark_oak_planks":                    2.0,
-	"mangrove_planks":                    2.0,
-	"cherry_planks":                      2.0,
-	"pale_oak_planks":                    2.0,
-	"planks":                             2.0,
-	"oak_leaves":                         0.2,
-	"spruce_leaves":                      0.2,
-	"birch_leaves":                       0.2,
-	"jungle_leaves":                      0.2,
-	"acacia_leaves":                      0.2,
-	"dark_oak_leaves":                    0.2,
-	"mangrove_leaves":                    0.2,
-	"cherry_leaves":                      0.2,
-	"pale_oak_leaves":                    0.2,
-	"azalea_leaves":                      0.2,
-	"azalea_leaves_flowered":             0.2,
-	"flowering_azalea_leaves":            0.2,
+	return b == "bedrock" || b == "chest" || strings.HasSuffix(b, "_chest") || strings.Contains(b, "spawner") || builderStorageBlock("minecraft:"+b)
 }
 
 var toolMaterialSpeed = map[string]float64{
 	"wooden":    2.0,
 	"stone":     4.0,
+	"copper":    5.0,
 	"iron":      6.0,
 	"diamond":   8.0,
 	"netherite": 9.0,
@@ -509,7 +403,7 @@ var toolMaterialSpeed = map[string]float64{
 
 // vanillaBreakTicks returns the vanilla survival break duration in 20 Hz ticks for blockName
 // using heldItemName (unenchanted, no status effects, on ground, dry), or (0, false) if
-// blockName is not in blockHardness.
+// blockName is unknown or can't be broken.
 func vanillaBreakTicks(blockName, heldItemName string) (int, bool) {
 	return breakTicksCalc(nil, blockName, heldItemName, nil)
 }
@@ -526,26 +420,20 @@ func breakTicksFor(w *World, blockName string, held protocol.ItemInstance) (int,
 }
 
 func breakTicksCalc(w *World, blockName, heldItemName string, ench map[int16]int16) (int, bool) {
-	b := strings.TrimPrefix(blockName, "minecraft:")
-	hardness, ok := blockHardness[b]
-	if !ok {
+	rule, ok := blockRuleFor(blockName)
+	if !ok || rule.hardness < 0 {
 		return 0, false
 	}
-	return breakTicksWithHardness(w, blockName, heldItemName, ench, hardness), true
-}
-
-func breakTicksWithHardness(w *World, blockName, heldItemName string, ench map[int16]int16, hardness float64) int {
 	b := strings.TrimPrefix(blockName, "minecraft:")
-	if hardness <= 0 {
-		return 1
+	if rule.hardness == 0 {
+		return 1, true
 	}
 
 	speed := 1.0
-	preferred := preferredTools(blockName)
 	held := strings.TrimPrefix(heldItemName, "minecraft:")
 	matchedTool := false
 	heldTier := 0
-	for _, kind := range preferred {
+	for _, kind := range rule.tools {
 		if r := toolRank(held, kind); r > 0 {
 			matchedTool = true
 			heldTier = r
@@ -560,10 +448,7 @@ func breakTicksWithHardness(w *World, blockName, heldItemName string, ench map[i
 	if held == "shears" && matchedTool {
 		speed = shearsSpeed(b)
 	}
-	canHarvest := true
-	if len(preferred) > 0 && preferred[0] == "pickaxe" {
-		canHarvest = matchedTool && heldTier >= minPickaxeTier(b)
-	}
+	canHarvest := !rule.needsTool || matchedTool && (held == "shears" || heldTier >= rule.minTier)
 
 	if matchedTool {
 		if lvl := ench[enchantEfficiency]; lvl > 0 {
@@ -593,15 +478,12 @@ func breakTicksWithHardness(w *World, blockName, heldItemName string, ench map[i
 	if !canHarvest {
 		divisor = 100.0
 	}
-	damage := speed / hardness / divisor
+	damage := speed / rule.hardness / divisor
 	if damage >= 1.0 {
-		return 1
+		return 1, true
 	}
 	ticks := int(math.Ceil(1.0/damage - 1e-9))
-	if ticks < 1 {
-		ticks = 1
-	}
-	return ticks
+	return max(1, ticks), true
 }
 
 func playerUnderwater(w *World) bool {
@@ -652,24 +534,8 @@ func shearsSpeed(b string) float64 {
 	switch {
 	case strings.Contains(b, "leaves") || b == "web" || b == "cobweb":
 		return 15
-	case b == "wool" || strings.HasSuffix(b, "_wool"):
+	case strings.Contains(b, "wool"):
 		return 5
 	}
 	return 1
-}
-
-func minPickaxeTier(b string) int {
-	switch b {
-	case "obsidian", "crying_obsidian", "ancient_debris":
-		return toolMaterialRank["diamond"]
-	case "diamond_ore", "deepslate_diamond_ore", "emerald_ore", "deepslate_emerald_ore",
-		"gold_ore", "deepslate_gold_ore", "redstone_ore", "lit_redstone_ore",
-		"deepslate_redstone_ore", "lit_deepslate_redstone_ore":
-		return toolMaterialRank["iron"]
-	case "iron_ore", "deepslate_iron_ore", "copper_ore", "deepslate_copper_ore",
-		"lapis_ore", "deepslate_lapis_ore":
-		return toolMaterialRank["stone"]
-	default:
-		return toolMaterialRank["wooden"]
-	}
 }

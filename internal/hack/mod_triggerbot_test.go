@@ -143,3 +143,30 @@ func TestTriggerBotCPS(t *testing.T) {
 		t.Fatalf("default cps=8: got %d attacks in 20 ticks, want 8", got)
 	}
 }
+
+func TestReachUsesTheSizeTheServerSent(t *testing.T) {
+	w := testWorld()
+	w.ObserveClient(authInput(mgl32.Vec3{0, 65.62, 0}, 1)) // looking along +Z
+	ghast := func(rt uint64, x, scale float32) *Entity {
+		w.ObserveServer(&packet.AddActor{EntityRuntimeID: rt, EntityUniqueID: int64(rt), EntityType: "minecraft:ghast", Position: mgl32.Vec3{x, 64, 5},
+			EntityMetadata: protocol.EntityMetadata{protocol.EntityDataKeyWidth: float32(4), protocol.EntityDataKeyHeight: float32(4), protocol.EntityDataKeyScale: scale}})
+		return w.Entities[rt]
+	}
+	wide := ghast(2, 1.5, 1)
+	if d := w.DistanceToBox(wide); d != 3 {
+		t.Errorf("distance to a 4 wide mob 5 away = %v, want 3", d)
+	}
+	if d := w.DistanceToBox(ghast(3, 0, 0.5)); d != 4 {
+		t.Errorf("distance to the same mob at half size = %v, want 4", d)
+	}
+	delete(w.Entities, 3)
+
+	m := NewTriggerBot()
+	m.setEnabled(true)
+	_ = m.cps.Set("20")
+	ctx := &fakeCtx{}
+	_ = m.OnTick(ctx, w)
+	if len(sentTo[*packet.InventoryTransaction](ctx.toServer)) != 1 {
+		t.Error("TriggerBot missed the side of a wide mob under the crosshair")
+	}
+}

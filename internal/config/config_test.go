@@ -205,6 +205,10 @@ func TestLoadValidationFieldErrors(t *testing.T) {
 			`{"remote_addr":"a:1","auto_presets":{"../bad":"night"}}`,
 			"auto_presets",
 		},
+		"auto_preset name with loose spaces": {
+			`{"remote_addr":"a:1","auto_presets":{"realm:1":"my  base"}}`,
+			"single spaces",
+		},
 		"auto_preset bad preset name": {
 			`{"remote_addr":"a:1","auto_presets":{"realm:1":"bad name!"}}`,
 			"auto_presets",
@@ -217,6 +221,13 @@ func TestLoadValidationFieldErrors(t *testing.T) {
 				t.Fatalf("err = %v, want containing %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestAutoPresetNameMayHoldSpaces(t *testing.T) {
+	c, err := Load(write(t, `{"remote_addr":"a:1","auto_presets":{"realm:1":"my base"}}`))
+	if err != nil || c.AutoPresets["realm:1"] != "my base" {
+		t.Fatalf("auto preset %q, err %v", c.AutoPresets["realm:1"], err)
 	}
 }
 

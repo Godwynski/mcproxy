@@ -33,11 +33,6 @@ var vanillaDefaults = sync.OnceValue(func() map[string]map[string]any {
 	return defaults
 })
 
-var renamedBlocks = map[string]string{
-	"minecraft:end_stone_bricks": "minecraft:end_bricks",
-	"minecraft:chain":            "minecraft:iron_chain",
-}
-
 var anvilByDamage = map[string]string{
 	"undamaged":        "minecraft:anvil",
 	"slightly_damaged": "minecraft:chipped_anvil",
@@ -65,8 +60,8 @@ func UpgradeBlockState(name string, states map[string]any) (string, map[string]a
 		return name, states
 	}
 	n := name
-	if to, ok := renamedBlocks[n]; ok {
-		n = to
+	if _, known := byName[n]; !known && javaNames[n] != "" {
+		n = javaNames[n]
 	}
 	if n == "minecraft:anvil" {
 		if to, ok := anvilByDamage[stateString(states, "damage", "undamaged")]; ok {
@@ -166,29 +161,52 @@ func stateValueKey(v any) string {
 	return fmt.Sprint(v)
 }
 
-// neighborShape reports states the game derives from neighbouring blocks (stair corners,
-// pane/fence/wall connections). A plan cannot dictate them.
-func neighborShape(key string) bool {
-	return key == "minecraft:corner" || key == "wall_post_bit" ||
-		strings.HasPrefix(key, "minecraft:connection_") || strings.HasPrefix(key, "wall_connection_type_")
+var rust = [...]string{"exposed_", "weathered_", "oxidized_"}
+
+// rusted reports whether got is the copper block want after some time in the open air.
+func rusted(got, want string) bool {
+	stage := func(name string) (int, string) {
+		name = strings.TrimPrefix(name, "minecraft:")
+		for i, prefix := range rust {
+			if rest, ok := strings.CutPrefix(name, prefix); ok {
+				return i + 1, rest
+			}
+		}
+		if name == "copper_block" {
+			name = "copper" // rusts into exposed_copper
+		}
+		return 0, name
+	}
+	gotStage, gotBase := stage(got)
+	wantStage, wantBase := stage(want)
+	return gotBase == wantBase && gotStage > wantStage
 }
 
-// SameIgnoringNeighborShape reports whether world block rid is the planned block apart from
-// states the game sets from neighbours, so a correctly placed stair or pane counts as done.
-func SameIgnoringNeighborShape(rid uint32, name string, want map[string]any) bool {
+// SameWhenPlaced reports whether world block rid is the planned block apart from what a player cannot
+// choose (see gameStates), its lit or powered twin, and copper that rusted since.
+func SameWhenPlaced(rid uint32, name string, want map[string]any) bool {
 	gotName, got, ok := VanillaState(rid)
-	if !ok || gotName != name {
+	if !ok || gotName != name && !rusted(gotName, name) && !twins(gotName, name) {
 		return false
 	}
+	if strings.HasSuffix(name, "_door") && stateBool(want, "upper_block_bit") {
+		return stateBool(got, "upper_block_bit") // the lower half holds the rest; older files leave it out here
+	}
 	for k, v := range want {
-		if !neighborShape(k) && stateValueKey(got[k]) != stateValueKey(v) {
+		if chosen(name, k) && stateValueKey(got[k]) != stateValueKey(v) {
 			return false
 		}
 	}
 	for k := range got {
-		if _, planned := want[k]; !planned && !neighborShape(k) {
+		if _, planned := want[k]; !planned && chosen(name, k) {
 			return false
 		}
 	}
 	return true
+}
+
+// twins reports whether a and b are one block in two conditions, such as a lit and an unlit lamp. A
+// daylight detector is turned around by a click, so its two are not.
+func twins(a, b string) bool {
+	return CanonicalBlockName(a) == CanonicalBlockName(b) && CanonicalBlockName(a) != "minecraft:daylight_detector"
 }

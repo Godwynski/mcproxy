@@ -45,6 +45,7 @@ type decodedSubChunk struct {
 	key  SubChunkKey
 	base *[4096]uint32
 	ids  *[4096]uint32
+	wet  [4096]bool // cells with a water source in the second block layer
 }
 
 // SubChunkIDs returns an immutable snapshot of layer-0 network runtime IDs
@@ -77,7 +78,8 @@ func (c *ChunkCache) SubChunkIDs(dim, sx, sy, sz int32) (*[4096]uint32, bool) {
 
 		// Raw bytes were copied on insertion. They stay valid after a
 		// replacement, but only the current source may populate the LRU.
-		base := src.decode(sy)
+		entry := &decodedSubChunk{key: key}
+		entry.base = src.decode(sy, &entry.wet)
 		c.mu.Lock()
 		if c.decoding[key] != done {
 			c.mu.Unlock()
@@ -89,7 +91,6 @@ func (c *ChunkCache) SubChunkIDs(dim, sx, sy, sz int32) (*[4096]uint32, bool) {
 			evicted := c.decodedOrder.Remove(c.decodedOrder.Back()).(*decodedSubChunk)
 			delete(c.decoded, evicted.key)
 		}
-		entry := &decodedSubChunk{key: key, base: base}
 		c.decoded[key] = c.decodedOrder.PushFront(entry)
 		ids := c.snapshotIDsLocked(entry)
 		c.mu.Unlock()
@@ -167,7 +168,8 @@ func (c *ChunkCache) decodedSourceLocked(key SubChunkKey) (subChunkSource, bool)
 	return subChunkSource{}, false
 }
 
-func (src subChunkSource) decode(targetY int32) *[4096]uint32 {
+// decode returns the first block layer of the sub-chunk and marks in wet where the second holds a water source.
+func (src subChunkSource) decode(targetY int32, wet *[4096]bool) *[4096]uint32 {
 	if src.allAir {
 		ids := new([4096]uint32)
 		for i := range ids {
@@ -192,11 +194,25 @@ func (src subChunkSource) decode(targetY int32) *[4096]uint32 {
 		}
 		for layer := byte(0); layer < layers; layer++ {
 			var dest *[4096]uint32
-			if layer == 0 {
+			switch {
+			case layer == 0:
 				dest = ids
+			case layer == 1 && ids != nil:
+				dest = new([4096]uint32)
 			}
 			if !decodeStorageIDs(r, dest) {
 				return nil
+			}
+			if layer == 1 && ids != nil {
+				source := map[uint32]bool{}
+				for i, id := range dest {
+					is, seen := source[id]
+					if !seen {
+						is = isWaterSource(id)
+						source[id] = is
+					}
+					wet[i] = is
+				}
 			}
 		}
 		if ids != nil {

@@ -34,6 +34,32 @@ func TestCoveredDebrisTunnelFindsAndMinesBuriedDebris(t *testing.T) {
 	}
 }
 
+// Bastions have slab floors. A dig that starts on one or comes over one goes on.
+func TestCoveredDebrisTunnelCrossesSlabs(t *testing.T) {
+	w, blocks := netherTunnelWorld(-8, 12, 60, 71, -8, 8)
+	target := protocol.BlockPos{5, 64, 0}
+	blocks[target] = "minecraft:ancient_debris"
+	for x := int32(-1); x <= 6; x++ { // one straight corridor, so there is no way around the slabs
+		for y := int32(63); y <= 66; y++ {
+			blocks[protocol.BlockPos{x, y, -1}], blocks[protocol.BlockPos{x, y, 1}] = "minecraft:bedrock", "minecraft:bedrock"
+		}
+		blocks[protocol.BlockPos{x, 63, 0}], blocks[protocol.BlockPos{x, 66, 0}] = "minecraft:bedrock", "minecraft:bedrock"
+	}
+	for _, x := range []int32{0, 2, 3} {
+		blocks[protocol.BlockPos{x, 63, 0}] = "minecraft:polished_blackstone_brick_slab"
+	}
+	w.Self.Pos[1] -= 0.5
+	ctx, at := &fakeCtx{}, NewAutoTunnel()
+	m := NewManager(ctx, w, "", []Module{at})
+	if handled, err := m.Command(".autotunnel start debris east 6"); !handled || err != nil || !at.Enabled() {
+		t.Fatalf("start covered mode: %v %v %v", handled, err, ctx.said)
+	}
+	broken, placed, pos := driveTunnel(m, w, blocks, 1, 650)
+	if !slices.Contains(broken, target) || len(placed) != 0 {
+		t.Fatalf("broken=%v placed=%v at %v, status=%s, said=%v", broken, placed, pos, at.statusLine(w), ctx.said)
+	}
+}
+
 func TestCoveredDebrisTunnelStopsBeforeOpenAirOrLava(t *testing.T) {
 	for _, tc := range []struct {
 		name, block string
@@ -89,7 +115,7 @@ func TestCoveredDebrisTunnelRequiresNetherAndCoveredStart(t *testing.T) {
 	}
 	_, _ = m.Command(".autotunnel start east")
 	if !at.Enabled() || at.inspectTunnelStep(w, miner.Pos{Y: 64}, miner.Pos{X: 1, Y: 64}, miner.Pos{X: 1}, false) != "" {
-		t.Fatal("regular AutoTunnel should remain available")
+		t.Fatal("regular Tunnel should remain available")
 	}
 }
 
@@ -559,7 +585,7 @@ func TestAutoTunnelDebrisClimbsToHighDebris(t *testing.T) {
 	m := NewManager(ctx, w, "", []Module{at})
 	_, _ = m.Command(".autotunnel start debris 4")
 	broken, placed, _ := driveTunnel(m, w, blocks, 1, 900)
-	if !slices.Contains(broken, high) || !strings.Contains(strings.Join(ctx.said, "\n"), "Ancient Debris mined at (2, 68, 0)") {
+	if !slices.Contains(broken, high) || !strings.Contains(strings.Join(ctx.said, "\n"), "Ancient Debris mined at 2 68 0") {
 		t.Fatalf("did not climb to the debris at %v: broken=%v said=%v status=%s", high, broken, ctx.said, at.statusLine(w))
 	}
 	if slices.Contains(broken, protocol.BlockPos{2, 69, 0}) || len(placed) != 0 {

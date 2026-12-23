@@ -55,6 +55,11 @@ type trackingReporter interface {
 	WorldTracking() string
 }
 
+// seedReporter gives the seed of the world you are in, 0 when the server did not send one.
+type seedReporter interface {
+	WorldSeed() int64
+}
+
 func (h *handler) registerWorldRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/waypoints", h.listWaypoints)
 	mux.HandleFunc("POST /api/waypoints", h.mutateWaypoints)
@@ -329,8 +334,13 @@ func (h *handler) serveMapMeta(w http.ResponseWriter, r *http.Request) {
 	if tr, ok := p.(trackingReporter); ok {
 		tracking = tr.WorldTracking()
 	}
+	var seed int64
+	if sr, ok := p.(seedReporter); ok {
+		seed = sr.WorldSeed()
+	}
 	writeJSON(w, http.StatusOK, struct {
 		TargetID  string         `json:"target_id"`
+		Seed      int64          `json:"seed,string,omitempty"` // a string: JavaScript numbers lose digits of it
 		Player    MapPlayerMeta  `json:"player"`
 		LastDeath *MapDeathMeta  `json:"last_death,omitempty"`
 		Waypoints []nav.Waypoint `json:"waypoints"`
@@ -338,6 +348,7 @@ func (h *handler) serveMapMeta(w http.ResponseWriter, r *http.Request) {
 		Tracking  string         `json:"tracking"`
 	}{
 		TargetID:  targetID,
+		Seed:      seed,
 		Player:    player,
 		LastDeath: lastDeath,
 		Waypoints: wps,

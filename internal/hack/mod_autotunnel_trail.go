@@ -9,6 +9,7 @@ import (
 	"mcproxy/internal/fsutil"
 	"mcproxy/internal/miner"
 
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
@@ -39,7 +40,7 @@ func (m *AutoTunnel) loadTrail() (tunnelTrailFile, bool) {
 	var f tunnelTrailFile
 	ok, err := fsutil.ReadJSON(m.trailPath(), &f)
 	if err != nil {
-		slog.Warn("saved AutoTunnel way out unreadable; not overwriting it", "err", err)
+		slog.Warn("saved Tunnel way out unreadable; not overwriting it", "err", err)
 		m.trailKeep = true
 		return f, false
 	}
@@ -101,7 +102,7 @@ func (m *AutoTunnel) saveTrail() {
 		return
 	}
 	if err := fsutil.WriteJSONAtomic(path, tunnelTrailFile{Dimension: m.trailDim, Path: m.trail}, 0o600); err != nil {
-		slog.Warn("save AutoTunnel way out", "err", err)
+		slog.Warn("save Tunnel way out", "err", err)
 		return
 	}
 	m.trailUnsaved = 0
@@ -110,29 +111,29 @@ func (m *AutoTunnel) saveTrail() {
 // startHome walks back to the start of the saved tunnel (see stepHome for what it may dig).
 func (m *AutoTunnel) startHome(ctx Ctx, w *World) error {
 	if m.Enabled() && m.state != tunnelStateHalted {
-		return ctx.Say("AutoTunnel: stop the current run first (.autotunnel stop).")
+		return ctx.Say("Tunnel: stop the current run first (.autotunnel stop).")
 	}
 	if c := m.movementConflict(w); c != "" {
-		return ctx.Say("AutoTunnel: stop " + c + " first.")
+		return ctx.Say("Tunnel: stop " + c + " first.")
 	}
 	if w == nil || w.Self.Dead {
-		return ctx.Say("AutoTunnel: cannot walk home while dead.")
+		return ctx.Say("Tunnel: cannot walk home while dead.")
 	}
 	f, ok := m.loadTrail()
 	if !ok {
-		return ctx.Say("AutoTunnel: no saved tunnel for this world.")
+		return ctx.Say("Tunnel: no saved tunnel for this world.")
 	}
 	if f.Dimension != w.Self.Dimension {
-		return ctx.Say("AutoTunnel: the saved tunnel is in another dimension.")
+		return ctx.Say("Tunnel: the saved tunnel is in another dimension.")
 	}
 	feet := selfFeetPos(w)
 	i := slices.Index(f.Path, feet)
 	if i < 0 {
 		s := f.Path[0]
-		return ctx.Say(fmt.Sprintf("AutoTunnel: stand inside the saved tunnel first (it starts at %d, %d, %d).", s.X, s.Y, s.Z))
+		return ctx.Say(fmt.Sprintf("Tunnel: stand inside the saved tunnel first (it starts at %d, %d, %d).", s.X, s.Y, s.Z))
 	}
 	if i == 0 {
-		return ctx.Say("AutoTunnel: you are already at the start of the saved tunnel.")
+		return ctx.Say("Tunnel: you are already at the start of the saved tunnel.")
 	}
 	m.trailDim = f.Dimension
 	m.enterHome(w, f.Path[:i+1])
@@ -144,7 +145,7 @@ func (m *AutoTunnel) startHome(ctx Ctx, w *World) error {
 	}
 	m.setEnabled(true)
 	m.syncWorldState(w)
-	return ctx.Say(fmt.Sprintf("AutoTunnel: walking home through the saved tunnel (%d steps).", len(m.route)))
+	return ctx.Say(fmt.Sprintf("Tunnel: walking home through the saved tunnel (%d steps).", len(m.route)))
 }
 
 // walkHome ends a running debris run and walks back out through the tunnel dug so far.
@@ -155,7 +156,7 @@ func (m *AutoTunnel) walkHome(ctx Ctx, w *World, why string) {
 	m.saveTrail()
 	m.syncWorldState(w)
 	if ctx != nil {
-		_ = ctx.Say(fmt.Sprintf("§eAutoTunnel:§r %s: stopped mining (%d Ancient Debris), walking home through the tunnel (%d steps).",
+		_ = ctx.Say(fmt.Sprintf("§eTunnel:§r %s: stopped mining (%d Ancient Debris), walking home through the tunnel (%d steps).",
 			why, m.debrisMined, len(m.route)))
 	}
 }
@@ -184,7 +185,7 @@ func (m *AutoTunnel) enterHome(w *World, path []miner.Pos) {
 	m.walking = false
 	m.state = tunnelStateHome
 	m.haltReason = ""
-	m.statusNote = fmt.Sprintf("going home (%d steps)", len(route))
+	m.statusNote = Count(len(route), "step") + " left"
 	m.lastProgressTick = m.tickCount
 	m.lastHP, m.hasLastHP = w.Self.Health, true
 }
@@ -194,6 +195,10 @@ func (m *AutoTunnel) enterHome(w *World, path []miner.Pos) {
 func (m *AutoTunnel) stepHome(ctx Ctx, w *World, p *packet.PlayerAuthInput, feet miner.Pos) {
 	if m.breaker.active {
 		m.stepActiveBreak(ctx, w, p)
+		return
+	}
+	if m.bridge.active {
+		m.stepBridge(ctx, w, p)
 		return
 	}
 	for len(m.route) > 0 && feet == m.route[0].Feet {
@@ -211,7 +216,7 @@ func (m *AutoTunnel) stepHome(ctx Ctx, w *World, p *packet.PlayerAuthInput, feet
 		return
 	}
 	if abs32(feet.X-next.X)+abs32(feet.Z-next.Z) != 1 || abs32(feet.Y-next.Y) > 1 {
-		m.halt(ctx, w, fmt.Sprintf("way home has a gap at (%d,%d,%d)", next.X, next.Y, next.Z), true)
+		m.halt(ctx, w, fmt.Sprintf("way home has a gap at %d %d %d", next.X, next.Y, next.Z), true)
 		return
 	}
 	cells := homeStepCells(feet, next)
@@ -219,16 +224,19 @@ func (m *AutoTunnel) stepHome(ctx Ctx, w *World, p *packet.PlayerAuthInput, feet
 		if dig, name, ok := m.homeDig(w, cells); ok {
 			m.walking = false
 			m.lastProgressTick = m.tickCount
-			m.statusNote = fmt.Sprintf("digging out the way home at (%d,%d,%d)", dig.X, dig.Y, dig.Z)
+			m.statusNote = fmt.Sprintf("digging out the way home at %d %d %d", dig.X, dig.Y, dig.Z)
 			m.startBreakCell(ctx, w, p, dig, name)
 			m.syncWorldState(w)
+			return
+		}
+		if m.homeFill(ctx, w, next, cells) {
 			return
 		}
 		m.halt(ctx, w, "way home blocked: "+reason, true)
 		return
 	}
 	m.walking = true
-	m.statusNote = fmt.Sprintf("going home (%d steps left)", len(m.route))
+	m.statusNote = Count(len(m.route), "step") + " left"
 	m.syncWorldState(w)
 }
 
@@ -264,18 +272,45 @@ func (m *AutoTunnel) homeDig(w *World, cells []miner.Pos) (miner.Pos, string, bo
 	return miner.Pos{}, "", false
 }
 
+// homeFill closes a hole in the floor of the next home step, as a branch dug under the path leaves. It returns false when the floor is not the trouble or there is nothing to fill it with.
+func (m *AutoTunnel) homeFill(ctx Ctx, w *World, next miner.Pos, cells []miner.Pos) bool {
+	floor := tunnelAbove(next, -1)
+	for _, c := range append([]miner.Pos{floor}, cells...) {
+		if name, ok := w.Block(c.X, c.Y, c.Z); !ok || !tunnelClear(miner.Classify(name)) {
+			return false
+		}
+	}
+	slot := tunnelBridgeSlot(w)
+	support, face, clicked, _, ok := boreSupportFor(w, protocol.BlockPos{floor.X, floor.Y, floor.Z}, false, nil)
+	if slot < 0 || !ok || tunnelFluidHazard(w, next) != "" {
+		return false
+	}
+	restore := -1
+	if w.Self.HeldSlot != slot {
+		restore = w.Self.HeldSlot
+		equipHotbarSlot(ctx, w, slot)
+	}
+	m.bridge = tunnelBridgeState{active: true, target: floor, support: miner.Pos{X: support[0], Y: support[1], Z: support[2]},
+		face: face, clicked: clicked, slot: slot, restore: restore}
+	m.walking = false
+	m.lastProgressTick = m.tickCount
+	m.statusNote = fmt.Sprintf("filling a hole at %d %d %d", floor.X, floor.Y, floor.Z)
+	m.syncWorldState(w)
+	return true
+}
+
 func homeStepBlocked(w *World, p miner.Pos, cells []miner.Pos) string {
 	for _, c := range cells {
 		name, ok := w.Block(c.X, c.Y, c.Z)
 		if !ok {
-			return fmt.Sprintf("unloaded at (%d,%d,%d)", c.X, c.Y, c.Z)
+			return fmt.Sprintf("unloaded at %d %d %d", c.X, c.Y, c.Z)
 		}
 		if !tunnelClear(miner.Classify(name)) {
-			return fmt.Sprintf("%s at (%d,%d,%d)", name, c.X, c.Y, c.Z)
+			return fmt.Sprintf("%s at %d %d %d", name, c.X, c.Y, c.Z)
 		}
 	}
-	if name, ok := w.Block(p.X, p.Y-1, p.Z); !ok || !tunnelSupports(miner.Classify(name)) {
-		return fmt.Sprintf("no floor at (%d,%d,%d)", p.X, p.Y-1, p.Z)
+	if !tunnelFloorAt(w, tunnelAbove(p, -1)) {
+		return fmt.Sprintf("no floor at %d %d %d", p.X, p.Y-1, p.Z)
 	}
 	return tunnelFluidHazard(w, p)
 }

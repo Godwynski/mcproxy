@@ -14,7 +14,12 @@ import (
 // blockSet is a test world: listed cells are stone, everything else air.
 type blockSet map[miner.Pos]bool
 
-func (b blockSet) solid(x, y, z int32) bool { return b[miner.Pos{X: x, Y: y, Z: z}] }
+func (b blockSet) solid(x, y, z int32) quarterTops {
+	if b[miner.Pos{X: x, Y: y, Z: z}] {
+		return allQuarters(1)
+	}
+	return quarterTops{}
+}
 
 // floor lays stone at y over [x0,x1]x[z0,z1].
 func (b blockSet) floor(y, x0, x1, z0, z1 int32) blockSet {
@@ -29,7 +34,7 @@ func (b blockSet) floor(y, x0, x1, z0, z1 int32) blockSet {
 func (b blockSet) world() *World {
 	w := testWorld()
 	w.BlockAt = func(x, y, z int32) (string, bool) {
-		if b.solid(x, y, z) {
+		if b[miner.Pos{X: x, Y: y, Z: z}] {
 			return "minecraft:stone", true
 		}
 		return "minecraft:air", true
@@ -48,11 +53,11 @@ func TestPuppetWalkReachesVanillaWalkSpeedOnFlatGround(t *testing.T) {
 	if !b.onGround || b.feet[1] != 0 {
 		t.Fatalf("left the ground: %+v", b)
 	}
-	// Terminal displacement per tick is accel/(1-friction) = 0.1/0.454 ≈ 0.2203 blocks (≈4.4 blocks/s).
+	// Measured on BDS 1.26.70: 0.2159 blocks per tick (4.32 blocks/s), accel 0.098/(1-0.546).
 	before := b.feet[0]
 	b.step(puppetInput{accel: mgl32.Vec2{1, 0}}, puppetWalkSpeed, blocks.solid)
-	if d := b.feet[0] - before; !near(d, 0.2203, 0.002) {
-		t.Fatalf("cruise displacement %.4f/tick, want ≈0.2203", d)
+	if d := b.feet[0] - before; !near(d, 0.2159, 0.0005) {
+		t.Fatalf("cruise displacement %.4f/tick, want 0.2159", d)
 	}
 	if !near(b.vel[1], -puppetGravity*puppetDrag, 1e-5) {
 		t.Fatalf("grounded vy = %v, want %v (vanilla resting fall velocity)", b.vel[1], -puppetGravity*puppetDrag)
@@ -377,8 +382,8 @@ func TestPuppetWalksAtTheServerMovementAttribute(t *testing.T) {
 		return last
 	}
 	walk, slow := cruise(0.1), cruise(0.05)
-	if !near(walk, 0.2203, 0.003) || !near(slow, walk/2, 0.003) {
-		t.Fatalf("cruise %.4f at 0.1 and %.4f at 0.05, want ≈0.2203 and half", walk, slow)
+	if !near(walk, 0.2159, 0.001) || !near(slow, walk/2, 0.003) {
+		t.Fatalf("cruise %.4f at 0.1 and %.4f at 0.05, want 0.2159 and half", walk, slow)
 	}
 
 	blocks := blockSet{}.floor(-1, -5, 80, -2, 2)
@@ -509,9 +514,9 @@ func TestPuppetSprintSpeedAndFlags(t *testing.T) {
 			t.Fatalf("tick %d move vector = %v, want forward ≈1", tick, out.MoveVector)
 		}
 	}
-	// Sprint cruise displacement is 1.3 * 0.2203 ≈ 0.2864 blocks/tick.
-	if !near(lastDisp, 0.2864, 0.002) {
-		t.Fatalf("sprint cruise displacement %.4f/tick, want ≈0.2864", lastDisp)
+	// Measured on BDS 1.26.70: 0.2806 blocks per tick (5.61 blocks/s).
+	if !near(lastDisp, 0.2806, 0.0005) {
+		t.Fatalf("sprint cruise displacement %.4f/tick, want 0.2806", lastDisp)
 	}
 
 	// Stopping clears sprint and emits StopSprinting once.
@@ -542,8 +547,9 @@ func TestPuppetSprintJumpAndCeilingBonk(t *testing.T) {
 	if !jumped {
 		t.Fatalf("expected jump from ground")
 	}
-	wantX := float32(0.5) + float32(puppetSprintJumpBoost)*float32(puppetAirFric)
-	if !near(bJump.feet[0], 0.5+puppetSprintJumpBoost, 1e-4) || !near(bJump.vel[0], float32(puppetSprintJumpBoost)*float32(puppetAirFric), 1e-4) {
+	// The jump tick still has the ground's friction.
+	wantX := float32(0.5) + float32(puppetSprintJumpBoost)*float32(puppetGroundFric)
+	if !near(bJump.feet[0], 0.5+puppetSprintJumpBoost, 1e-4) || !near(bJump.vel[0], wantX-0.5, 1e-4) {
 		t.Fatalf("sprint-jump impulse mismatch: feet.x=%.4f (want %.4f) vel.x=%.4f (want %.4f)",
 			bJump.feet[0], 0.5+puppetSprintJumpBoost, bJump.vel[0], wantX-0.5)
 	}
@@ -611,8 +617,8 @@ func TestPuppetSprintHungerGate(t *testing.T) {
 			t.Fatalf("tick %d emitted sprint/sprintJump flags at hunger 6", tick)
 		}
 	}
-	if !near(lastDisp, 0.2203, 0.002) {
-		t.Fatalf("hunger=6 cruise %.4f/tick, want walk speed ≈0.2203", lastDisp)
+	if !near(lastDisp, 0.2159, 0.0005) {
+		t.Fatalf("hunger=6 cruise %.4f/tick, want walk speed 0.2159", lastDisp)
 	}
 
 	// Rising above 6 enables sprinting; dropping back to 6 emits StopSprinting.
@@ -740,5 +746,33 @@ func TestPuppetFreeLookSkipsSyncWhileClientTurnsWithinThreshold(t *testing.T) {
 	pp.apply(ctx, w, &packet.PlayerAuthInput{Position: mgl32.Vec3{0.5, EyeHeight, 0.5}, Yaw: 12, Tick: 3}, g)
 	if n := len(sentTo[*packet.CorrectPlayerMovePrediction](ctx.toClient)); n == 0 {
 		t.Fatalf("expected syncClient to resume once camera stops turning (err=%.2f)", pp.lastErr)
+	}
+}
+
+// The x positions the real server gave a player who runs (or walks) along x and jumps on tick 21
+// (BDS 1.26.70, 2026-12-23), every 6 ticks from tick 19.
+func TestPuppetJumpsLikeTheRealServer(t *testing.T) {
+	for _, tc := range []struct {
+		sprint bool
+		vel    float32
+		speed  float32
+		x      []float32
+	}{
+		{true, 0.1532, puppetWalkSpeed, []float32{710.494, 712.405, 714.119, 716.029, 717.724, 719.408, 721.092}},
+		{false, 0.1179, puppetWalkSpeed, []float32{709.244, 710.266, 711.308, 712.683, 713.983, 715.279, 716.574}},
+	} {
+		runway := func(_, y, _ int32) quarterTops {
+			if y == 150 {
+				return allQuarters(1)
+			}
+			return quarterTops{}
+		}
+		b := puppetBody{feet: mgl32.Vec3{tc.x[0], 151, 0.5}, vel: mgl32.Vec3{tc.vel, -puppetGravity * puppetDrag, 0}, onGround: true}
+		for tick := 20; tick <= 55; tick++ {
+			b.step(puppetInput{accel: mgl32.Vec2{1, 0}, sprint: tc.sprint, sprintYaw: -90, jump: tick == 21}, tc.speed, runway)
+			if (tick-19)%6 == 0 && !near(b.feet[0], tc.x[(tick-19)/6], 0.004) {
+				t.Errorf("sprint %v: tick %d at x %.3f, the server had %.3f", tc.sprint, tick, b.feet[0], tc.x[(tick-19)/6])
+			}
+		}
 	}
 }

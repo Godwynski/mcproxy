@@ -17,6 +17,7 @@ import (
 type fakeMinerWalker struct {
 	mu      sync.Mutex
 	held    bool
+	err     error // what every press returns
 	history []bool
 	keys    string // last Mode "keys" request ("" = released or not in key mode)
 }
@@ -27,6 +28,9 @@ func (w *fakeMinerWalker) HoldForwardWith(req WalkRequest) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.keys = ""
+	if w.err != nil {
+		return w.err
+	}
 	if req.Mode == "keys" && req.On {
 		w.keys = req.Keys
 	}
@@ -327,7 +331,7 @@ func TestDiamondMinerStraightTunnelToOre(t *testing.T) {
 	// Status command reports run stats.
 	env.ctx.said = nil
 	_, _ = env.mgr.Command(".miner status")
-	if len(env.ctx.said) != 1 || !strings.Contains(env.ctx.said[0], "blocks=") {
+	if len(env.ctx.said) != 1 || !strings.HasPrefix(env.ctx.said[0], "Mining · ") || !strings.Contains(env.ctx.said[0], " dug") {
 		t.Fatalf("unexpected status output: %v", env.ctx.said)
 	}
 }
@@ -525,7 +529,7 @@ func TestDiamondMinerWatchdogHaltAndRelease(t *testing.T) {
 	}
 	saidHalt := false
 	for _, msg := range env.ctx.said {
-		if strings.Contains(strings.ToLower(msg), "halted") {
+		if strings.Contains(msg, "gave up after 5 failed tries") {
 			saidHalt = true
 		}
 	}

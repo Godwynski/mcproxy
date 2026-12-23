@@ -31,12 +31,13 @@ test("Home says when a Realm list is empty, and quick chips report their real on
   const elements = new Map();
   const get = (id) => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); };
   let healthChanged, modulesChanged, liveChanged, feedChanged;
-  const commands = [];
+  const commands = [], toggled = [];
+  let worldLoads = 0;
   let live = null; // ui.js keeps the last live state
   let realms = new Promise(() => {}); // first load never answers: still loading
   const globals = {
     byId: get,
-    window: Object.assign(new EventTarget(), { repairBridge() {}, toggleModule() {}, bindKeyFor: () => "", liveState: () => live }),
+    window: Object.assign(new EventTarget(), { repairBridge() {}, toggleModule: (...a) => toggled.push(a), bindKeyFor: () => "", liveState: () => live }),
     CSS: { escape: (s) => s },
     document: { createElement: () => new Element(), querySelectorAll: () => [], activeElement: null, hidden: false, createTextNode: (s) => ({ textContent: s }) },
     onHealth: (fn) => { healthChanged = fn; },
@@ -48,6 +49,7 @@ test("Home says when a Realm list is empty, and quick chips report their real on
     store: { get: (k, d) => d, set() {} },
     request: async (url) => {
       if (url === "/api/realms") return realms;
+      if (url === "/api/worlds") { worldLoads++; return []; }
       if (url === "/api/presets") return { details: [] };
       if (url.startsWith("/api/feed")) return { lines: [] };
       return {};
@@ -88,6 +90,19 @@ test("Home says when a Realm list is empty, and quick chips report their real on
   await settle(); await settle();
   assert.equal(realmText(), "Sign in again from the proxy terminal.", "a failed load shows its error, not an empty state");
 
+  // Without the proxy nothing is known about local worlds; back again, an open list loads anew.
+  const fold = get("worlds-fold");
+  assert.equal(fold.hidden, false);
+  fold.open = true;
+  worldLoads = 0;
+  healthChanged(null, true);
+  assert.deepEqual([fold.hidden, worldLoads], [true, 0]);
+  assert.match(realmText(), /The proxy is not running/);
+  healthChanged(idle, false);
+  healthChanged(idle, false);
+  assert.deepEqual([fold.hidden, worldLoads], [false, 1]);
+  fold.open = false;
+
   // Presets: Modules broadcasts the one presets fetch; an empty list hides the whole Preset group.
   globalThis.window.dispatchEvent(new CustomEvent("launcher:presets", { detail: [{ name: "pvp", on: [] }] }));
   assert.equal(get("preset-group").hidden, false);
@@ -122,6 +137,17 @@ test("Home says when a Realm list is empty, and quick chips report their real on
   assert.equal(document.activeElement, chipOf("autoeat"), "keyboard focus follows the rebuilt button");
   assert.deepEqual(quick.children.map((c) => c.dataset.key), order, "switching on does not move the tile");
 
+  // A pinned world tool is switched like a module. X-ray's block search shows what is being framed.
+  store.get = (k, d) => (k === "launcher.pins" ? ["w:daylight"] : d);
+  const xray = { id: "xray", name: "X-ray", state: "On (Search: stone)", controls: [{ id: "preset", value: "custom" }, { id: "search", value: "stone" }] };
+  modulesChanged({ items: [{ id: "daylight", name: "Local Daylight", state: "On", available: true }, xray] });
+  chipOf("daylight").dispatchEvent(new Event("click"));
+  assert.deepEqual(toggled, [["daylight", false]]);
+  assert.deepEqual([get("xray-search").value, get("xray-search-clear").hidden], ["stone", false]);
+  xray.controls[1].value = "";
+  modulesChanged({ items: [xray] });
+  assert.deepEqual([get("xray-search").value, get("xray-search-clear").hidden], ["", true]);
+
   // Jobs: one row each, pinned first, with what it is doing; updated in place.
   const playing = { ...idle, active_sessions: 1, upstream_state: "connected", running_jobs: ["miner", "vein"] };
   healthChanged(playing);
@@ -139,6 +165,10 @@ test("Home says when a Realm list is empty, and quick chips report their real on
   button("miner").dispatchEvent(new Event("click"));
   button("tunnel").dispatchEvent(new Event("click"));
   get("running").querySelector('[data-key="move .nudge left 3"]').dispatchEvent(new Event("click"));
+  assert.equal(button("move"), null, "nothing to stop while standing still");
+  healthChanged({ ...playing, running_jobs: ["move"] });
+  assert.equal(button("move").textContent, "Stop");
+  assert.equal(get("running").querySelector('[data-key="move .nudge left 3"]'), null, "no nudging while walking somewhere");
   button("move").dispatchEvent(new Event("click"));
   assert.deepEqual(commands, [".miner stop", ".autotunnel start regular facing 0", ".nudge left 3", ".goto stop"]);
   healthChanged({ ...playing, running_jobs: [] });

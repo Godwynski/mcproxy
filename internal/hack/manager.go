@@ -86,9 +86,14 @@ type Manager struct {
 	path     string // config file; "" = no persistence
 	keepFile bool   // path could not be read: never overwrite it this session
 	presets  map[string]savedFile
-	stop     chan struct{}
-	stopped  bool
-	errs     map[string]time.Time // throttles repeated module error messages
+	// The proxy's built-in world tools (X-ray, HUD, ...), so a preset covers them too. Both are
+	// called without mu held; nil when there are none.
+	worldTools    func() map[string]bool
+	setWorldTools func(map[string]bool)
+
+	stop    chan struct{}
+	stopped bool
+	errs    map[string]time.Time // throttles repeated module error messages
 
 	saveSeq    uint64     // guarded by mu: monotonic sequence for settings snapshots
 	saveMu     sync.Mutex // serializes disk writes outside mu
@@ -122,6 +127,12 @@ func NewManager(ctx Ctx, w *World, path string, mods []Module) *Manager {
 		}
 	}
 	return m
+}
+
+// SetWorldTools connects the built-in world tools that presets save and load with the modules.
+// Call it before Start.
+func (m *Manager) SetWorldTools(get func() map[string]bool, set func(map[string]bool)) {
+	m.worldTools, m.setWorldTools = get, set
 }
 
 // World returns the tracked world. Only touch it while holding no expectations of thread safety
@@ -353,6 +364,11 @@ func (m *Manager) HandleClient(pk packet.Packet) (packet.Packet, bool) {
 	_ = safeCall(func() error { m.world.ObserveClient(pk); return nil })
 	for _, mod := range m.modules {
 		if !mod.Enabled() {
+			if p, ok := pk.(*packet.PlayerAuthInput); ok {
+				if d, ok := mod.(digger); ok { // stopped half way through a block
+					d.digging().flushAbort(p)
+				}
+			}
 			if obs, ok := mod.(passiveClientObserver); ok {
 				if err := safeCall(func() error { obs.observeClientPacket(m.ctx, m.world, pk); return nil }); err != nil {
 					m.report(mod, err)
@@ -376,6 +392,17 @@ func (m *Manager) HandleClient(pk packet.Packet) (packet.Packet, bool) {
 	}
 	return pk, false
 }
+
+// digger is a module that breaks blocks. When it is turned off in the middle of one, the manager still
+// sends the server the abort, on the player's next input.
+type digger interface{ digging() *blockBreaker }
+
+func (b *AutoBuilder) digging() *blockBreaker  { return &b.excavation.breaker }
+func (m *AutoTunnel) digging() *blockBreaker   { return &m.breaker }
+func (m *DiamondMiner) digging() *blockBreaker { return &m.breaker }
+func (m *Surface) digging() *blockBreaker      { return &m.breaker }
+func (m *TreeChop) digging() *blockBreaker     { return &m.breaker }
+func (m *VeinMiner) digging() *blockBreaker    { return &m.breaker }
 
 // passiveClientObserver lets a disabled module watch client packets read-only (e.g. the miner's
 // area selection taps). Enabled modules see them through OnClientPacket instead.
@@ -424,7 +451,7 @@ func (m *Manager) HandleServer(pk packet.Packet) (packet.Packet, bool) {
 	return pk, false
 }
 
-// SetEnabled turns a module on or off and saves.
+// SetEnabled turns a module on or off and saves. It returns why a module would not start.
 func (m *Manager) SetEnabled(id string, on bool) error {
 	if m.inTickGoroutine() {
 		m.enqueuePostTick(func() { _ = m.SetEnabled(id, on) })
@@ -440,13 +467,13 @@ func (m *Manager) SetEnabled(id string, on bool) error {
 		m.mu.Unlock()
 		return fmt.Errorf("unknown module %q", id)
 	}
-	m.setEnabledLocked(mod, on, true)
+	err := m.setEnabledLocked(mod, on, true)
 	path, seq, f, save := m.prepareSaveLocked()
 	m.mu.Unlock()
 	if save {
 		m.writeSave(path, seq, f)
 	}
-	return nil
+	return err
 }
 
 // Toggle flips a module and saves.
@@ -465,20 +492,66 @@ func (m *Manager) Toggle(id string) error {
 		m.mu.Unlock()
 		return fmt.Errorf("unknown module %q", id)
 	}
-	m.setEnabledLocked(mod, !mod.Enabled(), true)
+	err := m.setEnabledLocked(mod, !mod.Enabled(), true)
 	path, seq, f, save := m.prepareSaveLocked()
 	m.mu.Unlock()
 	if save {
 		m.writeSave(path, seq, f)
 	}
-	return nil
+	return err
 }
 
 var errStopped = errors.New("that game session has ended; join again")
 
-func (m *Manager) setEnabledLocked(mod Module, on, announce bool) {
+// ShownError is a module failure the player has already been told about in chat.
+type ShownError struct{ error }
+
+func (e ShownError) Unwrap() error { return e.error }
+
+// setEnabledLocked switches a module and says in chat when that fails (or, with announce, works).
+func (m *Manager) setEnabledLocked(mod Module, on, announce bool) error {
 	if mod.Enabled() == on {
-		return
+		return nil
+	}
+	if err := m.switchLocked(mod, on); err != nil {
+		_ = m.ctx.Say(fmt.Sprintf("§c%s:§r %v", mod.Name(), err))
+		return ShownError{fmt.Errorf("%s: %w", mod.Name(), err)}
+	}
+	if announce {
+		state := "§cOFF"
+		if on {
+			state = "§aON"
+			if nothingToTarget(mod) {
+				state += "§r, but it has nothing to do: Players, Hostile mobs and Passive mobs are all off in its settings."
+			}
+		}
+		_ = m.ctx.Say(mod.Name() + " " + state)
+	}
+	return nil
+}
+
+// nothingToTarget reports whether every kind of target a module could act on is switched off.
+func nothingToTarget(mod Module) bool {
+	asks := false
+	for _, s := range mod.Settings() {
+		b, ok := s.(*BoolSetting)
+		if !ok {
+			continue
+		}
+		switch b.ID() {
+		case "players", "hostile", "passive", "items":
+			if b.Value {
+				return false
+			}
+			asks = asks || b.ID() == "players"
+		}
+	}
+	return asks
+}
+
+func (m *Manager) switchLocked(mod Module, on bool) error {
+	if mod.Enabled() == on {
+		return nil
 	}
 	var err error
 	if on {
@@ -491,17 +564,7 @@ func (m *Manager) setEnabledLocked(mod Module, on, announce bool) {
 		err = safeCall(func() error { return mod.OnDisable(m.ctx, m.world) })
 		mod.setEnabled(false)
 	}
-	if err != nil {
-		_ = m.ctx.Say(fmt.Sprintf("§c%s:§r %v", mod.Name(), err))
-		return
-	}
-	if announce {
-		state := "§cOFF"
-		if on {
-			state = "§aON"
-		}
-		_ = m.ctx.Say(mod.Name() + " " + state)
-	}
+	return err
 }
 
 // Set changes one setting and saves.
@@ -603,9 +666,6 @@ func (m *Manager) saveLocked() {
 
 // ---- chat commands ----
 
-// CommandHelp is the help line for hack commands.
-const CommandHelp = ".gui (ClickGUI), .t <module>, .set <module> <setting> <value>, .preset <save|load|list|delete>, .hacks, .info <module>"
-
 // Command handles a dot-command. handled=false means it is not a hack command.
 func (m *Manager) Command(line string) (handled bool, err error) {
 	if m.inTickGoroutine() {
@@ -622,20 +682,18 @@ func (m *Manager) Command(line string) (handled bool, err error) {
 		return true, m.OpenGUI(8)
 	case ".t", ".toggle":
 		if len(args) == 0 {
-			return true, m.ctx.Say("Usage: .t <module>   (see .hacks)")
+			return true, m.ctx.Say("Usage: .t <module> [on|off]   (see .hacks)")
 		}
-		if err := m.Toggle(strings.Join(args, "")); err != nil {
-			return true, m.ctx.Say(err.Error())
+		want := ""
+		if last := strings.ToLower(args[len(args)-1]); len(args) > 1 && (last == "on" || last == "off") {
+			want, args = last, args[:len(args)-1]
 		}
-		return true, nil
+		return true, m.chatSwitch(strings.Join(args, ""), want)
 	case ".set":
 		if len(args) < 3 {
 			return true, m.ctx.Say("Usage: .set <module> <setting> <value>   (see .info <module>)")
 		}
-		if err := m.Set(args[0], args[1], strings.Join(args[2:], " ")); err != nil {
-			return true, m.ctx.Say(err.Error())
-		}
-		return true, m.ctx.Say(fmt.Sprintf("%s.%s = %s", args[0], args[1], strings.Join(args[2:], " ")))
+		return true, m.chatSet(args[0], args[1], strings.Join(args[2:], " "))
 	case ".hacks", ".modules", ".list":
 		return true, m.ctx.Say(m.listLine())
 	case ".preset":
@@ -652,29 +710,84 @@ func (m *Manager) Command(line string) (handled bool, err error) {
 		}
 		return true, m.ctx.Say(m.infoLine(mod))
 	}
+	m.mu.Lock()
+	mod, ok := m.Module(strings.TrimPrefix(cmd, "."))
+	m.mu.Unlock()
+	if ok && len(args) == 1 { // the same for every module, also one with commands of its own (".blockesp on")
+		if want := strings.ToLower(args[0]); want == "on" || want == "off" {
+			return true, m.chatSwitch(mod.ID(), want)
+		}
+	}
 	if c := m.commander(cmd); c != nil {
 		m.mu.Lock()
 		err := safeCall(func() error { return c.HandleCommand(m.ctx, m.world, cmd, args) })
+		path, seq, f, save := m.prepareSaveLocked() // a command may have changed a setting or a switch
 		m.mu.Unlock()
+		if save {
+			m.writeSave(path, seq, f)
+		}
 		if err != nil {
 			return true, m.ctx.Say(err.Error())
 		}
 		return true, nil
 	}
 	// ".<module>" toggles directly, e.g. ".killaura".
-	m.mu.Lock()
-	mod, ok := m.Module(strings.TrimPrefix(cmd, "."))
-	m.mu.Unlock()
 	if ok && len(args) == 0 {
-		return true, m.Toggle(mod.ID())
+		return true, m.chatSwitch(mod.ID(), "")
+	}
+	if ok && len(args) == 1 {
+		return true, m.ctx.Say(fmt.Sprintf("Usage: %s [on|off], or %s <setting> <value>   (see .info %s)", cmd, cmd, mod.ID()))
 	}
 	if ok && len(args) >= 2 {
-		if err := m.Set(mod.ID(), args[0], strings.Join(args[1:], " ")); err != nil {
-			return true, m.ctx.Say(err.Error())
-		}
-		return true, m.ctx.Say(fmt.Sprintf("%s.%s = %s", mod.ID(), args[0], strings.Join(args[1:], " ")))
+		return true, m.chatSet(mod.ID(), args[0], strings.Join(args[1:], " "))
 	}
 	return false, nil
+}
+
+// chatSwitch turns a module "on" or "off" for a typed command, or flips it when want is empty. A module
+// that will not start is a chat reply, not an error that ends the session.
+func (m *Manager) chatSwitch(id, want string) error {
+	if want != "" {
+		m.mu.Lock()
+		mod, ok := m.Module(id)
+		done := ok && mod.Enabled() == (want == "on")
+		m.mu.Unlock()
+		if done {
+			return m.ctx.Say(mod.Name() + " is already " + strings.ToUpper(want) + ".")
+		}
+	}
+	err := m.Toggle(id)
+	var shown ShownError
+	if err == nil || errors.As(err, &shown) {
+		return nil
+	}
+	return m.ctx.Say(err.Error())
+}
+
+// chatSet changes a setting for a typed command and replies with the value that was stored, which
+// differs from the typed one when a number is out of range.
+func (m *Manager) chatSet(id, setting, value string) error {
+	if err := m.Set(id, setting, value); err != nil {
+		return m.ctx.Say(err.Error())
+	}
+	m.mu.Lock()
+	var reply string
+	if mod, ok := m.Module(id); ok {
+		for _, s := range mod.Settings() {
+			if !strings.EqualFold(s.ID(), setting) {
+				continue
+			}
+			reply = fmt.Sprintf("%s.%s = %s", mod.ID(), s.ID(), s.String())
+			switch v := s.(type) {
+			case *IntSetting:
+				reply += fmt.Sprintf(" (%d to %d)", v.Min, v.Max)
+			case *FloatSetting:
+				reply += fmt.Sprintf(" (%g to %g)", v.Min, v.Max)
+			}
+		}
+	}
+	m.mu.Unlock()
+	return m.ctx.Say(reply)
 }
 
 // commander returns the module that owns chat command cmd, if any.
@@ -914,12 +1027,12 @@ func (m *Manager) OpenGUI(retries int) error {
 	for _, c := range Categories {
 		if n, ok := counts[c]; ok {
 			cats = append(cats, c)
-			buttons = append(buttons, button{Text: fmt.Sprintf("%s\n§8%d/%d on", c, n[0], n[1])})
+			buttons = append(buttons, button{Text: fmt.Sprintf("%s\n%d of %d on", c, n[0], n[1])})
 		}
 	}
-	buttons = append(buttons, button{Text: "§cDisable all"})
-	return m.sendForm(menuForm{Type: "form", Title: "§lHydrogen§r ClickGUI",
-		Content: "Pick a category. Tip: .t <module> toggles from chat.", Buttons: buttons},
+	buttons = append(buttons, button{Text: "Turn all modules off"})
+	return m.sendForm(menuForm{Type: "form", Title: "Modules",
+		Content: "Pick a group. Typing .<module> in chat switches a module on or off.", Buttons: buttons},
 		func(raw []byte) error {
 			i, ok := menuIndex(raw)
 			if !ok {
@@ -927,7 +1040,7 @@ func (m *Manager) OpenGUI(retries int) error {
 			}
 			if i == len(cats) {
 				m.Panic()
-				return m.ctx.Say("All hacks disabled.")
+				return m.ctx.Say("All modules are off.")
 			}
 			if i >= 0 && i < len(cats) {
 				return m.openCategory(cats[i], 0)
@@ -946,12 +1059,16 @@ func (m *Manager) openCategory(cat string, retries int) error {
 		}
 		if mod.Category() == cat {
 			mods = append(mods, mod)
-			buttons = append(buttons, button{Text: mod.Name() + "\n" + onOff(mod.Enabled())})
+			state := "Off"
+			if mod.Enabled() {
+				state = "On"
+			}
+			buttons = append(buttons, button{Text: mod.Name() + "\n" + state})
 		}
 	}
 	m.mu.Unlock()
-	buttons = append(buttons, button{Text: "« Back"})
-	return m.sendForm(menuForm{Type: "form", Title: cat, Content: "Tap a module to toggle it and edit its settings.", Buttons: buttons},
+	buttons = append(buttons, button{Text: "Back"})
+	return m.sendForm(menuForm{Type: "form", Title: cat, Content: "Tap a module to switch it and change its settings.", Buttons: buttons},
 		func(raw []byte) error {
 			i, ok := menuIndex(raw)
 			if !ok {
@@ -971,7 +1088,7 @@ func (m *Manager) openCategory(cat string, retries int) error {
 func (m *Manager) openModule(mod Module, retries int) error {
 	m.mu.Lock()
 	content := []map[string]any{
-		{"type": "label", "text": mod.Description()},
+		{"type": "label", "text": GameText(mod.Description())},
 		{"type": "toggle", "text": "Enabled", "default": mod.Enabled()},
 	}
 	settings := mod.Settings()

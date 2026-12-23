@@ -34,26 +34,52 @@ func armorWorld() *World {
 }
 
 func TestAutoArmorScore(t *testing.T) {
-	cases := []struct {
+	// Each list goes from the worst piece to the best one.
+	for slot, names := range [4][]string{
+		{"leather_helmet", "golden_helmet", "copper_helmet", "chainmail_helmet", "iron_helmet", "diamond_helmet", "netherite_helmet"},
+		{"leather_chestplate", "copper_chestplate", "golden_chestplate", "chainmail_chestplate", "iron_chestplate", "diamond_chestplate", "netherite_chestplate"},
+		{"leather_leggings", "golden_leggings", "copper_leggings", "chainmail_leggings", "iron_leggings", "diamond_leggings", "netherite_leggings"},
+		{"leather_boots", "golden_boots", "copper_boots", "chainmail_boots", "iron_boots", "diamond_boots", "netherite_boots"},
+	} {
+		last := 0
+		for _, name := range names {
+			got := autoarmorScore("minecraft:"+name, slot)
+			if got <= last {
+				t.Errorf("score(%q)=%d, want more than %d", name, got, last)
+			}
+			last = got
+		}
+	}
+	if turtle, iron := autoarmorScore("minecraft:turtle_helmet", 0), autoarmorScore("minecraft:iron_helmet", 0); turtle != iron {
+		t.Errorf("turtle helmet %d, iron helmet %d", turtle, iron)
+	}
+	for _, c := range []struct {
 		name string
 		slot int
-		want int
-	}{
-		{"minecraft:netherite_helmet", 0, 6},
-		{"minecraft:diamond_chestplate", 1, 5},
-		{"minecraft:iron_leggings", 2, 4},
-		{"minecraft:chainmail_boots", 3, 3},
-		{"minecraft:golden_helmet", 0, 2},
-		{"minecraft:leather_boots", 3, 1},
-		{"minecraft:turtle_helmet", 0, 4},
-		{"minecraft:turtle_helmet", 1, 0},
-		{"minecraft:diamond_boots", 0, 0},
-		{"minecraft:diamond_sword", 0, 0},
-		{"", 2, 0},
+	}{{"minecraft:turtle_helmet", 1}, {"minecraft:diamond_boots", 0}, {"minecraft:diamond_sword", 0}, {"minecraft:straw_helmet", 0}, {"", 2}} {
+		if got := autoarmorScore(c.name, c.slot); got != 0 {
+			t.Errorf("score(%q,%d)=%d want 0", c.name, c.slot, got)
+		}
 	}
-	for _, c := range cases {
-		if got := autoarmorScore(c.name, c.slot); got != c.want {
-			t.Errorf("score(%q,%d)=%d want %d", c.name, c.slot, got, c.want)
+}
+
+func TestAutoArmorCountsProtectionAndLeavesCursedPieces(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		worn, have protocol.ItemInstance
+		want       int
+	}{
+		{"plain diamond does not replace Protection IV iron", enchantedItem(idIronHelmet, 0, [2]int16{enchantProtection, 4}), item(idDiamondHelmet, 1), 0},
+		{"Protection IV iron replaces plain diamond", item(idDiamondHelmet, 1), enchantedItem(idIronHelmet, 0, [2]int16{enchantProtection, 4}), 1},
+		{"a worn cursed piece cannot come off", enchantedItem(idLeatherHelmet, 0, [2]int16{enchantBinding, 1}), item(idDiamondHelmet, 1), 0},
+		{"a cursed piece is never put on", item(idLeatherHelmet, 1), enchantedItem(idDiamondHelmet, 0, [2]int16{enchantBinding, 1}), 0},
+	} {
+		w, ctx, m := armorWorld(), &fakeCtx{}, NewAutoArmor()
+		openTestUserInventory(w)
+		w.Armour[0], w.Inventory[0] = tc.worn, tc.have
+		_ = m.OnTick(ctx, w)
+		if got := len(sentTo[*packet.ItemStackRequest](ctx.toServer)); got != tc.want {
+			t.Errorf("%s: %d requests, want %d", tc.name, got, tc.want)
 		}
 	}
 }
@@ -237,6 +263,12 @@ func TestAutoArmorResponseHandling(t *testing.T) {
 	}
 	if len(m.pending) != 0 {
 		t.Fatalf("pending not cleared")
+	}
+	for range refusedRetryTicks {
+		_ = m.OnTick(ctx, w)
+	}
+	if n := len(sentTo[*packet.ItemStackRequest](ctx.toServer)); n != 1 {
+		t.Fatalf("a refused swap was sent again right away: %d requests", n)
 	}
 
 	// Successful response is swallowed and keeps the optimistic state.

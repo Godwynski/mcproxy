@@ -524,7 +524,8 @@ func TestAutoWeaponAutoPotionAndAutoFishCooperateWithSlotBorrows(t *testing.T) {
 			t.Fatalf("AutoPotion missing PlayerHotBar: %+v", hb)
 		}
 
-		// Next PlayerAuthInput throws splash potion; TreeChop aborts & pauses without cancelling auraJob.
+		// The next two PlayerAuthInputs look down, then throw; TreeChop aborts & pauses without cancelling auraJob.
+		stepAuth(m, w.Self.Pos, 0, 2)
 		out = stepAuth(m, w.Self.Pos, 0, 2)
 		if out.Pitch != 90 {
 			t.Fatalf("expected splash throw Pitch=90, got %v", out.Pitch)

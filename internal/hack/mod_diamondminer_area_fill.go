@@ -111,76 +111,47 @@ func (m *DiamondMiner) areaHoldPluggedBlock(w *World, p miner.Pos) bool {
 	return false
 }
 
-// areaFillerSlot returns the best hotbar slot (0..8) holding a full-cube solid filler block, or -1.
+// areaFillerSlot returns the hotbar slot (0..8) with the most common stone or dirt, the held one
+// first, or -1. Nothing else is used up: a shulker box or diamond block is never floor.
 func areaFillerSlot(w *World, uses *builderUses) int {
 	if w == nil {
 		return -1
 	}
-	limit := min(9, len(w.Inventory))
-	// Prefer currently held slot if it already holds a valid filler block.
-	if h := w.Self.HeldSlot; h >= 0 && h < limit {
-		it := w.Inventory[h]
+	best, bestCount := -1, 0
+	for i := 0; i < min(9, len(w.Inventory)); i++ {
+		it := w.Inventory[i]
 		if uses != nil {
-			it = uses.held(w, h)
+			it = uses.held(w, i)
 		}
-		if borePlaceableName(w, it) != "" {
-			return h
+		if n := areaFillerCount(w, it); n > 0 && (n > bestCount || i == w.Self.HeldSlot) {
+			best, bestCount = i, n
+			if i == w.Self.HeldSlot {
+				break
+			}
 		}
 	}
-	// Prefer common stone/nether filler blocks first, then any full-cube solid block.
-	for pass := 0; pass < 2; pass++ {
-		best, bestCount := -1, 0
-		for i := 0; i < limit; i++ {
-			it := w.Inventory[i]
-			if uses != nil {
-				it = uses.held(w, i)
-			}
-			name := borePlaceableName(w, it)
-			if name == "" {
-				continue
-			}
-			short := strings.TrimPrefix(name, "minecraft:")
-			if pass == 0 && !minerSealBlocks[short] && !tunnelPlaceBlocks[short] {
-				continue
-			}
-			if int(it.Stack.Count) > bestCount {
-				best, bestCount = i, int(it.Stack.Count)
-			}
-		}
-		if best >= 0 {
-			return best
-		}
-	}
-	return -1
+	return best
 }
 
-// areaMainFillerSlot returns the best main-inventory slot (9..35) holding a solid filler block, or -1.
+func areaFillerCount(w *World, it protocol.ItemInstance) int {
+	if !tunnelPlaceBlocks[strings.TrimPrefix(w.ItemName(it), "minecraft:")] {
+		return 0
+	}
+	return int(it.Stack.Count)
+}
+
+// areaMainFillerSlot returns the best main-inventory slot (9..35) holding filler, or -1.
 func areaMainFillerSlot(w *World) int {
 	if w == nil {
 		return -1
 	}
-	limit := min(36, len(w.Inventory))
-	for pass := 0; pass < 2; pass++ {
-		best, bestCount := -1, 0
-		for i := 9; i < limit; i++ {
-			it := w.Inventory[i]
-			name := borePlaceableName(w, it)
-			if name == "" {
-				continue
-			}
-			short := strings.TrimPrefix(name, "minecraft:")
-			if pass == 0 && !minerSealBlocks[short] && !tunnelPlaceBlocks[short] {
-				continue
-			}
-			if int(it.Stack.Count) > bestCount {
-				best, bestCount = i, int(it.Stack.Count)
-			}
-		}
-		if best >= 0 {
-			return best
+	best, bestCount := -1, 0
+	for i := 9; i < min(36, len(w.Inventory)); i++ {
+		if n := areaFillerCount(w, w.Inventory[i]); n > bestCount {
+			best, bestCount = i, n
 		}
 	}
-	return -1
+	return best
 }
 
 // areaHasAnyFiller reports whether the player has filler blocks in either hotbar or main inventory.
@@ -335,9 +306,23 @@ func (m *DiamondMiner) areaCollectPlacements(w *World, eye mgl32.Vec3, feet mine
 			st := m.plan.Steps[m.stepIdx]
 			tryAdd(miner.Pos{X: st.Feet.X, Y: st.Feet.Y - 1, Z: st.Feet.Z}, false, true)
 		}
-		floorY := feet.Y - 1
+		// Floor inside the box is dug up again later: only bridge there once no way on was found, and never fill
+		// a cell the route goes through.
+		floorY, reach := feet.Y-1, int32(0)
+		if m.consecutiveFailures > 0 {
+			reach = 3
+		}
+		route := map[miner.Pos]bool{}
+		if m.hasActiveStep() {
+			for _, st := range m.plan.Steps[m.stepIdx:] {
+				route[st.Feet] = true
+				for _, d := range st.Dig {
+					route[d] = true
+				}
+			}
+		}
 		if floorY >= a.min.Y-1 {
-			for dist := int32(0); dist <= 3; dist++ {
+			for dist := int32(0); dist <= reach; dist++ {
 				for dx := -dist; dx <= dist; dx++ {
 					for dz := -dist; dz <= dist; dz++ {
 						if absInt32(dx) != dist && absInt32(dz) != dist {
@@ -347,7 +332,9 @@ func (m *DiamondMiner) areaCollectPlacements(w *World, eye mgl32.Vec3, feet mine
 						if x < a.min.X || x > a.max.X || z < a.min.Z || z > a.max.Z {
 							continue
 						}
-						tryAdd(miner.Pos{X: x, Y: floorY, Z: z}, false, true)
+						if p := (miner.Pos{X: x, Y: floorY, Z: z}); !route[p] {
+							tryAdd(p, false, true)
+						}
 					}
 				}
 			}
@@ -451,7 +438,7 @@ func areaBordersBox(a *minerArea, p miner.Pos) bool {
 func (m *DiamondMiner) areaStepFill(ctx Ctx, w *World, p *packet.PlayerAuthInput, feet miner.Pos) bool {
 	f := &m.area.fill
 	f.hasLook = false
-	if !m.areaFillEnabled() || w == nil || p == nil || !m.area.set {
+	if !m.areaFillEnabled() || w == nil || p == nil || !m.area.set || m.hopping(w) {
 		return false
 	}
 	f.ensureInit()
@@ -607,7 +594,7 @@ func (m *DiamondMiner) areaUrgentFluidWalkGoals(w *World, feet miner.Pos) []mine
 					if stand == feet {
 						continue
 					}
-					if !miner.StandableWith(liveWorldGrid{w: w}, stand, true) {
+					if !miner.StandableWith(liveWorldGrid{w: w}, stand, true) || noFooting(w)(stand) {
 						continue
 					}
 					d := absInt32(stand.X-feet.X) + absInt32(stand.Y-feet.Y) + absInt32(stand.Z-feet.Z)
@@ -643,7 +630,7 @@ func (m *DiamondMiner) areaFillWalkGoals(w *World, feet miner.Pos) []miner.Pos {
 			if stand == feet {
 				continue
 			}
-			if !miner.StandableWith(liveWorldGrid{w: w}, stand, true) {
+			if !miner.StandableWith(liveWorldGrid{w: w}, stand, true) || noFooting(w)(stand) {
 				continue
 			}
 			d := absInt32(stand.X-feet.X) + absInt32(stand.Y-feet.Y) + absInt32(stand.Z-feet.Z)
@@ -696,6 +683,9 @@ func (m *DiamondMiner) areaDownCommand(ctx Ctx, w *World, args []string) error {
 	newMaxY := a.min.Y - 1
 	if newMaxY < areaWorldMinY {
 		return ctx.Say(fmt.Sprintf("Area: already at world bottom (Y %d).", areaWorldMinY))
+	}
+	if why := m.cannotStart(w, true); why != "" { // the box stays where it is, or each try would move it deeper
+		return ctx.Say("Area: not started, " + why + ".")
 	}
 	newMinY := max(int32(areaWorldMinY), a.min.Y-depth)
 	a.min.Y = newMinY

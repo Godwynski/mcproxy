@@ -79,7 +79,7 @@ func TestParseAndLoadFileUncompressedAndGzipped(t *testing.T) {
 		{1, 0, 0}: 0, // air (ignored silently)
 		{2, 0, 0}: 2, // barrier (skipped)
 		{0, 1, 0}: 3, // water (skipped)
-		{1, 1, 0}: 4, // oak_door bottom (kept)
+		{1, 1, 0}: 4, // oak_door bottom (kept, under its Bedrock name)
 		{1, 2, 0}: 5, // oak_door upper (ignored silently)
 		{2, 1, 0}: 6, // bed foot (kept)
 		{2, 1, 1}: 7, // bed head (ignored silently)
@@ -118,7 +118,7 @@ func TestParseAndLoadFileUncompressedAndGzipped(t *testing.T) {
 			if st.Blocks[0].Name != "minecraft:stone" || st.Blocks[0].X != 0 || st.Blocks[0].Y != 0 || st.Blocks[0].Z != 0 {
 				t.Fatalf("unexpected first block: %+v", st.Blocks[0])
 			}
-			if st.Blocks[1].Name != "minecraft:oak_door" || st.Blocks[1].X != 1 || st.Blocks[1].Y != 1 || st.Blocks[1].Z != 0 {
+			if st.Blocks[1].Name != "minecraft:wooden_door" || st.Blocks[1].X != 1 || st.Blocks[1].Y != 1 || st.Blocks[1].Z != 0 {
 				t.Fatalf("unexpected door block: %+v", st.Blocks[1])
 			}
 			if st.Blocks[2].Name != "minecraft:bed" || st.Blocks[2].X != 2 || st.Blocks[2].Y != 1 || st.Blocks[2].Z != 0 {
@@ -389,9 +389,9 @@ func TestPlanPlacementSmartOrientationAndSneak(t *testing.T) {
 		t.Fatal("wall torch should not place on floor")
 	}
 	plan, ok = PlanPlacement(wallTorch, func(p Pos) (bool, string) {
-		return p == (Pos{0, 65, 1}), "minecraft:furnace"
+		return p == (Pos{0, 65, -1}), "minecraft:furnace" // its state names the side the wall is on
 	}, false)
-	if !ok || plan.Face != 2 || !plan.NeedSneak {
+	if !ok || plan.Face != 3 || !plan.NeedSneak {
 		t.Fatalf("unexpected wall torch plan: ok=%v %+v", ok, plan)
 	}
 
@@ -453,14 +453,25 @@ func TestPlanAirPlacementClicksTheEmptyCellItself(t *testing.T) {
 		t.Fatalf("stone air plan = %+v ok=%v, want the target cell's top face", plan, ok)
 	}
 
-	// Half and axis rules still pick the face: a top slab never uses the top face.
-	top, ok := PlanAirPlacement(PlacedBlock{Pos: Pos{0, 65, 0}, Name: "minecraft:oak_slab", States: map[string]any{"top_slot_bit": true}}, nil)
-	if !ok || top.Support != (Pos{0, 65, 0}) || top.Face == 1 || (top.Face != 0 && top.Clicked[1] != 0.85) {
-		t.Fatalf("top slab air plan = %+v", top)
-	}
-	log, ok := PlanAirPlacement(PlacedBlock{Pos: Pos{0, 65, 0}, Name: "minecraft:oak_log", States: map[string]any{"pillar_axis": "x"}}, nil)
-	if !ok || (log.Face != 4 && log.Face != 5) {
-		t.Fatalf("x-axis log air plan = %+v, want an x face", log)
+	// The server fills the cell as if its floor had been clicked, whatever the face, so what needs
+	// another face waits for a real neighbour.
+	for _, tc := range []struct {
+		name   string
+		states map[string]any
+		want   bool
+	}{
+		{"oak_slab", map[string]any{"minecraft:vertical_half": "top"}, false},
+		{"oak_slab", map[string]any{"minecraft:vertical_half": "bottom"}, true},
+		{"oak_stairs", map[string]any{"weirdo_direction": int32(1), "upside_down_bit": true}, false},
+		{"oak_stairs", map[string]any{"weirdo_direction": int32(1), "upside_down_bit": false}, true},
+		{"oak_log", map[string]any{"pillar_axis": "x"}, false},
+		{"oak_log", map[string]any{"pillar_axis": "z"}, false},
+		{"oak_log", map[string]any{"pillar_axis": "y"}, true},
+		{"trapdoor", map[string]any{"direction": int32(0), "upside_down_bit": true}, false},
+	} {
+		if _, ok := PlanAirPlacement(PlacedBlock{Pos: Pos{0, 65, 0}, Name: "minecraft:" + tc.name, States: tc.states}, nil); ok != tc.want {
+			t.Errorf("%s %v placed in the air: %v, want %v", tc.name, tc.states, ok, tc.want)
+		}
 	}
 
 	// The click filter sees the in-place plan, so a rejected face falls through to the next one.

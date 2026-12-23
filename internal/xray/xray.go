@@ -95,13 +95,31 @@ var vanillaBlockStates = sync.OnceValue(func() map[uint32]blockstate.State {
 		return nil
 	}
 	index := make(map[uint32]blockstate.State, len(states))
+	add := func(state blockstate.State) {
+		if id, err := blockstate.NetworkHash(state); err == nil {
+			index[id] = state
+		}
+	}
 	for _, entry := range states {
-		if id, err := blockstate.NetworkHash(entry.State); err == nil {
-			index[id] = entry.State
+		add(entry.State)
+		if bit := newStateBits[entry.State.Name]; bit != "" {
+			for v := range uint8(2) {
+				properties := maps.Clone(entry.State.Properties)
+				properties[bit] = v
+				add(blockstate.State{Name: entry.State.Name, Properties: properties})
+			}
 		}
 	}
 	return index
 })
+
+// newStateBits are states that 1.26.70 servers send and the bundled catalog lacks: found by placing all
+// 1080 placeable blocks on a local server (2026-12-22). Without them the block counts as not loaded.
+var newStateBits = map[string]string{
+	"minecraft:unpowered_repeater": "locked",
+	"minecraft:powered_repeater":   "locked",
+	"minecraft:scaffolding":        "bottom",
+}
 
 // VanillaBlockStates returns the bundled vanilla Bedrock block-state catalog keyed by
 // network block ID hash. Callers must treat the returned map and property maps as read-only.
@@ -526,6 +544,9 @@ func (f *Filter) Config() Config {
 // SearchBlock returns the normalized block search query when in search mode, or "".
 func (f *Filter) SearchBlock() string { return f.searchBlock }
 
+// SearchKnown reports whether the searched name is a block of this game version.
+func (f *Filter) SearchKnown() bool { return len(f.searchHashes) > 0 }
+
 // MatchesSearch reports whether block runtime ID hash id matches this filter's search block.
 func (f *Filter) MatchesSearch(id uint32) bool { return f.searchHashes[id] }
 
@@ -562,7 +583,8 @@ var lavaHashes = func() map[uint32]bool {
 }()
 
 // ResolveBlockHashes resolves a user block query or family alias (e.g. "lava", "chest", "shulker",
-// "spawner", "debris", "diamond_ore", "obsidian") to all known network block ID hashes.
+// "spawner", "debris", "diamond_ore", "obsidian") to all known network block ID hashes. A name that
+// is no block of this game version gives an empty set.
 func ResolveBlockHashes(query string) map[uint32]bool {
 	q := normalizeSearchQuery(query)
 	if q == "" {
@@ -650,8 +672,10 @@ func ResolveBlockHashes(query string) map[uint32]bool {
 			hashes[h] = true
 		}
 	}
-	if len(hashes) == 0 {
-		hashes[Hash("minecraft:"+q, nil)] = true
+	for h, st := range vanillaBlockStates() {
+		if wantNames[st.Name] {
+			hashes[h] = true
+		}
 	}
 	return hashes
 }

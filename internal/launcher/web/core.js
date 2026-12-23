@@ -49,10 +49,10 @@ const MODULE_LOOK = {
   projectileguard: ["fireball", "Swats fireballs"],
   killaura: ["sword", "Hits what is near"],
   triggerbot: ["crosshair", "Hits your target"],
-  velocity: ["push", "Less knockback"],
+  velocity: ["push", "Less push on screen"],
   autosprint: ["sprint", "Sprints for you"],
   autowalk: ["steps", "Walks hands-free"],
-  fly: ["wings", "Fly in survival"],
+  fly: ["wings", "Not on Realms"],
   packetmove: ["move", "Walks to a position"],
   safewalk: ["boot", "Sneaks at edges"],
   voidrescue: ["rocket", "Escapes the void"],
@@ -75,7 +75,7 @@ const MODULE_LOOK = {
   autorespawn: ["bed", "Respawns right away"],
   cheststealer: ["loot", "Empties open chests"],
   durability: ["anvil", "Warns of worn gear"],
-  nofall: ["feather", "No fall damage"],
+  nofall: ["feather", "Not on Realms"],
   vitalshud: ["heart", "Warns at low health"],
   airplace: ["float", "Places blocks in air"],
   autobuilder: ["house", "Builds a structure"],
@@ -175,21 +175,30 @@ function bindConflict(keys, combo, action) {
   return null;
 }
 
+// Plain names for the commands people bind, so a key list reads "Panic", not ".panic".
+const COMMAND_NAMES = {
+  ".panic": "Panic", ".xray": "X-ray", ".daylight": "Local Daylight", ".weather": "Clear Weather", ".nightvision": "Fullbright",
+  ".coords": "Coordinates", ".hud": "Actionbar HUD", ".gui": "Modules menu in the game", ".mods": "Main menu in the game", ".cut now": "Cut the connection",
+  ".dropcut": "Drop and cut", ".rescue": "Void rescue",
+};
+// What a bound action is called: a module's name, a known command's name, or the command itself.
+function actionLabel(action, hacks) {
+  const a = String(action || "").trim();
+  const id = a.toLowerCase().replace(/^\.t(oggle)?\s+/, "");
+  const mod = (hacks || []).find((m) => String(m.hack_id || "").toLowerCase() === id);
+  return mod ? mod.name || mod.hack_id : COMMAND_NAMES[a.toLowerCase()] || a;
+}
+
 function groupBinds(keys, hacks) {
-  const modNames = new Map();
-  for (const m of hacks || []) {
-    if (m.hack_id) modNames.set(m.hack_id.toLowerCase(), m.name || m.hack_id);
-  }
+  const modules = new Set((hacks || []).map((m) => String(m.hack_id || "").toLowerCase()).filter(Boolean));
   const byAction = new Map();
   for (const [k, action] of Object.entries(keys || {})) {
     const norm = String(action);
     if (!byAction.has(norm)) {
-      const lower = norm.toLowerCase();
-      const isModule = !norm.startsWith(".") && modNames.has(lower);
       byAction.set(norm, {
         action: norm,
-        label: isModule ? modNames.get(lower) : norm,
-        isModule,
+        label: actionLabel(norm, hacks),
+        isModule: modules.has(norm.toLowerCase()),
         keys: [],
       });
     }
@@ -207,57 +216,56 @@ function groupBinds(keys, hacks) {
 }
 
 const COMMANDS = [
-  { cmd: ".gui", args: "", hint: "Open hacks menu (close chat first)" },
-  { cmd: ".mods", args: "", hint: "Open World Mods menu" },
-  { cmd: ".hacks", args: "", hint: "List hacks in chat" },
-  { cmd: ".help", args: "", hint: "Show command list in chat" },
-  { cmd: ".t", args: "<module>", hint: "Toggle a hack module" },
-  { cmd: ".info", args: "<module>", hint: "Show module settings" },
+  { cmd: ".gui", args: "", hint: "Hacks menu in game (close chat first)" },
+  { cmd: ".mods", args: "", hint: "World tools menu in game" },
+  { cmd: ".hacks", args: "", hint: "List every module and its state in chat" },
+  { cmd: ".help", args: "", hint: "List the commands in chat" },
+  { cmd: ".t", args: "<module>", hint: "Switch a module on or off" },
+  { cmd: ".info", args: "<module>", hint: "Show a module's settings" },
   { cmd: ".set", args: "<module> <setting> <value>", hint: "Change a module setting" },
-  { cmd: ".preset", args: "<save|load|list> [name]", hint: "Manage presets" },
-  { cmd: ".friend", args: "<add|del|list> [player]", hint: "Manage combat friends" },
-  { cmd: ".xray", args: "[on|off|outline|storage|search|all|overworld|nether]", hint: "X-ray mode or block search" },
-  { cmd: ".daylight", args: "[on|off]", hint: "Toggle local noon daylight" },
-  { cmd: ".weather", args: "[on|off]", hint: "Toggle local clear weather" },
-  { cmd: ".nightvision", args: "[on|off]", hint: "Alias for Fullbright (client night vision)" },
-  { cmd: ".coords", args: "[on|off|default]", hint: "Toggle client coordinates HUD" },
-  { cmd: ".profile", args: "<save|apply>", hint: "Save or apply per-world visibility profile" },
-  { cmd: ".hud", args: "", hint: "Toggle coordinates & HUD" },
-  { cmd: ".pos", args: "", hint: "Show current coordinates" },
-  { cmd: ".ping", args: "", hint: "Measure upstream latency" },
-  { cmd: ".death", args: "", hint: "Show last death position" },
-  { cmd: ".wp", args: "<add|list|del|select|near|beacons|export|import> [name]", hint: "Waypoints & beacons" },
-  { cmd: ".find", args: "<item>", hint: "Search indexed chests" },
-  { cmd: ".blockesp", args: "<add|remove|clear|list|lava|chests|furnaces|ores|spawners>", hint: "Highlight custom blocks through walls" },
-  { cmd: ".goto", args: "<x> <y> <z>|stop", hint: "Walk to coordinates via packet movement" },
-  { cmd: ".nudge", args: "<forward|back|left|right|north|south|east|west> [blocks]", hint: "Nudge a few blocks in a direction" },
-  { cmd: ".efly", args: "<x> <z>|up|stop", hint: "Elytra: fly to a place, take off, or stop" },
-  { cmd: ".vein", args: "[stop]", hint: "Mine connected vein of last-broken block" },
-  { cmd: ".tunnel", args: "<1-32|stop>", hint: "Short 1×2 VeinMiner tunnel" },
-  { cmd: ".chop", args: "[stop]", hint: "TreeChop status or stop" },
-  { cmd: ".build", args: "<status|start|stop|pause|resume|preview|look|help>", hint: "AutoBuild control" },
-  { cmd: ".macro", args: "<list|run|stop|reload> [name]", hint: "Control macros" },
-  { cmd: ".players", args: "", hint: "List online players" },
-  { cmd: ".seen", args: "<player>", hint: "Check when player was last seen" },
-  { cmd: ".mute", args: "<player>", hint: "Hide a player's chat" },
-  { cmd: ".unmute", args: "<player>", hint: "Unhide a player's chat" },
-  { cmd: ".panic", args: "", hint: "Turn everything off & undo local changes" },
-  { cmd: ".cut", args: "[0-5000|now|idle|off]", hint: "Arm packet cut / disconnect" },
-  { cmd: ".dropcut", args: "", hint: "Drop-cut helper" },
-  { cmd: ".autotunnel", args: "<start|to|block|home|drop|stop|status> [regular|debris|3x3] [dir|x y z] [len]", hint: "Nether tunneling (1×2, 3×3 enclosed) and covered Ancient Debris mining" },
-  { cmd: ".miner", args: "<start|area|stop|status|home|sethome|y|unsafe>", hint: "Autonomous diamond and area mining" },
-  { cmd: ".place", args: "<select|pos1|pos2|wall|floor|chunk|mode|block|start|stop|clear>", hint: "Auto-place walls, floors, boxes, or floor brush" },
-  { cmd: ".surface", args: "[targetY|stop|status]", hint: "Mine straight up to the surface (alias .mineup)" },
-  { cmd: ".rescue", args: "[stop]", hint: "VoidRescue: elytra + rockets up out of the void now" },
+  { cmd: ".preset", args: "<save|load|list> [name]", hint: "Save or load what is switched on" },
+  { cmd: ".friend", args: "<add|del|list> [player]", hint: "Players your combat modules leave alone" },
+  { cmd: ".xray", args: "[on|off|outline|storage|search|all|overworld|nether]", hint: "Frames around ores, containers or one kind of block" },
+  { cmd: ".daylight", args: "[on|off]", hint: "Always noon, for you only" },
+  { cmd: ".weather", args: "[on|off]", hint: "No rain or storms, for you only" },
+  { cmd: ".nightvision", args: "[on|off]", hint: "Light everywhere (the Fullbright module)" },
+  { cmd: ".coords", args: "[on|off|default]", hint: "Show your coordinates on screen" },
+  { cmd: ".hud", args: "[on|off]", hint: "Position, speed, ping and tracked waypoint above the hotbar" },
+  { cmd: ".pos", args: "", hint: "Say where you are" },
+  { cmd: ".ping", args: "", hint: "Measure your ping to the server" },
+  { cmd: ".death", args: "", hint: "Say where you last died" },
+  { cmd: ".wp", args: "<add|list|del|select|near|beacons|export|import> [name]", hint: "Save, list and point to waypoints" },
+  { cmd: ".find", args: "<item>", hint: "Which chest you opened holds an item" },
+  { cmd: ".blockesp", args: "<add|remove|clear|list|lava|chests|furnaces|ores|spawners>", hint: "Outline the blocks you choose through walls" },
+  { cmd: ".goto", args: "<x> <y> <z>|<waypoint>|stop", hint: "Walk to a place or a waypoint" },
+  { cmd: ".nudge", args: "<forward|back|left|right|north|south|east|west> [blocks]", hint: "Step a few blocks one way" },
+  { cmd: ".efly", args: "[<x> <z>|<waypoint>|land|stop]", hint: "Elytra: fly where you look, to a place or a waypoint, land, or stop" },
+  { cmd: ".vein", args: "[stop]", hint: "Mine the rest of the vein you last broke" },
+  { cmd: ".tunnel", args: "<1-32|stop>", hint: "Dig a short 1×2 tunnel ahead" },
+  { cmd: ".chop", args: "[stop]", hint: "Show or stop TreeChop" },
+  { cmd: ".build", args: "<status|start|stop|pause|resume|preview|look|help>", hint: "Control AutoBuild" },
+  { cmd: ".macro", args: "<list|run|stop|reload> [name]", hint: "List, run or stop macros" },
+  { cmd: ".players", args: "", hint: "Who is online" },
+  { cmd: ".seen", args: "<player>", hint: "When a player was last online" },
+  { cmd: ".mute", args: "<player>", hint: "Hide a player's chat, on your side only" },
+  { cmd: ".unmute", args: "<player>", hint: "Show a player's chat again" },
+  { cmd: ".panic", args: "", hint: "Turn everything off now" },
+  { cmd: ".cut", args: "[0-5000|now|idle|off]", hint: "Drop the connection now, after your next item move, or when idle" },
+  { cmd: ".dropcut", args: "", hint: "Throw out the stack you hold, then drop the connection" },
+  { cmd: ".autotunnel", args: "<start|to|block|home|drop|stop|status> [regular|debris|3x3] [dir|x y z] [len]", hint: "Dig Nether tunnels or go for Ancient Debris" },
+  { cmd: ".miner", args: "<start|area|stop|status|home|sethome|y|unsafe>", hint: "Mine diamonds, or a whole area" },
+  { cmd: ".place", args: "<select|pos1|pos2|wall|floor|chunk|mode|block|start|stop|clear>", hint: "Fill walls, floors and boxes with blocks" },
+  { cmd: ".surface", args: "[targetY|stop|status]", hint: "Dig straight up to the surface" },
+  { cmd: ".rescue", args: "[stop]", hint: "Fly up out of the void with elytra and rockets" },
 ];
 
 const SUBCOMMANDS = {
   ".xray": [
     { sub: "on", hint: "Enable X-ray frames" },
     { sub: "off", hint: "Disable X-ray" },
-    { sub: "outline", hint: "Frames around ores and chests" },
-    { sub: "storage", hint: "Storage chests only" },
-    { sub: "search", hint: "Search for block name" },
+    { sub: "outline", hint: "Frames around ores and containers" },
+    { sub: "storage", hint: "Containers and spawners only" },
+    { sub: "search", hint: "One kind of block only (<block>)" },
     { sub: "all", hint: "Show all ores" },
     { sub: "overworld", hint: "Overworld ore set" },
     { sub: "nether", hint: "Nether ore set" },
@@ -273,10 +281,6 @@ const SUBCOMMANDS = {
     { sub: "export", hint: "Export waypoints JSON" },
     { sub: "import", hint: "Import waypoints JSON (<file>)" },
   ],
-  ".profile": [
-    { sub: "save", hint: "Save session visibility/HUD to world profile" },
-    { sub: "apply", hint: "Apply saved world profile" },
-  ],
   ".blockesp": [
     { sub: "add", hint: "Add custom block (<block>)" },
     { sub: "remove", hint: "Remove custom block (<block>)" },
@@ -289,8 +293,8 @@ const SUBCOMMANDS = {
     { sub: "spawners", hint: "Toggle spawner highlights" },
   ],
   ".cut": [
-    { sub: "now", hint: "Cut upstream immediately" },
-    { sub: "idle", hint: "Cut after idle seconds (1-60)" },
+    { sub: "now", hint: "Drop the connection right away" },
+    { sub: "idle", hint: "Drop it after idle seconds (1-60)" },
     { sub: "off", hint: "Disarm packet cut" },
   ],
   ".preset": [
@@ -329,8 +333,8 @@ const SUBCOMMANDS = {
     { sub: "unsafe", hint: "Toggle hazard checks for diamond mining (on|off)" },
   ],
   ".efly": [
-    { sub: "up", hint: "Take off and climb about 20 blocks, then you steer" },
-    { sub: "stop", hint: "Stop flying there; you keep gliding" },
+    { sub: "land", hint: "Land on dry, level ground near you" },
+    { sub: "stop", hint: "Take over; you keep gliding" },
   ],
   ".place": [
     { sub: "select", hint: "Tap two opposite corner blocks" },
@@ -466,6 +470,18 @@ function paletteCommand(input) {
   return line;
 }
 
+// A setting's choice as words: "sprint_jump" -> "Sprint jump". What it stands for is still sent as it was.
+function optionLabel(value) {
+  const s = String(value ?? "").replace(/_/g, " ");
+  return s && s[0].toUpperCase() + s.slice(1);
+}
+
+// The height of the block cell you stand in. On farmland, a village path or soul sand your feet are up to
+// 0.125 below a whole number.
+function standY(y) {
+  return Math.floor((Number(y) || 0) + 0.15);
+}
+
 function numericSetting(control, raw) {
   const value = Number(raw);
   if (!String(raw).trim() || !Number.isFinite(value)) return { error: "Enter a number." };
@@ -501,11 +517,25 @@ function levelClass(level) {
   return "log-lvl-" + (LOG_RANKS[lvl] ? lvl : "INFO");
 }
 
+// The time of day on this PC's clock, like chat shows it.
 function shortTimestamp(iso) {
   if (!iso) return "";
-  const idx = iso.indexOf("T");
-  if (idx === -1) return iso;
-  return iso.slice(idx + 1, idx + 9);
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
+// How long ago something was, in the largest unit that fits. Over a month: the date.
+function agoText(iso, now = Date.now()) {
+  const at = new Date(iso || NaN).getTime();
+  if (Number.isNaN(at) || at <= 0) return "";
+  const min = Math.floor((now - at) / 60000);
+  if (min < 1) return "just now";
+  if (min < 60) return min + " min ago";
+  const h = Math.floor(min / 60);
+  if (h < 24) return h + " h ago";
+  const days = Math.floor(h / 24);
+  return days > 30 ? new Date(at).toLocaleDateString() : days + (days === 1 ? " day ago" : " days ago");
 }
 
 function formatLogLine(e) {
@@ -674,7 +704,7 @@ function playButtonState({ health, realm, busy, action } = {}) {
   const sessions = Number(health?.active_sessions ?? health?.sessions ?? 0);
 
   if (!health || upstreamState === "stopping" || (proxyCheck && proxyCheck.state === "problem")) {
-    return { label: "Proxy offline", action: "none", disabled: true, pulse: false };
+    return { label: "Proxy offline", action: "none", disabled: true, pulse: false, why: "Start proxy.exe first." };
   }
   if (busy && action === "repair") {
     return {
@@ -706,10 +736,10 @@ function playButtonState({ health, realm, busy, action } = {}) {
     return { label: bridgeStatus === "offline" ? "Start MuMu" : "Reconnect MuMu", action: "repair", disabled: sessions > 0, pulse: false };
   }
   if (!realm) {
-    return { label: "Choose a Realm", action: "none", disabled: true, pulse: false };
+    return { label: "Choose a Realm", action: "none", disabled: true, pulse: false, why: "Pick one of your worlds below first." };
   }
   if (realm.expired || realm.state === "CLOSED") {
-    return { label: "Realm closed", action: "none", disabled: true, pulse: false };
+    return { label: "Realm closed", action: "none", disabled: true, pulse: false, why: "Only its owner can open it again." };
   }
   return { label: "Play " + realm.name, action: "play", disabled: false, pulse: false };
 }
@@ -862,11 +892,13 @@ function portalSide(x, z, dim) {
   return null;
 }
 
-// Where to look first in a dimension you are not in: the other end of a portal at your feet, else its first place.
-function peekCenter(meta, dim) {
+// Where to look first in a dimension you are not in: the other end of a portal at your feet, else where
+// you last were in this world, else its first place.
+function peekCenter(meta, dim, last = null) {
   const p = meta?.player;
   const portal = p?.has_position ? portalSide(p.x, p.z, p.dimension ?? 0) : null;
   if (portal?.dimension === dim) return { x: portal.x, z: portal.z };
+  if (last && (last.dimension ?? 0) === dim) return { x: last.x, z: last.z };
   const first = placesIn(meta, dim)[0];
   return first ? { x: first.x, z: first.z } : { x: 0, z: 0 };
 }
@@ -895,6 +927,14 @@ function parseChunkbaseLink(value) {
   } catch {
     return null;
   }
+}
+
+// The seed map of a world: the link you saved for it, else the seed its server sent when you joined.
+function worldSeedMap(storage, meta) {
+  const saved = parseChunkbaseLink(storage.getItem("chunkbase-link:" + meta.target_id) || "");
+  const key = "world-seed:" + meta.target_id;
+  if (meta.seed) storage.setItem(key, meta.seed); // so it still works between games
+  return saved || parseChunkbaseLink(`${CHUNKBASE_SEED_MAP}#seed=${storage.getItem(key)}&platform=bedrock_26_0`);
 }
 
 function chunkbaseURL(settings, player) {
@@ -980,13 +1020,26 @@ function riskLevel(hackId) {
   return { level: "untested", label: "Untested live", title };
 }
 
-// X-ray module state text ("Off (All ores, …)", "On (Storage, …)", "On (Search: ancient_debris, …)") -> segment id.
-function xrayMode(state) {
-  const s = String(state || "").toLowerCase();
-  if (!s || s.startsWith("off")) return "off";
-  if (s.includes("search:")) return "search";
-  if (s.includes("storage") || s.includes("custom")) return "storage";
-  return "ores";
+// What X-ray shows now: "off", "search", or its preset (all, overworld, nether, storage, custom).
+function xrayMode(xray) {
+  if (!worldToggle(xray)?.on) return "off";
+  const value = (id) => (xray.controls || []).find((c) => c.id === id)?.value || "";
+  return value("search") ? "search" : value("preset") || "all";
+}
+
+// What a command said back, for a toast: its first line, short. "" when it said nothing. A heading
+// ("Miner commands, each after .miner:") says nothing alone, so it points at the full text.
+function replyLine(replies) {
+  const first = String((Array.isArray(replies) ? replies : []).join("\n")).split("\n").map((l) => l.replace(/^\[hacks\]\s*/, "").trim()).find(Boolean) || "";
+  if (first.endsWith(":")) return first.slice(0, -1) + ". Listed under Activity on Home.";
+  return first.length > 160 ? first.slice(0, 159) + "…" : first;
+}
+
+// Everything that is switched on now, so Panic and loading a preset can be undone.
+function switchedOn(items) {
+  return (Array.isArray(items) ? items : [])
+    .filter((m) => !m.service && (m.hack_id ? m.state === "On" : worldToggle(m)?.on))
+    .map((m) => ({ id: m.hack_id || m.id, name: m.name || m.hack_id || m.id, job: moduleKind(m) === "job" }));
 }
 
 // Bedrock yaw: 0 = south (+Z), 90 = west, ±180 = north, -90 = east.
@@ -999,20 +1052,21 @@ function compass(yaw) {
 
 // Proxy feed lines are chat text; flag the ones a player must not miss.
 function feedLevel(text) {
-  const t = String(text || "").toLowerCase();
+  const t = String(text || "").toLowerCase().replace(/\.[a-z]\w*|\blast death\b/g, ""); // ".death" is a command and "Last death: x, y, z" a place
   if (/\b(error|failed|failure|kicked|died|death|disconnect(ed)?|refus|cannot|can't|denied)\b/.test(t)) return "err";
-  if (/\b(low|warning|warn|danger|stuck|retreat|hungry|lava|threat|heal up|leaves)\b/.test(t)) return "warn";
+  if (/\b(low|not started|warning|warn|danger|stuck|retreat|hungry|lava|threat|heal up|leaves)\b/.test(t)) return "warn";
   return "";
 }
 
-// A Realm chat entry as a feed line.
+// A game chat entry as a feed line.
 function chatLine(e) {
   return { who: e.sender ? e.sender + (e.friend ? " (friend)" : "") : "", text: (e.muted ? "[muted] " : "") + (e.message || ""), time: e.time };
 }
 
 // "AutoTotem: totem in off hand" -> who says it and what, so the feed can be scanned by source.
+// "Area corner 1: 5 64 5" stays whole: a number names a thing, not a speaker.
 function feedParts(text) {
-  const m = /^([A-Z][\w/ ]{1,28}): (.+)$/s.exec(String(text || ""));
+  const m = /^([A-Z][A-Za-z/ ]{1,28}): (.+)$/s.exec(String(text || ""));
   return m ? { source: m[1], text: m[2] } : { source: "", text: String(text || "") };
 }
 
@@ -1059,11 +1113,17 @@ function quickChips(hacks, pinIds) {
 // What a running job says it is doing right now, from /api/live; "" when it does not report.
 const JOB_LIVE_FIELD = { miner: "miner", area: "area", place: "placer", tunnel: "tunnel", tunnel3x3: "tunnel3x3", move: "moving", elytra: "elytra", cut: "cut" };
 function jobStatus(id, live) {
-  return String(live?.[JOB_LIVE_FIELD[id]] || "").trim();
+  const text = live?.[JOB_LIVE_FIELD[id]] || (id === "tunnel" && live?.tunnel3x3) || "";
+  return String(text).trim();
 }
 
 function itemLabel(name) {
   return String(name || "").replace(/^minecraft:/, "").replace(/_/g, " ");
+}
+
+// What a chest search found in one container: {"minecraft:diamond": 12} is "diamond ×12", most first.
+function chestItems(items) {
+  return Object.entries(items || {}).sort((a, b) => b[1] - a[1]).map(([name, n]) => `${itemLabel(name)} ×${n}`).join(", ");
 }
 
 // ---------- jobs ----------
@@ -1142,32 +1202,32 @@ function jobStartCommand(id, hacks) {
 
 // Which proxy messages belong in a job panel's log.
 const JOB_LOG_PATTERNS = {
-  miner: /diamond ?miner|\bminer\b(?! area)/i,
+  miner: /diamond miner|\bminer\b(?! area)/i,
   area: /\barea\b/i,
-  place: /\bplace[rd]?\b|auto ?placer/i,
+  place: /\bplace[rd]?\b|auto place\b/i,
   tunnel: /tunnel|3[×x]3|debris/i,
   surface: /surface|mineup/i,
-  move: /\bgoto\b|\bnudge|packet ?move|walking/i,
+  move: /\bgoto\b|\bnudge|^move:|walking/i,
   elytra: /(^|\s)Elytra:|\.efly\b/,
   macros: /macro/i,
   cut: /\bcut\b|dropcut/i,
 };
 function jobLogMatch(id, text) {
   const re = JOB_LOG_PATTERNS[id];
+  if (/^(Commands\b|Unknown command\b)/.test(String(text || ""))) return false; // .help names every job
   return Boolean(re && re.test(String(text || "")));
 }
 
-// World tools that a switch can toggle: their command flips them.
-const WORLD_TOGGLES = { xray: ".xray", daylight: ".daylight", clear_weather: ".weather", coordinates: ".coords", hud: ".hud" };
+// World tools that a switch can toggle.
+const WORLD_TOGGLES = ["xray", "daylight", "clear_weather", "coordinates", "hud"];
 function worldToggle(m) {
-  if (!m || m.hack_id || !WORLD_TOGGLES[m.id]) return null;
-  return { command: WORLD_TOGGLES[m.id], on: /^on\b/i.test(String(m.state || "")) || /\(on\)/i.test(String(m.state || "")) };
+  return !m || m.hack_id || !WORLD_TOGGLES.includes(m.id) ? null : { on: /^on\b|\(on\)/i.test(String(m.state || "")) }; // Coordinates can be "World default (On)"
 }
 
 // What a world tool's state says beyond on/off, which the tile already shows: "On (Preset: Nether)"
 // -> "Preset: Nether". An off or merely ready tool has nothing to add.
 function worldStateNote(state) {
-  return String(state || "").replace(/^((saved: )?off\b.*|ready)$/i, "").replace(/^(saved: )?on\b\s*/i, "").replace(/^\((.*)\)$/, "$1");
+  return String(state || "").replace(/^(off\b.*|ready)$/i, "").replace(/^on\b\s*/i, "").replace(/^\((.*)\)$/, "$1");
 }
 
 // How a module row behaves: "job" (status + Stop + Open in Jobs), "switch", "addon" (info line),
@@ -1255,11 +1315,31 @@ function cornerCommand(targetId, x, y, z) {
   return `${t.cmd} ${c[0]} ${c[1]} ${c[2]}`;
 }
 
+// Adds a small working macro to macros.json text, so there is something to change. Throws when the text is not valid JSON.
+function withExampleMacro(raw) {
+  const file = String(raw || "").trim() ? JSON.parse(raw) : {};
+  const macros = Array.isArray(file.macros) ? file.macros : [];
+  let name = "example";
+  for (let n = 2; macros.some((m) => m.name === name); n++) name = "example " + n;
+  const steps = [{ type: "cmd", cmd: ".pos" }, { type: "wait", ms: 2000 }, { type: "enable", module: "autoeat" }];
+  return JSON.stringify({ ...file, macros: [...macros, { name, trigger: { type: "manual" }, steps }] }, null, 2) + "\n";
+}
+
+// Worlds a preset can be tied to, as {id, name}: where you are now, your Realms, then the servers in config.json.
+function worldChoices(targets, realms) {
+  const out = [];
+  const add = (id, name) => { if (id && !out.some((w) => w.id === id)) out.push({ id, name: name || id }); };
+  add(targets?.current?.id, String(targets?.current?.name || "").replace(/^Realm /, ""));
+  for (const r of realms?.items || []) if (r.id > 0) add("realm:" + r.id, r.name);
+  for (const t of targets?.items || []) if (t.remote_addr) add("server:" + t.remote_addr.trim().toLowerCase(), t.name);
+  return out;
+}
+
 // ---------- generated Help ----------
 const HELP_GROUPS = [
   ["Menus", [".gui", ".mods", ".hacks", ".help"]],
   ["Modules", [".t", ".info", ".set", ".preset", ".friend"]],
-  ["Render", [".xray", ".daylight", ".weather", ".nightvision", ".coords", ".hud", ".profile", ".blockesp"]],
+  ["Render", [".xray", ".daylight", ".weather", ".nightvision", ".coords", ".hud", ".blockesp"]],
   ["Navigation", [".pos", ".ping", ".death", ".wp", ".find", ".goto", ".nudge", ".efly"]],
   ["Jobs", [".miner", ".place", ".autotunnel", ".surface", ".vein", ".tunnel", ".chop", ".build", ".macro"]],
   ["Social", [".players", ".seen", ".mute", ".unmute"]],
@@ -1381,7 +1461,6 @@ if (typeof globalThis !== "undefined") {
     homeJobs,
     jobStartCommand,
     jobLogMatch,
-    WORLD_TOGGLES,
     worldToggle,
     worldStateNote,
     moduleKind,
@@ -1393,6 +1472,8 @@ if (typeof globalThis !== "undefined") {
     groupControls,
     CORNER_TARGETS,
     cornerCommand,
+    withExampleMacro,
+    worldChoices,
     HELP_GROUPS,
     helpSections,
     PANE_VIEWS,
@@ -1412,6 +1493,10 @@ if (typeof globalThis !== "undefined") {
     connSummary,
     riskLevel,
     xrayMode,
+    replyLine,
+    switchedOn,
+    actionLabel,
+    COMMAND_NAMES,
     compass,
     feedLevel,
     feedParts,
@@ -1424,6 +1509,7 @@ if (typeof globalThis !== "undefined") {
     jobStatus,
     areaBlocker,
     itemLabel,
+    chestItems,
     RISK,
     riskBadges,
     categoryOf,
@@ -1439,13 +1525,15 @@ if (typeof globalThis !== "undefined") {
     suggest,
     paletteMatches,
     paletteCommand,
+    optionLabel,
     numericSetting,
+    standY,
     settingWriter,
     levelClass,
     filterLogs,
     formatLogLine,
     lastLines,
-    formatUptime,
+    agoText, formatUptime,
     sessionReadout,
     reconnectSummary,
     pipelineSteps,
@@ -1471,6 +1559,7 @@ if (typeof globalThis !== "undefined") {
     activeModules,
     dimensionBadge,
     parseChunkbaseLink,
+    worldSeedMap,
     chunkbaseURL,
     parseWaypointCoords,
     starterPins,

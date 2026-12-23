@@ -48,10 +48,12 @@ const (
 	// world-locked hollow 3D face outlines drawn with box-drawing glyphs in TextShape
 	// (the only Bedrock 1.26.66 primitive supporting DepthTest=false + UseRotation=true).
 	// BackgroundColour is explicitly RGBA{0,0,0,0} so there is zero interior shading.
-	// 6 ASCII spaces match the 3x8px horizontal bar glyph width in Bedrock's font so vertical
-	// edges align squarely with the corners.
-	BlockFrameText   = "┏━━━┓\n┃      ┃\n┗━━━┛"
-	BlockFrameScale  = float32(1.98)
+	// Measured on a 1.26.70 client: 4 spaces are as wide as the 3 bars, give or take a third of a bar.
+	BlockFrameText  = "┏━━━┓\n┃    ┃\n┗━━━┛"
+	BlockFrameScale = float32(1.98)
+	// Minecraft puts a text's first line on its location and draws the rest below, so the frame has to start
+	// this many blocks above the middle of what it frames (measured on a 1.26.70 client).
+	BlockFrameRise   = float32(0.5)
 	BlockFaceLineGap = float32(-0.02)
 	BlockFaceOffset  = float32(0.502)
 
@@ -714,11 +716,14 @@ func MakeBlockBoxShape(id uint64, dim int32, center mgl32.Vec3, col color.RGBA, 
 // MakeBlockFaceShape builds one world-locked, zero-shading hollow square outline placed
 // directly on a block face, visible through walls (DepthTest=false).
 func MakeBlockFaceShape(id uint64, dim int32, facePos, faceRot mgl32.Vec3, col color.RGBA, maxDist float32) protocol.PrimitiveShape {
+	// On the top and bottom faces the text lies flat, so its "up" points along Z.
+	sin, cos := math.Sincos(float64(faceRot.X()) * math.Pi / 180)
+	up := mgl32.Vec3{0, float32(cos), float32(sin)}
 	return protocol.PrimitiveShape{
 		NetworkID:         id,
 		DimensionID:       protocol.Option(dim),
 		Type:              protocol.Option(protocol.PrimitiveShapeText),
-		Location:          protocol.Option(facePos),
+		Location:          protocol.Option(facePos.Add(up.Mul(BlockFrameRise))),
 		Rotation:          protocol.Option(faceRot),
 		Scale:             protocol.Option(BlockFrameScale),
 		MaxRenderDistance: protocol.Option(maxDist),
@@ -739,10 +744,11 @@ func MakeBlockFaceShape(id uint64, dim int32, facePos, faceRot mgl32.Vec3, col c
 // (zero background shading) visible through walls.
 func MakeBlockHollowFrameShape(id uint64, dim int32, center mgl32.Vec3, col color.RGBA, maxDist float32) protocol.PrimitiveShape {
 	return protocol.PrimitiveShape{
-		NetworkID:         id,
-		DimensionID:       protocol.Option(dim),
-		Type:              protocol.Option(protocol.PrimitiveShapeText),
-		Location:          protocol.Option(center),
+		NetworkID:   id,
+		DimensionID: protocol.Option(dim),
+		Type:        protocol.Option(protocol.PrimitiveShapeText),
+		// shortcut: lifted straight up, so it is off when you look steeply down on it from afar; near blocks use faces.
+		Location:          protocol.Option(center.Add(mgl32.Vec3{0, BlockFrameRise, 0})),
 		Scale:             protocol.Option(BlockFrameScale),
 		MaxRenderDistance: protocol.Option(maxDist),
 		Colour:            protocol.Option(col),

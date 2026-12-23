@@ -16,7 +16,7 @@ const (
 )
 
 // Bedrock potion types are identified by ItemType.MetadataValue (aux value) rather than Java-style
-// NBT strings. Standard Bedrock potion aux values (unverified live on 1.26.66 Realms):
+// NBT strings. Standard Bedrock potion aux values (healing and regeneration checked live on BDS 1.26.70):
 //   - Healing (Instant Health): 21 (I), 22 (II)
 //   - Regeneration:             28 (I), 29 (I+), 30 (II)
 //   - Strength:                 31 (I), 32 (I+), 33 (II)
@@ -86,6 +86,7 @@ type AutoPotion struct {
 	potItem       protocol.ItemInstance
 	ticksLeft     int
 	needUse       bool
+	aimedDown     bool // the server has seen the look at the feet
 	cooldownTicks int
 }
 
@@ -140,6 +141,7 @@ func (m *AutoPotion) reset() {
 	m.potItem = protocol.ItemInstance{}
 	m.ticksLeft = 0
 	m.needUse = false
+	m.aimedDown = false
 }
 
 func (m *AutoPotion) switchBack(ctx Ctx, w *World) {
@@ -171,9 +173,9 @@ func autopotionFindHotbar(w *World) (slot int, it protocol.ItemInstance, splash 
 }
 
 // OnClientPacket attaches the potion use to the next PlayerAuthInput.
-// For splash potions, Pitch and InteractPitch are set to 90 (straight down) on that single tick
-// so the splash hits the player's feet; the next client packet restores normal look angles.
-// Note: pitch-90 throw spoofing on PlayerAuthInput is unverified live on 1.26.66 Realms.
+// For splash potions, Pitch and InteractPitch are set to 90 (straight down) for the throw and the
+// input before it: the server throws along the look of the previous tick (live on BDS 1.26.70). The
+// next client packet restores normal look angles.
 func (m *AutoPotion) OnClientPacket(_ Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
 	if m.state == autopotionIdle {
 		return pk, false
@@ -192,11 +194,15 @@ func (m *AutoPotion) OnClientPacket(_ Ctx, w *World, pk packet.Packet) (packet.P
 	if _, already := p.ItemInteractionData.Value(); already || p.InputData.Load(packet.InputFlagPerformItemInteraction) {
 		return pk, false
 	}
-	p.InputData.Set(packet.InputFlagPerformItemInteraction)
 	if m.state == autopotionThrowing {
-		p.Pitch = 90
-		p.InteractPitch = 90
-	} else {
+		p.Pitch, p.InteractPitch = 90, 90
+		if !m.aimedDown {
+			m.aimedDown = true
+			return p, false
+		}
+	}
+	p.InputData.Set(packet.InputFlagPerformItemInteraction)
+	if m.state == autopotionDrinking {
 		p.InputData.Set(packet.InputFlagStartUsingItem)
 	}
 	p.ItemInteractionData = protocol.Option(protocol.UseItemTransactionData{

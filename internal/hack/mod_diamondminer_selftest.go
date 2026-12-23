@@ -28,11 +28,11 @@ type minerSelfTest struct {
 func (m *DiamondMiner) startSelfTest(ctx Ctx, w *World) error {
 	switch {
 	case w == nil || w.Self.Dead:
-		return ctx.Say("DiamondMiner selftest: not while dead or disconnected.")
+		return ctx.Say("Diamond Miner selftest: not while dead or disconnected.")
 	case !m.packetMode():
-		return ctx.Say("DiamondMiner selftest: tests packet movement; set movement to packet first.")
+		return ctx.Say("Diamond Miner selftest: tests packet movement; set movement to packet first.")
 	case m.Enabled() && m.state != minerStateHalted:
-		return ctx.Say("DiamondMiner selftest: stop the miner first (.miner stop).")
+		return ctx.Say("Diamond Miner selftest: stop the miner first (.miner stop).")
 	}
 	feet := selfFeetPos(w)
 	g := liveWorldGrid{w: w}
@@ -57,9 +57,9 @@ func (m *DiamondMiner) startSelfTest(ctx Ctx, w *World) error {
 			wasEnabled: m.Enabled(),
 		}
 		m.setEnabled(true)
-		return ctx.Say(fmt.Sprintf("DiamondMiner selftest: walking %d blocks out and back...", minerSelfTestCells))
+		return ctx.Say(fmt.Sprintf("Diamond Miner selftest: walking %d blocks out and back...", minerSelfTestCells))
 	}
-	return ctx.Say("DiamondMiner selftest: need 3 clear, flat blocks in a straight line next to you.")
+	return ctx.Say("Diamond Miner selftest: need 3 clear, flat blocks in a straight line next to you.")
 }
 
 func (m *DiamondMiner) stepSelfTest(ctx Ctx, w *World, p *packet.PlayerAuthInput) packet.Packet {
@@ -82,7 +82,7 @@ func (m *DiamondMiner) stepSelfTest(ctx Ctx, w *World, p *packet.PlayerAuthInput
 	corrs := m.pup.corrTotal - st.corrBase
 	switch {
 	case corrs > 0:
-		m.finishSelfTest(ctx, w, fmt.Sprintf("FAIL: the server corrected the movement %d time(s). Don't use packet movement here; use keys.", corrs))
+		m.finishSelfTest(ctx, w, fmt.Sprintf("FAIL: the server corrected the movement %s. Don't use packet movement here; use keys.", Count(corrs, "time")))
 	case m.pup.failed != "":
 		m.finishSelfTest(ctx, w, "FAIL: "+m.pup.failed)
 	case st.leg >= 2:
@@ -102,6 +102,6 @@ func (m *DiamondMiner) finishSelfTest(ctx Ctx, w *World, result string) {
 		m.setEnabled(false)
 	}
 	if ctx != nil {
-		_ = ctx.Say("DiamondMiner selftest " + result)
+		_ = ctx.Say("Diamond Miner selftest " + result)
 	}
 }

@@ -197,10 +197,13 @@ func validatePresetName(name string) error {
 	if len(name) == 0 || len(name) > 48 {
 		return fmt.Errorf("preset name %q must be 1-48 chars", name)
 	}
+	if name != strings.Join(strings.Fields(name), " ") {
+		return fmt.Errorf("preset name %q must use single spaces between words", name)
+	}
 	for _, r := range name {
 		isAlpha := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
 		isDigit := r >= '0' && r <= '9'
-		if !isAlpha && !isDigit && r != '-' && r != '_' {
+		if !isAlpha && !isDigit && r != '-' && r != '_' && r != ' ' {
 			return fmt.Errorf("preset name %q contains invalid character %q", name, r)
 		}
 	}

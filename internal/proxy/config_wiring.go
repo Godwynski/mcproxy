@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"errors"
 	"maps"
 	"strings"
 
@@ -9,10 +10,36 @@ import (
 )
 
 type proxyConfigState struct {
+	path         string // config.json; "" keeps launcher edits in memory only
 	aliases      map[string]string
 	autoPresets  map[string]string
 	targets      []config.TargetConfig
 	activeTarget string
+}
+
+// SetConfigPath sets the config file that UpdateConfigSettings writes to.
+func (p *Proxy) SetConfigPath(path string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.cfgState.path = path
+}
+
+// UpdateConfigSettings saves aliases and auto-presets edited in the launcher to the config file and
+// starts using them. nil leaves one as it is; nothing changes when either is invalid.
+func (p *Proxy) UpdateConfigSettings(aliases, autoPresets map[string]string) error {
+	p.mu.RLock()
+	path := p.cfgState.path
+	p.mu.RUnlock()
+	if err := config.SaveSettings(path, aliases, autoPresets); err != nil {
+		return err
+	}
+	if aliases != nil {
+		p.SetAliases(aliases)
+	}
+	if autoPresets != nil {
+		p.SetAutoPresets(autoPresets)
+	}
+	return nil
 }
 
 // SetAliases replaces the proxy's command alias map (safe for hot-reload).
@@ -59,6 +86,14 @@ func (p *Proxy) ConfiguredTargets() ([]config.TargetConfig, string) {
 	return out, p.cfgState.activeTarget
 }
 
+// CurrentWorld is the Realm or server the proxy sends players to now; "" when none is picked.
+func (p *Proxy) CurrentWorld() (id, name string) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	t := p.target.snapshot()
+	return t.ID, t.Name
+}
+
 func (p *Proxy) expandAlias(line string) string {
 	p.mu.RLock()
 	aliases := p.cfgState.aliases
@@ -97,14 +132,13 @@ func (p *Proxy) applyAutoPreset(s *session) {
 	if name == "" {
 		return
 	}
-	warnings, world, err := s.hacks.LoadPresetWithWorld(name)
+	warnings, err := s.hacks.LoadPreset(name)
 	if err != nil {
 		if s.log != nil {
 			s.log.Warn("auto-preset load failed", "target", s.target.ID, "preset", name, "err", err)
 		}
 		return
 	}
-	_ = s.applyWorldPresetState(world)
 	if s.log != nil {
 		s.log.Info("auto-preset loaded", "target", s.target.ID, "preset", name, "warnings", len(warnings))
 	}
@@ -132,35 +166,40 @@ func (p *Proxy) PresetSummaries() ([]hack.PresetSummary, error) {
 	return hack.PresetSummariesFile(hacksPath)
 }
 
-// SavePreset snapshots the active session's hack modules and built-in world tools (or persisted hacks.json when offline) under name.
+// SavePreset snapshots the hack modules and world tools under name: the live ones, or the saved ones when offline.
 func (p *Proxy) SavePreset(name string) error {
-	if s := p.activeSession(); s != nil && s.hacks != nil {
-		return s.hacks.SavePresetWithWorld(name, s.worldPresetState())
-	}
 	if m, err := p.activeHacks(); err == nil {
 		return m.SavePreset(name)
 	}
 	if path := p.hacksConfigPath(); path != "" {
-		return hack.SavePresetFile(path, name)
+		return hack.SavePresetFile(path, name, p.savedToolStates())
 	}
 	return ErrNotInGame
 }
 
-// LoadPreset loads a saved preset into the active session (including built-in world tools), or applies it to hacks.json when offline.
+// LoadPreset loads a saved preset, world tools included, into the active session, or into the saved settings when offline.
 func (p *Proxy) LoadPreset(name string) ([]string, error) {
-	if s := p.activeSession(); s != nil && s.hacks != nil {
-		warnings, world, err := s.hacks.LoadPresetWithWorld(name)
-		if err != nil {
-			return nil, err
-		}
-		_ = s.applyWorldPresetState(world)
-		return warnings, nil
-	}
 	if m, err := p.activeHacks(); err == nil {
 		return m.LoadPreset(name)
 	}
 	if path := p.hacksConfigPath(); path != "" {
-		return hack.LoadPresetFile(path, name)
+		warnings, world, err := hack.LoadPresetFile(path, name)
+		if err != nil || len(world) == 0 {
+			return warnings, err
+		}
+		err = p.updateSavedTools(func(prof *config.WorldProfile) error {
+			prof.Coordinates = nil // a preset without them was saved with the world's own setting
+			for id, on := range world {
+				if err := setProfileTool(prof, id, on); err != nil {
+					warnings = append(warnings, err.Error())
+				}
+			}
+			return nil
+		})
+		if errors.Is(err, ErrNotInGame) { // no world picked yet, so there is nowhere to keep them
+			return append(warnings, "X-ray, Daylight, Weather, Coordinates and HUD need a world: pick one first"), nil
+		}
+		return warnings, err
 	}
 	return nil, ErrNotInGame
 }

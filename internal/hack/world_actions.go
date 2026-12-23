@@ -14,12 +14,15 @@ const maxBlockReach = 4.5
 
 // Bedrock enchantment IDs.
 const (
+	enchantProtection   int16 = 0
 	enchantAquaAffinity int16 = 8
+	enchantSharpness    int16 = 9
 	enchantEfficiency   int16 = 15
 	enchantSilkTouch    int16 = 16
 	enchantUnbreaking   int16 = 17
 	enchantFortune      int16 = 18
 	enchantMending      int16 = 26
+	enchantBinding      int16 = 27
 )
 
 // itemEnchants extracts the Bedrock NBT "ench" list from it as map[enchantID]level.
@@ -149,12 +152,8 @@ func blockCenterDist(eye mgl32.Vec3, pos protocol.BlockPos) float64 {
 
 // underFeetPos returns the block coordinate directly beneath the player's feet.
 func underFeetPos(w *World) protocol.BlockPos {
-	feet := w.Self.Feet()
-	return protocol.BlockPos{
-		int32(math.Floor(float64(feet.X()))),
-		int32(math.Floor(float64(feet.Y()))) - 1,
-		int32(math.Floor(float64(feet.Z()))),
-	}
+	feet := selfFeetPos(w)
+	return protocol.BlockPos{feet.X, feet.Y - 1, feet.Z}
 }
 
 // injectBlockActions appends actions to a PlayerAuthInput's BlockActions and sets the flag.

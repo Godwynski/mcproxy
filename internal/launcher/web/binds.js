@@ -30,10 +30,7 @@
     return [...mods, key].join("+");
   }
 
-  function label(action) {
-    const m = hacksCache.find((h) => h.hack_id === String(action).toLowerCase());
-    return m ? m.name : action;
-  }
+  const label = (action) => actionLabel(action, hacksCache);
 
   function apply(data) {
     state = { keys: data.keys || {}, sneak: data.sneak_double_tap || "", supported: data.supported !== false };
@@ -68,6 +65,13 @@
     if (back?.isConnected) back.focus();
   }
 
+  // The key is set: the box you typed the command in is done too.
+  function bound() {
+    const typed = byId("bind-cmd-action");
+    if (typed.value.trim() === target?.action) typed.value = "";
+    close();
+  }
+
   async function onKey(e) {
     if (!target) return;
     e.stopPropagation();
@@ -88,7 +92,7 @@
       replaceBtn.focus();
       return;
     }
-    if (await send({ action: target.action, key: combo }, `${combo} now runs ${target.label}`)) close();
+    if (await send({ action: target.action, key: combo }, `${combo} now runs ${target.label}`)) bound();
   }
 
   function captureKey(action, returnFocus, name) {
@@ -107,7 +111,7 @@
 
   replaceBtn.addEventListener("click", async () => {
     if (!target?.pendingCombo) return;
-    if (await send({ action: target.action, key: target.pendingCombo }, `${target.pendingCombo} now runs ${target.label}`)) close();
+    if (await send({ action: target.action, key: target.pendingCombo }, `${target.pendingCombo} now runs ${target.label}`)) bound();
   });
   byId("bind-overlay-clear").addEventListener("click", async () => {
     if (!target) return;
@@ -129,7 +133,7 @@
         const isCommand = String(g.action).startsWith(".");
         const name = el("span", "name", g.label || g.action);
         name.title = g.action;
-        row.append(el("i", "ic ic-" + (isCommand ? "script" : moduleLook({ hack_id: g.action }).icon)), name);
+        row.append(iconWell(isCommand ? "script" : moduleLook({ hack_id: g.action }).icon), name);
         const end = el("span", "end");
         for (const k of g.keys) {
           const chip = el("span", "chip");
@@ -152,18 +156,17 @@
     const sel = byId("bind-sneak");
     if (document.activeElement !== sel) {
       const switches = hacksCache.filter((m) => moduleKind(m) === "switch");
-      const builtIns = [[".xray", "X-ray"], [".daylight", "Local Daylight"], [".weather", "Clear Weather"], [".hud", "Actionbar HUD"], [".panic", "Panic"], [".cut now", "Packet Cut"]];
-      const opts = [["", "nothing"], ...builtIns, ...switches.map((m) => [m.hack_id, m.name])];
-      if (state.sneak && !opts.some(([v]) => v === state.sneak)) opts.push([state.sneak, state.sneak]);
+      const opts = [["", "nothing"], ...Object.entries(COMMAND_NAMES), ...switches.map((m) => [m.hack_id, m.name])];
+      if (state.sneak && !opts.some(([v]) => v === state.sneak)) opts.push([state.sneak, label(state.sneak)]);
       sel.replaceChildren(...opts.map(([v, t]) => { const o = el("option", "", t); o.value = v; o.selected = v === state.sneak; return o; }));
     }
     const dl = byId("bind-cmd-list");
     if (dl) {
       const vals = [
-        ...COMMANDS.map((c) => c.cmd),
-        ...hacksCache.filter((m) => moduleKind(m) === "switch").map((m) => m.hack_id),
+        ...hacksCache.filter((m) => moduleKind(m) === "switch").map((m) => [m.hack_id, m.name]),
+        ...COMMANDS.map((c) => [c.cmd, c.hint]),
       ];
-      dl.replaceChildren(...vals.map((v) => { const o = el("option"); o.value = v; return o; }));
+      dl.replaceChildren(...vals.map(([v, t]) => { const o = el("option", "", t); o.value = v; return o; }));
     }
   }
 
@@ -171,8 +174,8 @@
   byId("bind-cmd-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const action = byId("bind-cmd-action").value.trim();
-    if (!action) { feedback.textContent = "Type a .command or module id first."; return; }
-    captureKey(action, byId("bind-cmd-key"), action);
+    if (!action) { feedback.textContent = "Choose a module or a .command first."; return; }
+    captureKey(action, byId("bind-cmd-key"));
   });
 
   let lastHackCount = -1;

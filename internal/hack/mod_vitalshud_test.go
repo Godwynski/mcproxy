@@ -69,15 +69,18 @@ func TestVitalsHUDLowHealthAndArmourWarningsAndClear(t *testing.T) {
 		t.Fatalf("sound should be throttled by cooldown")
 	}
 
-	// Recovery (heal + repair armour) -> sends TitleActionClear once.
+	// Recovery (heal + repair armour) -> gives the line up.
+	if !w.ActionbarBusy(ActionbarHUD) {
+		t.Fatal("the warning does not hold the line")
+	}
 	ctx.toClient = nil
 	w.Self.Health = 20
 	w.Armour[0] = vitalshudDamagedItem(100, 0)
 	w.Armour[1] = protocol.ItemInstance{}
 	_ = m.OnTick(ctx, w)
 	titles = sentTo[*packet.SetTitle](ctx.toClient)
-	if len(titles) != 1 || titles[0].ActionType != packet.TitleActionClear {
-		t.Fatalf("expected TitleActionClear on recovery, got %+v", titles)
+	if len(titles) != 0 || w.ActionbarBusy(ActionbarHUD) {
+		t.Fatalf("recovery kept the line, or sent %+v", titles)
 	}
 
 	// Subsequent healthy tick sends nothing.
@@ -111,8 +114,8 @@ func TestVitalsHUDDisableDeathAndSoundOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	titles := sentTo[*packet.SetTitle](ctx.toClient)
-	if len(titles) != 1 || titles[0].ActionType != packet.TitleActionClear {
-		t.Fatalf("OnDisable should send TitleActionClear, got %+v", titles)
+	if len(titles) != 0 || w.ActionbarBusy(ActionbarHUD) {
+		t.Fatalf("OnDisable kept the line, or sent %+v", titles)
 	}
 
 	// Re-enable, trigger, then die -> clears warning.
@@ -123,7 +126,7 @@ func TestVitalsHUDDisableDeathAndSoundOff(t *testing.T) {
 	w.Self.Dead = true
 	_ = m.OnTick(ctx, w)
 	titles = sentTo[*packet.SetTitle](ctx.toClient)
-	if len(titles) != 1 || titles[0].ActionType != packet.TitleActionClear {
-		t.Fatalf("death should send TitleActionClear, got %+v", titles)
+	if len(titles) != 0 || w.ActionbarBusy(ActionbarHUD) {
+		t.Fatalf("death kept the line, or sent %+v", titles)
 	}
 }

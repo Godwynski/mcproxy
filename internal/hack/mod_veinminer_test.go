@@ -271,18 +271,25 @@ func TestVeinMinerDisabledAndUnknownWorld(t *testing.T) {
 	ctx := &fakeCtx{}
 	m := NewManager(ctx, w, "", []Module{NewVeinMiner()})
 
-	// Disabled: .tunnel does not start mining.
-	_, _ = m.Command(".tunnel 2")
+	// Disabled: it breaks nothing by itself, and stopping it does not turn it on.
+	_, _ = m.Command(".tunnel stop")
 	out := stepAuth(m, w.Self.Pos, 0, 1)
 	if actions, ok := out.BlockActions.Value(); ok && len(actions) > 0 {
 		t.Fatalf("disabled veinminer broke blocks: %+v", actions)
 	}
+	// Asking for a tunnel is asking for the module.
+	_, _ = m.Command(".tunnel 2")
+	if out := stepAuth(m, w.Self.Pos, 0, 2); !hasAction(out, protocol.PlayerActionStartBreak, protocol.BlockPos{0, 65, 1}) {
+		t.Fatalf(".tunnel did not start digging: %+v (%v)", out.BlockActions, ctx.said)
+	}
+	_, _ = m.Command(".tunnel stop")
+	stepAuth(m, w.Self.Pos, 0, 3) // sends the abort of the block it was on
 
 	// Enabled with nil BlockAt: skips unknown blocks cleanly.
 	w.BlockAt = nil
 	_ = m.SetEnabled("veinminer", true)
 	_, _ = m.Command(".tunnel 2")
-	out = stepAuth(m, w.Self.Pos, 0, 2)
+	out = stepAuth(m, w.Self.Pos, 0, 4)
 	if actions, ok := out.BlockActions.Value(); ok && len(actions) > 0 {
 		t.Fatalf("veinminer acted when blocks are unknown: %+v", actions)
 	}

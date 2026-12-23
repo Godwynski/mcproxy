@@ -16,7 +16,9 @@ const subChunksPerColumnBudget = 24
 
 // maxPublisherColumns caps how far PrunePublisher may grow the cache (a 31-chunk view radius).
 const maxPublisherColumns = 64 * 64
-const maxBlockEdits = 50000
+
+// maxBlockEdits is far above what one build changes around the player: with it reached, ground is forgotten.
+const maxBlockEdits = 500_000
 
 // ChunkKey uniquely identifies a cached chunk column within a dimension.
 type ChunkKey struct {
@@ -79,7 +81,9 @@ type ChunkCache struct {
 	subStatus       map[SubChunkKey]protocol.SubChunkEntry // non-payload results (AllAir, OutOfBounds)
 	targets         map[SubChunkKey]map[BlockCoord]TargetKind
 	edits           map[SubChunkKey]map[BlockCoord]uint32
+	wet             map[SubChunkKey]map[BlockCoord]bool // changed cells: does the block stand in water of its own
 	editCount       int
+	maxEdits        int
 	decoded         map[SubChunkKey]*list.Element
 	decodedOrder    *list.List
 	decoding        map[SubChunkKey]chan struct{}
@@ -98,6 +102,7 @@ func NewChunkCache(maxColumns int) *ChunkCache {
 	}
 	return &ChunkCache{
 		maxColumns:   maxColumns,
+		maxEdits:     maxBlockEdits,
 		maxSubChunks: maxColumns * subChunksPerColumnBudget,
 		entries:      make(map[ChunkKey]*list.Element, min(maxColumns, 64)),
 		order:        list.New(),
@@ -106,6 +111,7 @@ func NewChunkCache(maxColumns int) *ChunkCache {
 		subStatus:    make(map[SubChunkKey]protocol.SubChunkEntry, 256),
 		targets:      make(map[SubChunkKey]map[BlockCoord]TargetKind, 256),
 		edits:        make(map[SubChunkKey]map[BlockCoord]uint32, 64),
+		wet:          make(map[SubChunkKey]map[BlockCoord]bool),
 		decoded:      make(map[SubChunkKey]*list.Element),
 		decodedOrder: list.New(),
 		decoding:     make(map[SubChunkKey]chan struct{}),
@@ -345,31 +351,33 @@ func (c *ChunkCache) shadowInlineLocked(key SubChunkKey) {
 func (c *ChunkCache) dropEditsLocked(dim, cx, cz int32, subY *int32) {
 	if subY != nil {
 		key := SubChunkKey{Dimension: dim, X: cx, Y: *subY, Z: cz}
-		c.editCount -= len(c.edits[key])
-		delete(c.edits, key)
+		c.dropBlockEditsLocked(key)
 		return
 	}
 	for k := range c.edits {
 		if k.Dimension == dim && k.X == cx && k.Z == cz {
-			c.editCount -= len(c.edits[k])
-			delete(c.edits, k)
+			c.dropBlockEditsLocked(k)
 		}
 	}
 }
 
 // ObserveUpdateBlock updates the indexed ore/container map when a single block changes.
 func (c *ChunkCache) ObserveUpdateBlock(p *packet.UpdateBlock) {
-	if p == nil || p.Layer != 0 {
+	if p == nil || p.Layer > 1 {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if p.Layer == 1 {
+		c.updateExtraLocked(c.curDim, p.Position.X(), p.Position.Y(), p.Position.Z(), p.NewBlockRuntimeID)
+		return
+	}
 	c.updateBlockLocked(c.curDim, p.Position.X(), p.Position.Y(), p.Position.Z(), p.NewBlockRuntimeID)
 }
 
 // ObserveUpdateSubChunkBlocks updates the indexed ore/container map for batched block changes.
 func (c *ChunkCache) ObserveUpdateSubChunkBlocks(p *packet.UpdateSubChunkBlocks) {
-	if p == nil || len(p.Blocks) == 0 {
+	if p == nil || len(p.Blocks)+len(p.Extra) == 0 {
 		return
 	}
 	c.mu.Lock()
@@ -377,15 +385,21 @@ func (c *ChunkCache) ObserveUpdateSubChunkBlocks(p *packet.UpdateSubChunkBlocks)
 	for _, b := range p.Blocks {
 		c.updateBlockLocked(c.curDim, b.BlockPos.X(), b.BlockPos.Y(), b.BlockPos.Z(), b.BlockRuntimeID)
 	}
+	for _, b := range p.Extra {
+		c.updateExtraLocked(c.curDim, b.BlockPos.X(), b.BlockPos.Y(), b.BlockPos.Z(), b.BlockRuntimeID)
+	}
 }
 
 func (c *ChunkCache) updateBlockLocked(dim, x, y, z int32, blockID uint32) {
 	c.revision++
 	sk := SubChunkKey{Dimension: dim, X: x >> 4, Y: y >> 4, Z: z >> 4}
 	coord := BlockCoord{X: x, Y: y, Z: z}
+	if dim == c.curDim {
+		c.noteWaterLocked(sk, coord, blockID)
+	}
 	_, alreadyEdited := c.edits[sk][coord]
-	if c.editCount >= maxBlockEdits && !alreadyEdited {
-		c.evictEditedSubChunkLocked()
+	if c.editCount >= c.maxEdits && !alreadyEdited {
+		c.evictEditedSubChunkLocked(sk)
 	}
 	if c.edits[sk] == nil {
 		c.edits[sk] = make(map[BlockCoord]uint32, 4)
@@ -415,8 +429,17 @@ func (c *ChunkCache) updateBlockLocked(dim, x, y, z int32, blockID uint32) {
 	m[coord] = kind
 }
 
-func (c *ChunkCache) evictEditedSubChunkLocked() {
-	for sk, edits := range c.edits {
+// evictEditedSubChunkLocked forgets the changed sub-chunk farthest from near, where blocks change now.
+func (c *ChunkCache) evictEditedSubChunkLocked(near SubChunkKey) {
+	var sk SubChunkKey
+	farthest := int64(-1)
+	for k := range c.edits {
+		dx, dy, dz := int64(k.X-near.X), int64(k.Y-near.Y), int64(k.Z-near.Z)
+		if d := dx*dx + dy*dy + dz*dz; d > farthest {
+			sk, farthest = k, d
+		}
+	}
+	if farthest >= 0 {
 		// If the overlay goes away, old raw data must go with it. Keeping
 		// the payload would expose changed blocks as known terrain again.
 		if elem := c.subEntries[sk]; elem != nil {
@@ -434,9 +457,7 @@ func (c *ChunkCache) evictEditedSubChunkLocked() {
 			c.invalidateDecodedColumnLocked(ck)
 			c.evictions++
 		}
-		c.editCount -= len(edits)
-		delete(c.edits, sk)
-		return
+		c.dropBlockEditsLocked(sk)
 	}
 }
 
@@ -586,10 +607,9 @@ func (c *ChunkCache) PrunePublisher(p *packet.NetworkChunkPublisherUpdate) {
 			delete(c.targets, k)
 		}
 	}
-	for k, edits := range c.edits {
+	for k := range c.edits {
 		if abs32(k.X-cx) > r || abs32(k.Z-cz) > r {
-			c.editCount -= len(edits)
-			delete(c.edits, k)
+			c.dropBlockEditsLocked(k)
 		}
 	}
 	for k := range c.decoded {
@@ -617,6 +637,7 @@ func (c *ChunkCache) Clear() {
 	clear(c.subStatus)
 	clear(c.targets)
 	clear(c.edits)
+	clear(c.wet)
 	c.editCount = 0
 	clear(c.decoded)
 	c.decodedOrder.Init()

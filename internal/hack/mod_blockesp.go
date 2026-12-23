@@ -18,7 +18,6 @@ const (
 	blockespBoxNS          uint64  = uint64(0x4245) << 48
 	blockespFaceBaseNS     uint64  = 0x4246 // 0x4246..0x424B for faces 0..5
 	blockespFrameNS        uint64  = uint64(0x424C) << 48
-	blockespIDMask         uint64  = 0x0000FFFFFFFFFFFF
 	blockespCadence                = 6
 	blockespLODDist        float32 = 20
 	blockespBoxDist        float32 = 32
@@ -131,15 +130,19 @@ func (m *BlockESP) Commands() []string { return []string{".blockesp"} }
 
 func (m *BlockESP) HandleCommand(ctx Ctx, _ *World, _ string, args []string) error {
 	if len(args) == 0 || strings.EqualFold(args[0], "list") || strings.EqualFold(args[0], "status") {
-		custom := strings.TrimSpace(m.blocks.Value)
-		if custom == "" {
-			custom = "(none)"
+		var shown []string
+		for _, set := range []*BoolSetting{m.chests, m.furnaces, m.spawners, m.ores, m.lava} {
+			if set.Value {
+				shown = append(shown, strings.ToLower(set.Name()))
+			}
 		}
-		return ctx.Say(fmt.Sprintf(
-			"BlockESP [%s] style=%s range=%.0f lava=%v chests=%v ores=%v spawners=%v custom=%s",
-			onOff(m.Enabled()), m.style.Value, m.rangeS.Value,
-			m.lava.Value, m.chests.Value, m.ores.Value, m.spawners.Value, custom,
-		))
+		if custom := strings.TrimSpace(m.blocks.Value); custom != "" {
+			shown = append(shown, custom)
+		}
+		if len(shown) == 0 {
+			shown = []string{"nothing yet, use .blockesp add <block>"}
+		}
+		return ctx.Say(fmt.Sprintf("BlockESP %s, within %.0f blocks: %s", onOff(m.Enabled()), m.rangeS.Value, strings.Join(shown, ", ")))
 	}
 
 	sub := strings.ToLower(args[0])
@@ -207,7 +210,7 @@ func (m *BlockESP) HandleCommand(ctx Ctx, _ *World, _ string, args []string) err
 		m.cacheBuilt = false
 		m.invalidateScan()
 		m.tick = 0
-		return ctx.Say(fmt.Sprintf("BlockESP removed %d item(s). Custom=%s", removed, valueOrNone(m.blocks.Value)))
+		return ctx.Say(fmt.Sprintf("BlockESP: removed %s. Your own list: %s.", Count(removed, "block"), valueOrNone(m.blocks.Value)))
 
 	case "clear":
 		m.blocks.Value = ""
@@ -254,7 +257,9 @@ func (m *BlockESP) HandleCommand(ctx Ctx, _ *World, _ string, args []string) err
 		return ctx.Say("BlockESP style = " + m.style.Value)
 
 	default:
-		return ctx.Say("Usage: .blockesp <list|add|remove|clear|lava|chests|ores|spawners|style>")
+		return ctx.Say("BlockESP commands, each after .blockesp:\n" +
+			"on, off, list, add <block>, remove <block>, clear, style\n" +
+			"Show or hide: chests, furnaces, spawners, ores, lava")
 	}
 }
 

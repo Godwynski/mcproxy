@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -106,18 +107,12 @@ func DefaultModuleCatalog(target Target, profile config.WorldProfile) []ModuleIn
 func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []ModuleInfo) []ModuleInfo {
 	hasTarget := strings.TrimSpace(target.ID) != ""
 	fav := func(id string) bool { return slices.Contains(profile.Favorites, id) }
-	onOff := func(v bool) string {
-		if v {
-			return "Saved: On"
-		}
-		return "Saved: Off"
-	}
 	coordState := "World default"
 	if profile.Coordinates != nil {
 		if *profile.Coordinates {
-			coordState = "Saved: On"
+			coordState = "On"
 		} else {
-			coordState = "Saved: Off"
+			coordState = "Off"
 		}
 	}
 	preset := profile.XrayPreset
@@ -135,7 +130,7 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 			Name:            "X-ray",
 			Category:        "Render",
 			Description:     "Draws color-coded 3D outlines around ores, chests, or any searched block.",
-			State:           "Off (" + presetLabel(preset) + ")",
+			State:           onOffLabel(profile.Xray) + " (" + filterLabel(xrayFilter) + ")",
 			Available:       hasTarget,
 			Reason:          targetReason,
 			Favorite:        fav("xray"),
@@ -148,7 +143,7 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 			Name:            "Local Daylight",
 			Category:        "Render",
 			Description:     "Locks your client view to noon while preserving the Realm's real time.",
-			State:           onOff(profile.Daylight),
+			State:           onOffLabel(profile.Daylight),
 			Available:       hasTarget,
 			Reason:          targetReason,
 			Favorite:        fav("daylight"),
@@ -160,7 +155,7 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 			Name:            "Clear Weather",
 			Category:        "Render",
 			Description:     "Hides rain and thunderstorms locally and restores upstream weather when off.",
-			State:           onOff(profile.ClearWeather),
+			State:           onOffLabel(profile.ClearWeather),
 			Available:       hasTarget,
 			Reason:          targetReason,
 			Favorite:        fav("clear_weather"),
@@ -184,7 +179,7 @@ func moduleCatalogWithHacks(target Target, profile config.WorldProfile, hacks []
 			Name:            "Actionbar HUD",
 			Category:        "Render",
 			Description:     "Shows XYZ, heading, dimension, speed, measured latency, and active waypoint guidance.",
-			State:           onOff(profile.HUD),
+			State:           onOffLabel(profile.HUD),
 			Available:       hasTarget,
 			Reason:          targetReason,
 			Favorite:        fav("hud"),
@@ -234,6 +229,20 @@ func xrayControls(filter *xray.Filter) []hack.Control {
 		})
 	}
 	return controls
+}
+
+// filterLabel names what X-ray frames right now.
+func filterLabel(f *xray.Filter) string {
+	if f == nil {
+		return presetLabel(xray.PresetAll)
+	}
+	if block := f.SearchBlock(); block != "" {
+		return "Search: " + block
+	}
+	if f.Config().Preset == xray.PresetCustom && !slices.Contains(slices.Collect(maps.Values(f.SelectedOres())), true) {
+		return "Storage"
+	}
+	return presetLabel(f.Config().Preset)
 }
 
 func presetLabel(id string) string {

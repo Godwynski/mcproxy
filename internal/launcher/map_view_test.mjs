@@ -298,6 +298,13 @@ test("the map of one world never acts on another", async () => {
   assert.deepEqual([p.writes, [...p.saved]], [[], []]);
 });
 
+test("Chunkbase opens at once when the server sent its seed", async () => {
+  const p = await open(world({ seed: "42" }));
+  p.get("chunkbase-open").click();
+  assert.equal(p.get("chunkbase-form").hidden, true);
+  assert.match(p.opened[0][0], /seed=42&/);
+});
+
 test("Chunkbase asks for the link once, then opens at the spot on show", async () => {
   const p = await open();
   p.get("chunkbase-open").click();
@@ -316,7 +323,7 @@ test("Chunkbase asks for the link once, then opens at the spot on show", async (
 });
 
 test("an item found in a chest opens in the place tray with save-as-waypoint option", async () => {
-  const chest = { x: 4, y: 70, z: 9, dimension: 1, count: 3, items: [{ name: "minecraft:diamond", count: 3 }] };
+  const chest = { x: 4, y: 70, z: 9, dimension: 1, count: 3, items: { "minecraft:diamond": 3 } }; // as /api/chests sends it
   const p = await open(world(), { chests: [chest, { ...chest, x: -110, z: -1264, dimension: 0 }] });
   p.get("chest-search-input").value = "diamond";
   p.submit("chest-search-form");

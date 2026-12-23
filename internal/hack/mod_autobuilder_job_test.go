@@ -23,6 +23,47 @@ func writeBuilderUpload(t *testing.T, dir string) []byte {
 	return data
 }
 
+func TestBuilderSaysWhatItWaitsFor(t *testing.T) {
+	dir := t.TempDir()
+	library := mcstructure.Library{Dir: filepath.Join(dir, "library")}
+	entry, err := library.Import("wall.mcstructure", writeBuilderUpload(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		stock uint16
+		x     int32
+		waits string
+	}{
+		{"nothing to place", 0, 2, "Out of blocks. Get cobblestone to go on."},
+		{"too far away", 4, 30, "Next is cobblestone at 30 64 0: walk closer."},
+	} {
+		w, grid := builderTestWorld()
+		grid.set(tc.x, 63, 0, "minecraft:stone", nil)
+		w.Inventory[0] = protocol.ItemInstance{}
+		if tc.stock > 0 {
+			w.Inventory[0] = item(10, tc.stock)
+		}
+		manager := NewManager(&fakeCtx{}, w, "", []Module{NewAutoBuilder()})
+		if err := manager.BindBuilderJob(library, filepath.Join(dir, tc.name+".json")); err != nil {
+			t.Fatal(err)
+		}
+		config := DefaultBuilderConfig()
+		config.StructureID, config.Anchor = entry.ID, mcstructure.Pos{X: tc.x, Y: 64}
+		classicConfig(&config)
+		for _, command := range []BuilderCommand{{Action: "configure", Config: &config}, {Action: "start"}} {
+			if err := manager.BuilderControl(command); err != nil {
+				t.Fatal(err)
+			}
+		}
+		manager.HandleClient(authInput(w.Self.Pos, 1))
+		if got := manager.BuilderStatus().Activity; got != tc.waits {
+			t.Errorf("%s: activity = %q, want %q", tc.name, got, tc.waits)
+		}
+	}
+}
+
 func TestBuilderJobReconcilesWorldAndPersistsPause(t *testing.T) {
 	dir := t.TempDir()
 	library := mcstructure.Library{Dir: filepath.Join(dir, "library")}
@@ -84,6 +125,69 @@ func TestBuilderJobReconcilesWorldAndPersistsPause(t *testing.T) {
 	w.Self.Dimension = packet.DimensionNether
 	if err := rejoined.BuilderControl(BuilderCommand{Action: "resume"}); err == nil {
 		t.Fatal("resumed in the wrong dimension")
+	}
+}
+
+// A block the build gave up on gets another try from Verify and from every way to go on.
+func TestBuilderRetriesGivenUpBlocks(t *testing.T) {
+	dir := t.TempDir()
+	library := mcstructure.Library{Dir: filepath.Join(dir, "library")}
+	entry, err := library.Import("wall.mcstructure", writeBuilderUpload(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, grid := builderTestWorld()
+	grid.set(2, 63, 0, "minecraft:stone", nil)
+	w.Inventory[0] = item(10, 4)
+	builder := NewAutoBuilder()
+	manager := NewManager(&fakeCtx{}, w, "", []Module{builder})
+	if err := manager.BindBuilderJob(library, filepath.Join(dir, "job.json")); err != nil {
+		t.Fatal(err)
+	}
+	config := DefaultBuilderConfig()
+	config.StructureID, config.Anchor = entry.ID, mcstructure.Pos{X: 2, Y: 64}
+	classicConfig(&config)
+	control := func(action string) {
+		t.Helper()
+		if err := manager.BuilderControl(BuilderCommand{Action: action, Config: &config}); err != nil {
+			t.Fatalf("%s: %v", action, err)
+		}
+	}
+	control("configure")
+	tick := uint64(0)
+	places := func() bool {
+		tick += 50 // past every pause between two placements
+		in := authInput(w.Self.Pos, tick)
+		manager.HandleClient(in)
+		_, sent := in.ItemInteractionData.Value()
+		return sent
+	}
+	giveUp := func() {
+		for _, block := range builder.blueprint.Blocks {
+			builder.attempts[block.Pos] = builder.maxAttempts.Value
+		}
+	}
+	for _, action := range []string{"start", "resume", "restart"} {
+		giveUp()
+		control(action)
+		if !places() {
+			t.Fatalf("%s left the given-up blocks alone", action)
+		}
+		control("stop")
+	}
+	control("start")
+	giveUp()
+	if places() {
+		t.Fatal("a given-up block was tried again on its own")
+	}
+	control("verify")
+	if !places() {
+		t.Fatal("verify left the given-up blocks alone")
+	}
+	for _, gone := range []string{"repair", "recalculate"} {
+		if err := manager.BuilderControl(BuilderCommand{Action: gone}); err == nil {
+			t.Fatalf("%s is still an action", gone)
+		}
 	}
 }
 
@@ -471,12 +575,19 @@ func TestBuilderSetOptionsTurnsOnAirPlaceMidBuild(t *testing.T) {
 
 	live := cfg
 	live.AirPlace = true
+	live.Scaffold, live.MaxScaffold = "minecraft:dirt", 9
 	live.Anchor = mcstructure.Pos{X: 50, Y: 66, Z: 0} // not a live option: must be ignored
 	if err := manager.BuilderControl(BuilderCommand{Action: "set_options", Config: &live}); err != nil {
 		t.Fatalf("set_options during a running build: %v", err)
 	}
-	if s := manager.BuilderStatus(); s.State != "running" || !s.Config.AirPlace || s.Config.Anchor != cfg.Anchor {
-		t.Fatalf("after set_options: state=%q air=%v anchor=%v", s.State, s.Config.AirPlace, s.Config.Anchor)
+	if s := manager.BuilderStatus(); s.State != "running" || !s.Config.AirPlace || s.Config.Anchor != cfg.Anchor ||
+		s.Config.Scaffold != "minecraft:dirt" || s.Config.MaxScaffold != 9 {
+		t.Fatalf("after set_options: state=%q config=%+v", s.State, s.Config)
+	}
+	bad := live
+	bad.Scaffold = "minecraft:chest"
+	if err := manager.BuilderControl(BuilderCommand{Action: "set_options", Config: &bad}); err == nil {
+		t.Fatal("a chest was accepted as Temporary support")
 	}
 	in = authInput(w.Self.Pos, 20)
 	manager.HandleClient(in)

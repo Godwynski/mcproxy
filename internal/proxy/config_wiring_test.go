@@ -148,6 +148,13 @@ func TestProxyPresetsWithoutActiveSession(t *testing.T) {
 	if err := p.DeletePreset("base"); err != nil {
 		t.Fatalf("DeletePreset offline: %v", err)
 	}
+	if id, name := p.CurrentWorld(); id != "" || name != "" {
+		t.Fatalf("a world before one is picked: %q %q", id, name)
+	}
+	p.target = Target{ID: "realm:7", Name: "Realm Home"}
+	if id, name := p.CurrentWorld(); id != "realm:7" || name != "Realm Home" {
+		t.Fatalf("CurrentWorld = %q %q", id, name)
+	}
 	targets, active := p.ConfiguredTargets()
 	if len(targets) != 1 || active != "main" {
 		t.Fatalf("ConfiguredTargets = %+v active=%q", targets, active)

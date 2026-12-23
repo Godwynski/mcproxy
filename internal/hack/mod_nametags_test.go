@@ -69,8 +69,8 @@ func TestNametagsFormattingDepthTestAndPosition(t *testing.T) {
 	if ts.DepthTest {
 		t.Fatalf("DepthTest = true, want false (through walls)")
 	}
-	if ts.Text != "Steve §c15❤§r §710m" {
-		t.Fatalf("Steve text = %q, want %q", ts.Text, "Steve §c15❤§r §710m")
+	if ts.Text != "Steve §c15§r §710m" {
+		t.Fatalf("Steve text = %q, want %q", ts.Text, "Steve §c15§r §710m")
 	}
 
 	alex := byID[(uint64(0x4E54)<<48)|11]
@@ -134,8 +134,8 @@ func TestNametagsDiffingRemovalDisableAndDimensionChange(t *testing.T) {
 	if len(shapes) != 1 {
 		t.Fatalf("health update sent %d shapes, want 1", len(shapes))
 	}
-	if got := shapes[0].ExtraShapeData.(*protocol.TextShape).Text; got != "Steve §c8❤§r §710m" {
-		t.Fatalf("updated text = %q, want %q", got, "Steve §c8❤§r §710m")
+	if got := shapes[0].ExtraShapeData.(*protocol.TextShape).Text; got != "Steve §c8§r §710m" {
+		t.Fatalf("updated text = %q, want %q", got, "Steve §c8§r §710m")
 	}
 
 	// Remove entity -> sends removal.

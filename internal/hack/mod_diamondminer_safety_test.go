@@ -247,6 +247,46 @@ func TestDiamondMinerOreConfirmRetriesAndWaitsForPickup(t *testing.T) {
 	}
 }
 
+// The server breaks a block by its own clock, which can run a tick ahead of the miner's.
+func TestDiamondMinerCountsAndCollectsWhatTheServerBreaksFirst(t *testing.T) {
+	for _, tc := range []struct {
+		block  string
+		pickup bool
+	}{{"minecraft:deepslate_diamond_ore", true}, {"minecraft:tuff", false}} {
+		w := minerSafetyWorld()
+		target, broken := miner.Pos{X: -1, Y: 0, Z: 0}, false
+		w.BlockAt = func(x, y, z int32) (string, bool) {
+			switch {
+			case x == 0 && z == 0 && (y == 0 || y == 1), broken && target == miner.Pos{X: x, Y: y, Z: z}:
+				return "minecraft:air", true
+			case target == miner.Pos{X: x, Y: y, Z: z}:
+				return tc.block, true
+			}
+			return "minecraft:deepslate", true
+		}
+		w.PickedUp = map[string]int{}
+		m := NewDiamondMiner()
+		m.syncTest = true
+		m.confirmOre.Value = true
+		m.moveMode.Value = "touch"
+		ctx := &fakeCtx{}
+		m.setEnabled(true)
+		_ = m.OnEnable(ctx, w)
+		inp := &packet.PlayerAuthInput{Position: w.Self.Pos}
+		m.shellQueue, m.breakingShell = []miner.Pos{target}, true
+		m.startBreakCell(ctx, w, inp, target, tc.block, miner.Classify(tc.block))
+		if !m.breaker.active || m.breaker.ticksRemaining < 2 {
+			t.Fatalf("%s: break did not start: %+v", tc.block, m.breaker)
+		}
+		broken = true
+		m.onClientInput(ctx, w, inp)
+		m.onClientInput(ctx, w, inp)
+		if m.blocksBroken != 1 || m.orePickup.active != tc.pickup {
+			t.Errorf("%s: counted %d, waits for the drop %v; want 1 and %v", tc.block, m.blocksBroken, m.orePickup.active, tc.pickup)
+		}
+	}
+}
+
 func TestDiamondMinerKeepRunningAutoRecovers(t *testing.T) {
 	w := minerSafetyWorld()
 	m := NewDiamondMiner()
@@ -360,7 +400,7 @@ func TestQuitOnStopDoesNotDisconnectWhenAreaFinishes(t *testing.T) {
 		{"area done as far as loaded: 3 cells were not loaded; walk closer and run .miner area start again", false},
 		{"area done: 2 blocks left that are unsafe or unreachable (next to lava/water, under gravel, or out of reach)", false},
 		{"stopped", false},
-		{"low health (4.0 <= 6)", true},
+		{"low health: 4 of 20, and Min Health is 6", true},
 		{"inventory full", true},
 	} {
 		w := minerSafetyWorld()

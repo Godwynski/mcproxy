@@ -4,8 +4,10 @@
 package udprelay
 
 import (
+	"errors"
 	"log"
 	"net"
+	"os"
 	"sync"
 	"time"
 )
@@ -48,8 +50,12 @@ func Serve(conn net.PacketConn, upstream *net.UDPAddr, logf func(string, ...any)
 				for {
 					_ = up.SetReadDeadline(time.Now().Add(idle))
 					n, err := up.Read(b)
-					if err != nil {
+					if errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, net.ErrClosed) {
 						break
+					}
+					if err != nil { // "refused" while the proxy restarts: keep the client, its next datagram tries again
+						time.Sleep(10 * time.Millisecond)
+						continue
 					}
 					_, _ = conn.WriteTo(b[:n], client)
 				}

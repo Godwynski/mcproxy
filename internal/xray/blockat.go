@@ -16,6 +16,10 @@ import (
 func (c *ChunkCache) BlockAt(x, y, z int32) (uint32, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.blockAtLocked(x, y, z)
+}
+
+func (c *ChunkCache) blockAtLocked(x, y, z int32) (uint32, bool) {
 	dim := c.curDim
 	sk := SubChunkKey{Dimension: dim, X: x >> 4, Y: y >> 4, Z: z >> 4}
 	if id, ok := c.edits[sk][BlockCoord{X: x, Y: y, Z: z}]; ok {

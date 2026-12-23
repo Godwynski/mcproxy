@@ -154,7 +154,9 @@ test("log filtering, formatting, uptime, and reconnectSummary", () => {
   const filtered = core.filterLogs(entries, "INFO", "steve");
   assert.equal(filtered.length, 1);
   assert.equal(filtered[0].message, "player joined");
-  assert.ok(core.formatLogLine(entries[1]).includes("[10:00:02] INFO player joined player=Steve"));
+  const local = new Date(entries[1].time).toTimeString().slice(0, 8); // this PC's clock, like chat
+  assert.ok(core.formatLogLine(entries[1]).includes(`[${local}] INFO player joined player=Steve`));
+  assert.equal(core.formatLogLine({ level: "INFO", message: "no time" }), "INFO no time");
   assert.equal(core.lastLines(entries, 2).split("\n").length, 2);
 
   assert.equal(core.formatUptime(65), "1:05");
@@ -318,7 +320,7 @@ test("clampMarkerToEdge and formatMapDistance clamp off-screen markers accuratel
 
 test("autotunnel command suggestions, subcommands, and palette validation", () => {
   const hacks = [
-    { hack_id: "autotunnel", name: "AutoTunnel", controls: [{ id: "direction", name: "Direction", type: "enum", options: ["facing", "north"], value: "facing" }] },
+    { hack_id: "autotunnel", name: "Tunnel", controls: [{ id: "direction", name: "Direction", type: "enum", options: ["facing", "north"], value: "facing" }] },
   ];
 
   const topSug = core.suggest(".auto", hacks);
@@ -351,7 +353,7 @@ test("pinnedModules, activeModules, dimensionBadge, and starterPins helpers", ()
   const hacks = [
     { hack_id: "killaura", name: "KillAura", state: "Off" },
     { hack_id: "fullbright", name: "Fullbright", state: "On" },
-    { hack_id: "autotunnel", name: "AutoTunnel", state: "On" },
+    { hack_id: "autotunnel", name: "Tunnel", state: "On" },
     { hack_id: "lavaguard", name: "LavaGuard", state: "Off" },
     { hack_id: "fly", name: "Fly", state: "Off" },
   ];
@@ -426,11 +428,7 @@ test("riskLevel collapses badges into one marker", () => {
   assert.equal(core.riskLevel(""), null);
 });
 
-test("xrayMode, compass, vitalLevel and itemLabel", () => {
-  assert.equal(core.xrayMode("Off (All ores, Wireframe Outlines)"), "off");
-  assert.equal(core.xrayMode("On (Storage, Wireframe Outlines)"), "storage");
-  assert.equal(core.xrayMode("On (All ores)"), "ores");
-  assert.equal(core.xrayMode(undefined), "off");
+test("compass, vitalLevel and itemLabel", () => {
   assert.equal(core.compass(0), "S");
   assert.equal(core.compass(90), "W");
   assert.equal(core.compass(180), "N");
@@ -445,11 +443,21 @@ test("xrayMode, compass, vitalLevel and itemLabel", () => {
   assert.equal(core.itemLabel("minecraft:diamond_pickaxe"), "diamond pickaxe");
 });
 
+test("feedParts takes a speaker, not a numbered thing", () => {
+  assert.deepEqual(core.feedParts("AutoTotem: totem in off hand"), { source: "AutoTotem", text: "totem in off hand" });
+  assert.deepEqual(core.feedParts("Area corner 1: 5 64 5"), { source: "", text: "Area corner 1: 5 64 5" });
+  assert.deepEqual(core.feedParts(""), { source: "", text: "" });
+});
+
 test("feedLevel flags messages a player must not miss", () => {
   assert.equal(core.feedLevel("AutoLeave: health is low (3.6). Heal up; it leaves if health drops further."), "warn");
   assert.equal(core.feedLevel("KillAura error: write packet: use of closed network connection"), "err");
   assert.equal(core.feedLevel("Miner: stuck, retreating"), "warn");
   assert.equal(core.feedLevel("Freecam ON"), "");
+  assert.equal(core.feedLevel("Surface: not started, need a usable pickaxe on the hotbar"), "warn", "a start that did not happen");
+  assert.equal(core.feedLevel("Navigation: .pos .ping .death .wp"), "", "a command's name is not bad news");
+  assert.equal(core.feedLevel("Pos: 200, 69, 200 (OW · E) · Last death: 0, -59, 0 (OW)"), "", "where you last died is a place, not news");
+  assert.equal(core.feedLevel("Death at 1 2 3"), "err");
   assert.equal(core.feedLevel(""), "");
 });
 
@@ -485,6 +493,7 @@ test("jobStatus reads each job's live line and stays empty when there is none", 
   assert.equal(core.jobStatus("tunnel", live), "");
   assert.equal(core.jobStatus("vein", live), "");
   assert.equal(core.jobStatus("miner", null), "");
+  assert.equal(core.jobStatus("tunnel", { tunnel3x3: "Row 4 of 20" }), "Row 4 of 20", "the 3×3 tunnel reports in its own field");
 });
 
 test("normalizeLayout repairs saved layouts and keeps three distinct views", () => {
@@ -691,15 +700,80 @@ test("moreSectionsFor shows the whole tab group and falls back to the first tab"
 });
 
 
-test("xrayMode distinguishes search, storage/custom, ores, and off", () => {
-  assert.equal(core.xrayMode("Off (All ores, Wireframe Outlines)"), "off");
-  assert.equal(core.xrayMode("On (All ores, Wireframe Outlines)"), "ores");
-  assert.equal(core.xrayMode("On (Custom, Wireframe Outlines)"), "storage");
-  assert.equal(core.xrayMode("On (Search: ancient_debris, Wireframe Outlines)"), "search");
+test("xrayMode reads what X-ray shows from its settings, and off when it is off", () => {
+  const xray = (state, preset, search = "") => ({ id: "xray", state, controls: [{ id: "preset", value: preset }, { id: "search", value: search }] });
+  assert.equal(core.xrayMode(xray("Off (Nether)", "nether")), "off");
+  for (const p of ["all", "overworld", "nether", "storage", "custom"]) assert.equal(core.xrayMode(xray("On (x)", p)), p);
+  assert.equal(core.xrayMode(xray("On (Search: ancient_debris)", "custom", "ancient_debris")), "search");
+  assert.equal(core.xrayMode({ id: "xray", state: "On" }), "all", "no settings yet");
+  assert.equal(core.xrayMode(undefined), "off");
+});
+
+test("optionLabel turns a setting's choices into words", () => {
+  assert.deepEqual(["storage", "sprint_jump", "3x3", ""].map(core.optionLabel), ["Storage", "Sprint jump", "3x3", ""]);
+  assert.equal(core.optionLabel(undefined), "");
+});
+
+test("replyLine is the first thing a command said, short enough for a toast", () => {
+  assert.equal(core.replyLine(["[hacks] Fly on"]), "Fly on");
+  assert.equal(core.replyLine(["", "Position: 1 2 3\nFacing north", "more"]), "Position: 1 2 3");
+  assert.equal(core.replyLine(["Miner commands, each after .miner:\nDiamonds: start"]), "Miner commands, each after .miner. Listed under Activity on Home.");
+  assert.equal(core.replyLine([]), "");
+  assert.equal(core.replyLine(undefined), "");
+  const long = core.replyLine(["x".repeat(500)]);
+  assert.equal(long.length, 160);
+  assert.ok(long.endsWith("…"));
+});
+
+test("switchedOn lists modules and world tools that are on, marks jobs, and leaves services out", () => {
+  const on = core.switchedOn([
+    { id: "hack_fly", hack_id: "fly", name: "Fly", state: "On" },
+    { id: "hack_esp", hack_id: "esp", name: "ESP", state: "Off" },
+    { id: "hack_diamondminer", hack_id: "diamondminer", name: "Diamond Miner", state: "On" },
+    { id: "hack_chatlog", hack_id: "chatlog", name: "ChatLog", state: "On", service: true },
+    { id: "xray", name: "X-ray", state: "On (Nether)" },
+    { id: "hud", name: "HUD", state: "Off" },
+    { id: "coordinates", name: "Coordinates", state: "World default" },
+    { id: "waypoints", name: "Waypoints", state: "On" },
+  ]);
+  assert.deepEqual(norm(on), [
+    { id: "fly", name: "Fly", job: false }, { id: "diamondminer", name: "Diamond Miner", job: true }, { id: "xray", name: "X-ray", job: false },
+  ]);
+  assert.deepEqual(norm(core.switchedOn(null)), []);
+});
+
+test("actionLabel names modules and well-known commands, and leaves the rest as typed", () => {
+  const hacks = [{ hack_id: "fly", name: "Fly" }];
+  assert.equal(core.actionLabel("fly", hacks), "Fly");
+  assert.equal(core.actionLabel(".t fly", hacks), "Fly");
+  assert.equal(core.actionLabel(".panic", hacks), "Panic");
+  assert.equal(core.actionLabel(".CUT now", hacks), "Cut the connection");
+  assert.equal(core.actionLabel(".wp add Base", hacks), ".wp add Base");
+  assert.equal(core.actionLabel("", null), "");
+  assert.equal(core.groupBinds({ F12: ".panic" }, hacks)[0].label, "Panic");
+});
+
+test("withExampleMacro adds a macro to the text without losing any, and refuses broken JSON", () => {
+  const first = JSON.parse(core.withExampleMacro(""));
+  assert.deepEqual([first.macros.length, first.macros[0].name, first.macros[0].trigger.type], [1, "example", "manual"]);
+  const mine = { version: 3, macros: [{ name: "mine", steps: [{ type: "cmd", cmd: ".pos" }] }] };
+  const twice = JSON.parse(core.withExampleMacro(core.withExampleMacro(JSON.stringify(mine))));
+  assert.deepEqual(twice.macros.map((m) => m.name), ["mine", "example", "example 2"]);
+  assert.deepEqual([twice.version, twice.macros[0]], [3, mine.macros[0]]);
+  assert.throws(() => core.withExampleMacro("{oops"));
+});
+
+test("worldChoices offers where you are, your Realms and your servers once each", () => {
+  const targets = { current: { id: "realm:7", name: "Realm Home" }, items: [{ name: "main", remote_addr: " Play.Example.net:19132 " }, { name: "friends", realm: "Friends" }] };
+  assert.deepEqual(norm(core.worldChoices(targets, { items: [{ id: 7, name: "Home" }, { id: 9, name: "Friends" }] })), [
+    { id: "realm:7", name: "Home" }, { id: "realm:9", name: "Friends" }, { id: "server:play.example.net:19132", name: "main" },
+  ]);
+  assert.deepEqual(norm(core.worldChoices({ current: { id: "server:127.0.0.1:19132", name: "" } }, null)), [{ id: "server:127.0.0.1:19132", name: "server:127.0.0.1:19132" }]);
+  assert.deepEqual(norm(core.worldChoices(null, null)), []);
 });
 
 test("suggest includes newly exposed world, nav, and automation commands", () => {
-  for (const cmd of [".daylight", ".weather", ".nightvision", ".coords", ".profile", ".goto", ".nudge", ".blockesp", ".vein", ".chop", ".build", ".unmute"]) {
+  for (const cmd of [".daylight", ".weather", ".nightvision", ".coords", ".goto", ".nudge", ".blockesp", ".vein", ".chop", ".build", ".unmute"]) {
     const hits = core.suggest(cmd, []);
     assert.ok(hits.some((h) => h.label.startsWith(cmd)), `expected ${cmd} in suggest()`);
   }
@@ -725,16 +799,18 @@ test("jobStartCommand repeats each job's last settings", () => {
 });
 
 test("jobLogMatch routes proxy messages to the right job log", () => {
-  assert.ok(core.jobLogMatch("miner", "[hacks] DiamondMiner on"));
+  assert.ok(core.jobLogMatch("miner", "[hacks] Diamond Miner on"));
   assert.ok(core.jobLogMatch("area", "Area corner 1: 1 2 3. Set pos2 or tap the opposite corner."));
   assert.ok(!core.jobLogMatch("miner", "Area corner 1: 1 2 3"));
   assert.ok(core.jobLogMatch("place", "Place corner 1: 0 64 0"));
-  assert.ok(core.jobLogMatch("tunnel", "AutoTunnel: stopped (pickaxe worn)"));
-  assert.ok(core.jobLogMatch("tunnel", "AutoTunnel (3×3): reached target (10, 20) (5 blocks)"));
+  assert.ok(core.jobLogMatch("tunnel", "Tunnel: stopped (pickaxe worn)"));
+  assert.ok(core.jobLogMatch("tunnel", "Tunnel: reached target (10, 20) (5 blocks)"));
   assert.ok(core.jobLogMatch("cut", "Packet cut armed"));
   assert.ok(!core.jobLogMatch("cut", "TreeChop: cutting oak"), "word boundary: 'cutting' is not packet cut");
   assert.ok(!core.jobLogMatch("build", "anything"), "AutoBuild keeps its own activity list");
   assert.ok(!core.jobLogMatch("nope", "x"));
+  assert.ok(!core.jobLogMatch("cut", "Commands (.help <word> narrows this)\n.cut .dropcut"), "help names every job");
+  assert.ok(!core.jobLogMatch("miner", "Unknown command .minr. Type .help for the list."));
 });
 
 test("pips draws health the way the game does: ten pips, halves rounded up, clamped", () => {
@@ -746,9 +822,34 @@ test("pips draws health the way the game does: ten pips, halves rounded up, clam
   for (const [bad, full] of [[40, 10], [-5, 0], [undefined, 0], ["x", 0]]) assert.equal(count(bad)[1], full, String(bad));
 });
 
+test("worldSeedMap takes your link first, then the seed the server sent, also between games", () => {
+  const saved = new Map();
+  const storage = { getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => saved.set(k, v) };
+  const at = (id, seed) => core.worldSeedMap(storage, { target_id: id, seed });
+  assert.equal(at("realm:7"), null);
+  assert.deepEqual(at("realm:7", "-6396214517958105095"), { seed: "-6396214517958105095", platform: "bedrock_26_0", zoom: "0.25" });
+  assert.equal(at("realm:7").seed, "-6396214517958105095", "remembered after you leave");
+  assert.equal(at("realm:8"), null, "and only for that world");
+  assert.equal(at("realm:7", "42").seed, "42", "a new world behind the same name");
+  saved.set("chunkbase-link:realm:7", "https://www.chunkbase.com/apps/seed-map#seed=9&platform=bedrock_26_1");
+  assert.equal(at("realm:7", "42").seed, "9");
+});
+
+test("chestItems lists what a search found, most first", () => {
+  assert.equal(core.chestItems({ "minecraft:diamond_sword": 1, "minecraft:diamond": 12 }), "diamond ×12, diamond sword ×1");
+  assert.equal(core.chestItems({}), "");
+  assert.equal(core.chestItems(null), "");
+});
+
+test("a join button that is off says what to do", () => {
+  const off = (over) => core.playButtonState({ health: { upstream_state: "waiting", checks: [] }, ...over });
+  assert.match(core.playButtonState({ health: null }).why, /proxy\.exe/);
+  assert.match(off({ realm: null }).why, /below/);
+  assert.match(off({ realm: { name: "Home", expired: true } }).why, /owner/);
+});
+
 test("worldStateNote keeps only what the tile does not already say", () => {
   assert.equal(core.worldStateNote("On"), "");
-  assert.equal(core.worldStateNote("Saved: Off"), "");
   assert.equal(core.worldStateNote("On (Preset: Nether)"), "Preset: Nether");
   assert.equal(core.worldStateNote("Off (Preset: All ores)"), "", "a preset says nothing while the tool is off");
   assert.equal(core.worldStateNote("Ready"), "");
@@ -784,7 +885,7 @@ test("Elytra is a switch in Modules, and its flights are a job with their own pa
   assert.equal(core.moduleKind({ hack_id: "elytra" }), "switch", "its settings stay in Modules");
   const job = core.jobById("elytra");
   assert.ok(job?.panel && job.stop === ".efly stop" && job.icon === "elytra");
-  assert.equal(core.jobStatus("elytra", { elytra: "Cruising to 600 0, 420 blocks left" }), "Cruising to 600 0, 420 blocks left");
+  assert.equal(core.jobStatus("elytra", { elytra: "Flying to 600 0, 420 blocks left" }), "Flying to 600 0, 420 blocks left");
   assert.equal(core.jobStartCommand("elytra", []), "", "a flight needs a target first");
   assert.ok(core.jobLogMatch("elytra", "Elytra: landed at 598 0 (1 rocket used)."));
   assert.ok(core.jobLogMatch("elytra", "> .efly 600 0"));
@@ -804,4 +905,20 @@ test("background services are hidden from switches, tunnel3x3 normalizes to tunn
     [{ id: "daylight", name: "Local Daylight", state: "Off" }, { id: "hud", name: "Actionbar HUD", state: "On" }]
   );
   assert.deepEqual(norm(diff), { turnOn: ["Fullbright", "Local Daylight"], turnOff: ["Actionbar HUD"] });
+});
+
+test("standY gives the cell you stand in on every kind of ground", () => {
+  for (const [y, want] of [[64, 64], [64.00001, 64], [63.99999, 64], [63.9375, 64], [63.875, 64], [64.5, 64], [-59.0625, -59], [undefined, 0]]) {
+    assert.equal(core.standY(y), want, String(y));
+  }
+});
+
+test("agoText names the largest unit that fits, and a date after a month", () => {
+  const now = Date.parse("2026-12-23T12:00:00Z");
+  const ago = (iso) => core.agoText(iso, now);
+  assert.deepEqual(["2026-12-23T11:59:30Z", "2026-12-23T11:59:00Z", "2026-12-23T11:01:00Z", "2026-12-23T11:00:00Z", "2026-12-22T12:00:01Z", "2026-12-22T12:00:00Z", "2026-12-19T03:36:05Z"].map(ago),
+    ["just now", "1 min ago", "59 min ago", "1 h ago", "23 h ago", "1 day ago", "4 days ago"]);
+  assert.equal(ago("2026-12-23T12:00:20Z"), "just now", "a clock that runs ahead is not the future");
+  assert.equal(ago("2026-06-01T12:00:00Z"), new Date("2026-06-01T12:00:00Z").toLocaleDateString());
+  assert.deepEqual([ago(""), ago(undefined), ago("soon"), ago("0001-01-01T00:00:00Z")], ["", "", "", ""]);
 });

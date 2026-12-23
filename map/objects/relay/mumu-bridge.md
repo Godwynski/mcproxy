@@ -24,12 +24,12 @@ NetherNet requires both HTTP/TCP signaling and WebRTC/UDP gameplay on the same l
 - Input injection (`mumu_keys.go`): holds keyboard/touch input inside MuMu via persistent ADB shell (`keyShell`, closed by `MuMu.Close()`) for `AutoWalk` and `DiamondMiner` (`p.SetWalker(device)` even when `-launcher` is off).
 - `cmd/mumu-relay` + `internal/udprelay`: minimal UDP forwarder cross-built for `linux/amd64` (`mumu-relay`) and `linux/arm64` (`mumu-relay-arm64`), deployed to `/data/local/tmp/mumu-relay`.
 
-Citations: `internal/launcher/mumu.go:22-79`, `internal/launcher/mumu.go:88-176`, `internal/launcher/mumu.go:428`, `internal/launcher/bridge_health.go:18-95`, `cmd/mumu-relay/main.go:13-27`, `internal/udprelay/relay.go:17`, `cmd/proxy/main.go:264-272`, `cmd/proxy/main.go:355-365`.
+Citations: `internal/launcher/mumu.go:22-79`, `internal/launcher/mumu.go:88-176`, `internal/launcher/mumu.go:428`, `internal/launcher/bridge_health.go:18-95`, `cmd/mumu-relay/main.go:13-27`, `internal/udprelay/relay.go:19`, `cmd/proxy/main.go:265-273`, `cmd/proxy/main.go:356-366`.
 
 ## Connected to
 
 - **owns:** `BridgeHealth` probe/repair state, MuMu input shell (`keyShell`), `/data/local/tmp/mumu-relay` deployment
-- **owned-by:** `cmd/proxy/main.go:225` (wired to both `Proxy` as `hack.Walker` and `launcher` as `device`)
+- **owned-by:** `cmd/proxy/main.go:226` (wired to both `Proxy` as `hack.Walker` and `launcher` as `device`)
 - **joins:** [../surfaces/world-launcher.md](../surfaces/world-launcher.md), [../modules/diamond-miner.md](../modules/diamond-miner.md) (via `hack.Walker`)
 - **looks-like-but-is-not:** [proxy.md](proxy.md) (`mumu-relay` is a raw UDP byte forwarder, not a Bedrock protocol proxy)
 

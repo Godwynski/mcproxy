@@ -147,3 +147,19 @@ func TestDurabilityDisabledSendsNothing(t *testing.T) {
 		t.Fatalf("disabled durability acted: said=%v server=%d client=%d", ctx.said, len(ctx.toServer), len(ctx.toClient))
 	}
 }
+
+func TestDurabilitySavesFishingRodsAndShears(t *testing.T) {
+	for name, max := range map[string]int32{"fishing_rod": 384, "shears": 238, "flint_and_steel": 64} {
+		w := testWorld()
+		w.ItemNames[21] = "minecraft:" + name
+		w.Self.HeldSlot = 0
+		w.Inventory[0] = damagedItem(21, max-1)
+		ctx := &fakeCtx{}
+		m := NewDurability()
+		_ = m.OnEnable(ctx, w)
+		_ = m.OnTick(ctx, w)
+		if len(ctx.said) != 1 || w.Self.HeldSlot == 0 {
+			t.Errorf("%s with one use left: said %v, still held %v", name, ctx.said, w.Self.HeldSlot == 0)
+		}
+	}
+}

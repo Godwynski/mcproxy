@@ -65,14 +65,21 @@ func (m *AutoBuilder) builderDanger(w *World, eye mgl32.Vec3) string {
 		}
 		return "Hostile mob nearby"
 	}
-	feet := builderFloor(eye.Sub(mgl32.Vec3{0, EyeHeight, 0}))
+	feet := standCell(w, eye.Sub(mgl32.Vec3{0, EyeHeight, 0}))
 	for y := feet.Y - 1; y <= feet.Y+1; y++ {
 		known, _, name := m.blockInfoAt(w, mcstructure.Pos{X: feet.X, Y: y, Z: feet.Z})
 		if !known {
 			return "Waiting for the player’s chunk to load"
 		}
-		if builderSevereHazard(name) || (builderWater(name) && (y > feet.Y || (m.job != nil && m.job.Config.automatic() && !m.job.Config.AllowWater))) {
-			return "Unsafe block under or around the player"
+		if builderSevereHazard(name) {
+			on := "in"
+			if y < feet.Y {
+				on = "on"
+			}
+			return "You stand " + on + " " + plainName(name) + ". Step off it onto safe ground"
+		}
+		if builderWater(name) && (y > feet.Y || (m.job != nil && m.job.Config.automatic() && !m.job.Config.AllowWater)) {
+			return builderInWater
 		}
 		if y > feet.Y && !mcstructure.IsReplaceableBlock(name) && !mcstructure.IsNonSolidBlock(name) {
 			return "Player head space is obstructed"
@@ -196,14 +203,17 @@ func (m *AutoBuilder) placementSpace(w *World, feet mgl32.Vec3, b mcstructure.Pl
 		}
 	}
 	_, _, name := m.blockInfoAt(w, b.Pos)
-	if b.Name == "minecraft:water" && !m.containedWater(w, b.Pos) {
+	if m.waitsForPool(w, b) {
 		return false
 	}
-	return !builderHazard(name)
+	if fluid := mcstructure.Fluid(b.Name); fluid != "" {
+		return (mcstructure.Fluid(name) == fluid || !builderHazard(name)) && !m.inPool(w, feet, b.Pos)
+	}
+	return !builderHazard(name) || builderWater(name) && (!b.NonSolid || b.Waterlogged)
 }
 
 func (m *AutoBuilder) blocksExit(w *World, feet mgl32.Vec3, proposed mcstructure.Pos) bool {
-	at := builderFloor(feet)
+	at := standCell(w, feet)
 	if abs32(at.X-proposed.X)+abs32(at.Z-proposed.Z) != 1 || proposed.Y < at.Y || proposed.Y > at.Y+1 {
 		return false
 	}
@@ -216,20 +226,6 @@ func (m *AutoBuilder) blocksExit(w *World, feet mgl32.Vec3, proposed mcstructure
 		next := miner.Pos{X: at.X + step.X, Y: at.Y, Z: at.Z + step.Z}
 		if next != cell && grid.standing(next) {
 			return false
-		}
-	}
-	return true
-}
-
-func (m *AutoBuilder) containedWater(w *World, cell mcstructure.Pos) bool {
-	grid := builderWalkGrid{builder: m, world: w}
-	for _, offset := range [...]miner.Pos{{Y: -1}, {X: -1}, {X: 1}, {Z: -1}, {Z: 1}} {
-		p := miner.Pos{X: cell.X + offset.X, Y: cell.Y + offset.Y, Z: cell.Z + offset.Z}
-		if grid.Class(p) != miner.Unbreakable {
-			loaded, _, name := m.blockInfoAt(w, mcstructure.Pos(p))
-			if !loaded || name != "minecraft:water" || offset.Y == -1 {
-				return false
-			}
 		}
 	}
 	return true
@@ -255,7 +251,7 @@ func (m *AutoBuilder) canClick(w *World, eye mgl32.Vec3, plan mcstructure.Placem
 	n := builderFaceNormal[plan.Face]
 	hit := mgl32.Vec3{float32(plan.Support.X) + plan.Clicked[0], float32(plan.Support.Y) + plan.Clicked[1], float32(plan.Support.Z) + plan.Clicked[2]}
 	delta := hit.Sub(eye)
-	if float64(delta.LenSqr()) > reach*reach || delta.Dot(n) >= 0 {
+	if float64(delta.LenSqr()) > reach*reach || delta.Dot(n) >= 0 || !clickAllowed(eye, plan.Support.X, plan.Support.Y, plan.Support.Z) {
 		return false
 	}
 	hit = hit.Sub(n.Mul(0.0005))

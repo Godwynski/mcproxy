@@ -39,7 +39,7 @@ func init() { Register(func() Module { return NewPacketMove() }) }
 
 // NewPacketMove returns a disabled PacketMove module. Its commands enable it as needed.
 func NewPacketMove() *PacketMove {
-	b := NewBase("packetmove", "PacketMove", CatMovement,
+	b := NewBase("packetmove", "Move", CatMovement,
 		"Walk by packets: .goto x y z (pathfinds), .nudge north|south|east|west|forward|back|left|right [blocks], .goto stop. Mouse and touch can't steer it.")
 	return &PacketMove{Base: b, pup: newPuppet(),
 		sync: b.Enum("sync", "Client view sync", "correct", "correct", "reset", "none")}
@@ -82,12 +82,15 @@ func (m *PacketMove) minerMoving(w *World) bool {
 }
 
 func (m *PacketMove) HandleCommand(ctx Ctx, w *World, cmd string, args []string) error {
-	if len(args) == 1 && (args[0] == "stop" || args[0] == "cancel") {
+	if len(args) == 1 && (strings.EqualFold(args[0], "stop") || strings.EqualFold(args[0], "cancel")) {
+		if !m.busy() {
+			return ctx.Say("Move: not walking anywhere.")
+		}
 		m.finish(ctx, w, "stopped")
 		return nil
 	}
 	if m.minerMoving(w) {
-		return ctx.Say("PacketMove: DiamondMiner or Freecam is controlling movement; stop it first.")
+		return ctx.Say("Move: Diamond Miner or Freecam is controlling movement; stop it first.")
 	}
 	feet := w.Self.Pos.Sub(mgl32.Vec3{0, EyeHeight, 0})
 	if m.pup.engaged {
@@ -96,21 +99,24 @@ func (m *PacketMove) HandleCommand(ctx Ctx, w *World, cmd string, args []string)
 	switch cmd {
 	case ".goto":
 		if len(args) != 3 {
-			return ctx.Say("Usage: .goto <x> <y> <z> (~ for relative) | .goto stop")
+			return ctx.Say("Usage: .goto <x> <y> <z> (~ for relative) | .goto <waypoint> | .goto stop")
 		}
+		start := footCell(w, feet)
+		at := [3]float32{feet[0], float32(start.Y), feet[2]}
 		var goal [3]int32
 		for i, a := range args {
-			v, err := parseCoord(a, feet[i])
+			v, err := parseCoord(a, at[i])
 			if err != nil {
-				return ctx.Say("PacketMove: bad coordinate " + a)
+				return ctx.Say("Move: bad coordinate " + a)
 			}
 			goal[i] = v
 		}
-		start := minerFeetOf(feet)
-		g := miner.Pos{X: goal[0], Y: goal[1], Z: goal[2]}
-		plan, ok := miner.PlanTo(walkOnlyGrid{liveWorldGrid{w: w}}, start, miner.Pos{Z: 1}, g, miner.DefaultOptions())
+		g := standCell(w, mgl32.Vec3{float32(goal[0]) + 0.5, float32(goal[1]), float32(goal[2]) + 0.5}) // y 64.5 on a slab reads as 64
+		opts := miner.DefaultOptions()
+		opts.Blocked, opts.Steep = noFooting(w), tooSteep(w)
+		plan, ok := miner.PlanTo(walkOnlyGrid{w}, start, miner.Pos{Z: 1}, g, opts)
 		if !ok {
-			return ctx.Say(fmt.Sprintf("PacketMove: no walkable path to %d %d %d (it never digs)", g.X, g.Y, g.Z))
+			return ctx.Say(fmt.Sprintf("Move: no walkable path to %d %d %d (it never digs)", g.X, g.Y, g.Z))
 		}
 		m.route, m.idx, m.line = plan.Steps, 0, false
 		m.label = fmt.Sprintf("goto %d %d %d", g.X, g.Y, g.Z)
@@ -125,13 +131,13 @@ func (m *PacketMove) HandleCommand(ctx Ctx, w *World, cmd string, args []string)
 		if len(args) == 2 {
 			v, err := strconv.ParseFloat(args[1], 64)
 			if err != nil || v <= 0 || v > 64 {
-				return ctx.Say("PacketMove: blocks must be 0-64")
+				return ctx.Say("Move: blocks must be 0-64")
 			}
 			n = v
 		}
 		yaw, ok := nudgeYaw(args[0], w.Self.Yaw)
 		if !ok {
-			return ctx.Say("PacketMove: unknown direction " + args[0])
+			return ctx.Say("Move: unknown direction " + args[0])
 		}
 		r := float64(yaw) * math.Pi / 180
 		from := mgl32.Vec2{float32(math.Floor(float64(feet[0]))) + 0.5, float32(math.Floor(float64(feet[2]))) + 0.5}
@@ -145,7 +151,7 @@ func (m *PacketMove) HandleCommand(ctx Ctx, w *World, cmd string, args []string)
 		m.setEnabled(true)
 	}
 	m.syncWorldState(w)
-	return ctx.Say("PacketMove: " + m.label)
+	return ctx.Say("Move: " + m.label)
 }
 
 // nudgeYaw maps a direction word to a world yaw (Bedrock: south +Z = 0, west -X = 90).
@@ -188,15 +194,11 @@ func parseCoord(s string, cur float32) (int32, error) {
 	return int32(math.Floor(base + v)), nil
 }
 
-func minerFeetOf(feet mgl32.Vec3) miner.Pos {
-	return miner.Pos{X: int32(math.Floor(float64(feet[0]))), Y: int32(math.Floor(float64(feet[1]) + 1e-3)), Z: int32(math.Floor(float64(feet[2])))}
-}
-
 // walkOnlyGrid makes every breakable block unbreakable, so plans only use open space.
-type walkOnlyGrid struct{ g miner.Grid }
+type walkOnlyGrid struct{ w *World }
 
 func (g walkOnlyGrid) Class(p miner.Pos) miner.Class {
-	switch c := g.g.Class(p); c {
+	switch c := (liveWorldGrid{w: g.w}).Class(p); c {
 	case miner.Solid, miner.Ore, miner.Falling:
 		return miner.Unbreakable
 	default:
@@ -230,7 +232,7 @@ func (m *PacketMove) finish(ctx Ctx, w *World, why string) {
 	f := m.pup.body.feet
 	m.pup.status = fmt.Sprintf("%s %s at (%.1f, %.1f, %.1f)", m.label, why, f[0], f[1], f[2])
 	if wasBusy && ctx != nil {
-		_ = ctx.Say("PacketMove: " + m.pup.status)
+		_ = ctx.Say("Move: " + m.pup.status)
 	}
 }
 
@@ -258,7 +260,7 @@ func (m *PacketMove) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet
 		dist = m.lineTo.Sub(mgl32.Vec2{feet[0], feet[2]}).Len()
 		progress = dist
 	} else {
-		cell := minerFeetOf(feet)
+		cell := standCell(w, feet)
 		for m.idx < len(m.route)-1 && cell == m.route[m.idx].Feet {
 			m.idx++
 		}
@@ -273,7 +275,10 @@ func (m *PacketMove) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet
 			m.bestIdx, m.bestDist = m.idx, float32(math.MaxFloat32)
 		}
 		end := m.route[len(m.route)-1].Feet
-		dist = mgl32.Vec3{float32(end.X) + 0.5, float32(end.Y), float32(end.Z) + 0.5}.Sub(feet).Len()
+		dist = mgl32.Vec2{float32(end.X) + 0.5 - feet[0], float32(end.Z) + 0.5 - feet[2]}.Len()
+		if cell != end {
+			dist++
+		}
 	}
 	out := m.pup.apply(ctx, w, p, g)
 	if m.pup.failed != "" {

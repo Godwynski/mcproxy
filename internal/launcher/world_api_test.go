@@ -62,6 +62,7 @@ func (f *worldFixtureRuntime) WorldRemoveWaypoint(idOrName string) (bool, error)
 type waypointEditorFixture struct {
 	*worldFixtureRuntime
 	selected string
+	seed     int64
 }
 
 func (f *waypointEditorFixture) WorldRenameWaypoint(target, id, name string) (nav.Waypoint, error) {
@@ -82,6 +83,7 @@ func (f *waypointEditorFixture) WorldSelectWaypoint(target, id string, death boo
 }
 
 func (f *waypointEditorFixture) WorldTracking() string { return f.selected }
+func (f *waypointEditorFixture) WorldSeed() int64      { return f.seed }
 
 func TestWaypointEditingKeepsIdentityAndRespectsTargetAndOrigin(t *testing.T) {
 	const local = "http://127.0.0.1:8787"
@@ -136,6 +138,16 @@ func TestWaypointEditingKeepsIdentityAndRespectsTargetAndOrigin(t *testing.T) {
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &meta); err != nil || meta.Tracking != "death" {
 		t.Fatalf("map meta should say what the HUD tracks: %q %v", meta.Tracking, err)
+	}
+	// The seed keeps every digit as text, and is left out when the server sent none.
+	if strings.Contains(rec.Body.String(), "seed") {
+		t.Fatalf("no seed is known: %s", rec.Body.String())
+	}
+	rt.seed = -6396214517958105095
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), `"seed":"-6396214517958105095"`) {
+		t.Fatalf("the seed lost digits: %s", rec.Body.String())
 	}
 }
 

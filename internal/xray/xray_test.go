@@ -208,6 +208,17 @@ func TestBlockNameResolvesBedrockInfiniburnAndVanillaStates(t *testing.T) {
 	if name, ok := BlockName(drip); !ok || name != "minecraft:pointed_dripstone" {
 		t.Fatalf("BlockName(pointed_dripstone) = (%q, %v), want (minecraft:pointed_dripstone, true)", name, ok)
 	}
+	// States that 1.26.70 servers added, as read off one, and their older form.
+	for id, want := range map[uint32]string{
+		537649086: "minecraft:unpowered_repeater",
+		Hash("minecraft:powered_repeater", map[string]any{"locked": true, "minecraft:cardinal_direction": "south", "repeater_delay": int32(3)}): "minecraft:powered_repeater",
+		Hash("minecraft:scaffolding", map[string]any{"bottom": false, "stability": int32(0), "stability_check": true}):                          "minecraft:scaffolding",
+		Hash("minecraft:unpowered_repeater", map[string]any{"minecraft:cardinal_direction": "north", "repeater_delay": int32(0)}):               "minecraft:unpowered_repeater",
+	} {
+		if name, ok := BlockName(id); !ok || name != want {
+			t.Errorf("BlockName(%d) = (%q, %v), want %s", id, name, ok, want)
+		}
+	}
 	// Exported VanillaBlockStates shares the single catalog.
 	if st, ok := VanillaBlockStates()[drip]; !ok || st.Name != "minecraft:pointed_dripstone" {
 		t.Fatalf("VanillaBlockStates()[pointed_dripstone] = (%+v, %v)", st, ok)
@@ -230,7 +241,7 @@ func TestZeroLayerSubChunkIsAir(t *testing.T) {
 	if _, id, err := readSubChunkBlock(bytes.NewBuffer(empty), 0, 0); err != nil || id != airBlockID {
 		t.Fatalf("block = (%d, %v), want air", id, err)
 	}
-	ids := subChunkSource{raw: empty, baseY: 0, count: 1, exactY: true}.decode(-2)
+	ids := subChunkSource{raw: empty, baseY: 0, count: 1, exactY: true}.decode(-2, new([4096]bool))
 	if ids == nil || ids[0] != airBlockID || ids[4095] != airBlockID {
 		t.Fatal("decoded zero-layer sub-chunk is not all air")
 	}
