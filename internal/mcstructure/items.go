@@ -37,6 +37,8 @@ func CanonicalBlockName(name string) string {
 		return "minecraft:daylight_detector"
 	case "redstone_wire":
 		return "minecraft:redstone"
+	case "cave_vines_body_with_berries", "cave_vines_head_with_berries":
+		return "minecraft:cave_vines"
 	case "brick_block":
 		return "minecraft:bricks"
 	case "nether_brick":
@@ -237,6 +239,32 @@ func ResolveSurvivalItem(name string, states map[string]any) (itemName string, a
 		return "minecraft:potato", nil, false, false
 	case "beetroot":
 		return "minecraft:beetroot_seeds", nil, false, false
+	case "melon_stem":
+		return "minecraft:melon_seeds", nil, false, false
+	case "pumpkin_stem":
+		return "minecraft:pumpkin_seeds", nil, false, false
+	case "torchflower_crop":
+		return "minecraft:torchflower_seeds", nil, false, false
+	case "pitcher_crop":
+		return "minecraft:pitcher_pod", nil, false, false
+	case "cocoa":
+		return "minecraft:cocoa_beans", nil, false, false
+	case "sweet_berry_bush":
+		return "minecraft:sweet_berries", nil, false, false
+	case "cave_vines", "cave_vines_body_with_berries", "cave_vines_head_with_berries":
+		return "minecraft:glow_berries", nil, false, false
+	case "bamboo_sapling":
+		return "minecraft:bamboo", nil, false, false
+	case "farmland", "grass_path": // made from it with a Tool
+		return "minecraft:dirt", []string{"minecraft:grass_block"}, false, false
+	case "powder_snow":
+		return "minecraft:powder_snow_bucket", nil, false, false
+	case "lit_redstone_ore":
+		return "minecraft:redstone_ore", nil, false, false
+	case "lit_deepslate_redstone_ore":
+		return "minecraft:deepslate_redstone_ore", nil, false, false
+	case "darkoak_standing_sign", "darkoak_wall_sign":
+		return "minecraft:dark_oak_sign", nil, false, false
 	case "brick_block":
 		return "minecraft:brick_block", []string{"minecraft:bricks"}, false, false
 	case "nether_brick":
@@ -251,6 +279,9 @@ func ResolveSurvivalItem(name string, states map[string]any) (itemName string, a
 		return "minecraft:golden_rail", []string{"minecraft:powered_rail"}, false, false
 	}
 
+	if strings.HasSuffix(base, "candle_cake") { // a cake with a Topping
+		return "minecraft:cake", nil, false, false
+	}
 	if strings.HasSuffix(base, "_standing_sign") {
 		wood := strings.TrimSuffix(base, "_standing_sign")
 		return "minecraft:" + wood + "_sign", nil, false, false
@@ -386,7 +417,10 @@ func isNonSurvivalBlock(base string) bool {
 		"mob_spawner", "trial_spawner", "vault",
 		"water", "flowing_water", "lava", "flowing_lava",
 		"fire", "soul_fire", "bubble_column",
-		"deny", "allow", "border_block":
+		"deny", "allow", "border_block",
+		"end_gateway", "invisible_bedrock", "budding_amethyst", "reinforced_deepslate", "chorus_plant",
+		"frosted_ice", "moving_block", "piston_arm_collision", "sticky_piston_arm_collision",
+		"netherreactor", "glowingobsidian", "info_update", "info_update2", "reserved6", "chemical_heat", "camera":
 		return true
 	}
 	return strings.HasPrefix(base, "light_block_")
@@ -419,6 +453,9 @@ func IsNonSolidBlock(name string) bool {
 		"lily_of_the_valley", "wither_rose", "sunflower", "lilac", "rose_bush", "peony",
 		"tallgrass", "short_grass", "fern", "deadbush", "seagrass", "flower_pot",
 		"standing_sign", "wall_sign", "standing_banner", "wall_banner", "banner":
+		return true
+	}
+	if noCollision()[base] {
 		return true
 	}
 	for _, suf := range []string{"_carpet", "_button", "_pressure_plate", "_sapling", "_sign", "_hanging_sign", "_banner"} {
@@ -511,6 +548,7 @@ type MaterialSummary struct {
 	Needed   int    `json:"needed"`
 	Have     int    `json:"have"`
 	Missing  int    `json:"missing"`
+	Boxed    int    `json:"boxed,omitempty"` // of the missing ones, how many lie in carried shulker boxes
 	// StackSize is the vanilla max stack (64, 16 or 1) so the UI can show stacks; 64 when unknown.
 	StackSize int `json:"stack_size"`
 }

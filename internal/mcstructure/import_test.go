@@ -57,14 +57,14 @@ func TestImportBedrockV2ArraysAndZlib(t *testing.T) {
 			t.Fatalf("compression %d: %v", compression, err)
 		}
 		if len(st.Blocks) != 2 || st.Blocks[1].X != 1 || st.Blocks[1].Z != 1 ||
-			st.SkippedByName["extra layer: minecraft:water"] != 1 ||
+			st.SkippedByName["waterlogged"] != 1 ||
 			st.SkippedByName["entities"] != 1 || st.SkippedByName["block entity data"] != 1 {
 			t.Fatalf("unexpected structure: %+v", st)
 		}
 	}
 	body["block_indices"] = [][4]int32{{0, -1, 1, 2}}
 	doc := map[string]any{"format_version": int32(2), "size": []int32{2, 1, 2}, "structure": body}
-	if st, err := Parse(encodeImport(t, doc)); err != nil || st.SkippedByName["extra layer: minecraft:water"] != 0 {
+	if st, err := Parse(encodeImport(t, doc)); err != nil || st.SkippedByName["waterlogged"] != 0 {
 		t.Fatalf("optional extra layer: %+v, %v", st, err)
 	}
 }

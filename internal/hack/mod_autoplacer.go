@@ -11,6 +11,8 @@ import (
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+
+	"mcproxy/internal/xray"
 )
 
 // AutoPlacer automatically places blocks inside a selected box (wall, floor, chunk, or custom 2-corner
@@ -170,7 +172,7 @@ func init() { Register(func() Module { return NewAutoPlacer() }) }
 
 // NewAutoPlacer returns a disabled, transient AutoPlacer module.
 func NewAutoPlacer() *AutoPlacer {
-	b := NewBase("autoplacer", "AutoPlacer", CatWorld,
+	b := NewBase("autoplacer", "Auto Place", CatWorld,
 		"Automatically fills selected walls, floors, or boxes (and live floor brush) with blocks.")
 	ap := &AutoPlacer{
 		Base:          b,
@@ -229,13 +231,15 @@ func (m *AutoPlacer) OnDisable(_ Ctx, w *World) error {
 	return nil
 }
 
-const placerUsage = "Usage: .place select | pos1 [x y z] | pos2 [x y z] | wall <len> <height> | floor <width> <len> | chunk [y] | block [name|held] | mode <bottom|side|nearest|top|hollow|brush> | start [mode] | stop | clear"
+const placerUsage = "Usage: .place select | pos1 [x y z] | pos2 [x y z] | wall <len> <height> | floor <width> <len> | chunk [y] | block [name|held] | mode <bottom|side|nearest|top|hollow|brush> | start [mode] | stop | status | clear"
 
 func (m *AutoPlacer) HandleCommand(ctx Ctx, w *World, _ string, args []string) error {
 	if len(args) == 0 {
 		return ctx.Say(m.statusText(w) + "\n" + placerUsage)
 	}
 	switch strings.ToLower(args[0]) {
+	case "status":
+		return ctx.Say(m.statusText(w))
 	case "select":
 		m.box.selecting = 2
 		return ctx.Say("Place: tap (don't hold) the first corner block.")
@@ -353,6 +357,9 @@ func (m *AutoPlacer) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 		m.blockFilter = arg
 		m.activeBlock = arg
 		m.outOfStock = false
+		if len(xray.ResolveBlockHashes(arg)) == 0 {
+			return ctx.Say("Place block set to " + arg + ". Warning: no block has that name, so check the spelling.")
+		}
 		return ctx.Say("Place block set to " + arg + ".")
 	case "mode":
 		if len(args) < 2 {
@@ -400,16 +407,16 @@ func (m *AutoPlacer) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 		}
 		if mode == placerModeBrush {
 			r := m.brushRadius.Value*2 + 1
-			return ctx.Say(fmt.Sprintf("AutoPlacer started: %d×%d floor brush (hold any block).", r, r))
+			return ctx.Say(fmt.Sprintf("Auto Place started: %d×%d floor brush (hold any block).", r, r))
 		}
-		return ctx.Say(fmt.Sprintf("AutoPlacer started: %s (%s).", m.box.size(), placerModeLabel(mode)))
+		return ctx.Say(fmt.Sprintf("Auto Place started: %s (%s).", m.box.size(), placerModeLabel(mode)))
 	case "stop":
 		if m.Enabled() {
 			_ = m.OnDisable(ctx, w)
 			m.setEnabled(false)
-			return ctx.Say("AutoPlacer stopped (selection kept).")
+			return ctx.Say("Auto Place stopped (selection kept).")
 		}
-		return ctx.Say("AutoPlacer is not running.")
+		return ctx.Say("Auto Place is not running.")
 	case "clear":
 		if m.Enabled() {
 			_ = m.OnDisable(ctx, w)
@@ -634,7 +641,7 @@ func (m *AutoPlacer) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet
 					_ = m.OnDisable(ctx, w)
 					m.setEnabled(false)
 					if ctx != nil {
-						_ = ctx.Say(fmt.Sprintf("AutoPlacer: finished %s (%d blocks placed).", m.box.size(), n))
+						_ = ctx.Say(fmt.Sprintf("Auto Place: finished %s (%d blocks placed).", m.box.size(), n))
 					}
 				}
 			}
@@ -732,9 +739,9 @@ func (m *AutoPlacer) ensureBlockSlot(ctx Ctx, w *World) (int, bool) {
 		m.outOfStock = true
 		if ctx != nil {
 			if want != "" {
-				_ = ctx.Say("AutoPlacer: out of " + strings.TrimPrefix(want, "minecraft:") + " — waiting for more blocks.")
+				_ = ctx.Say("Auto Place: out of " + strings.TrimPrefix(want, "minecraft:") + " — waiting for more blocks.")
 			} else {
-				_ = ctx.Say("AutoPlacer: hold any placeable block to start placing.")
+				_ = ctx.Say("Auto Place: hold any placeable block to start placing.")
 			}
 		}
 	}
@@ -755,7 +762,7 @@ func (m *AutoPlacer) restockFromMain(ctx Ctx, w *World, wantName string) bool {
 	if src < 0 {
 		return false
 	}
-	_, _, err := w.moveToHotbarWith(ctx, src, "AutoPlacer", hotbarMoveOpts{
+	_, _, err := w.moveToHotbarWith(ctx, src, "Auto Place", hotbarMoveOpts{
 		pickDest: minerHotbarDest,
 		quiet:    true,
 		onSend: func(id int32) {
@@ -780,12 +787,8 @@ func (m *AutoPlacer) restockFromMain(ctx Ctx, w *World, wantName string) bool {
 }
 
 func placerFeetPos(w *World) protocol.BlockPos {
-	feet := w.Self.Pos.Sub(mgl32.Vec3{0, EyeHeight, 0})
-	return protocol.BlockPos{
-		int32(math.Floor(float64(feet.X()))),
-		int32(math.Floor(float64(feet.Y()) + 1e-3)),
-		int32(math.Floor(float64(feet.Z()))),
-	}
+	feet := selfFeetPos(w)
+	return protocol.BlockPos{feet.X, feet.Y, feet.Z}
 }
 
 // placerHitsPlayer reports whether placing a solid block at pos would overlap the player's hitbox.
@@ -893,7 +896,7 @@ func (m *AutoPlacer) collectCandidates(w *World, eye mgl32.Vec3, mode string) []
 					continue
 				}
 				sup, face, clicked, supOK := m.supportFor(w, pos)
-				if !supOK {
+				if !supOK || !clickAllowed(eye, sup[0], sup[1], sup[2]) {
 					continue
 				}
 				out = append(out, placerCandidate{pos: pos, support: sup, face: face, clicked: clicked})

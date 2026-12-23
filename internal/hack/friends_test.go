@@ -253,3 +253,15 @@ func TestFriendsDistinctColorsInESPTracersNametags(t *testing.T) {
 		t.Fatalf("Nametags non-friend color = %v, want %v", col, nametagsColorDefault)
 	}
 }
+
+func TestFriendsAreKnownWithColouredNames(t *testing.T) {
+	oldFriends := Friends
+	Friends = map[string]bool{"bob": true}
+	defer func() { Friends = oldFriends }()
+	if !IsFriend("§6 Bob§r") {
+		t.Error("a friend with a coloured name was not recognised")
+	}
+	if IsFriend("§a") || IsFriend("") || IsFriend("§6Bobby") {
+		t.Error("an empty or different name counts as a friend")
+	}
+}

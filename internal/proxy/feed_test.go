@@ -7,9 +7,9 @@ import (
 
 func TestFeedStripsColoursAndKeepsNewest(t *testing.T) {
 	var f feed
-	f.add("§b[hacks]§r DiamondMiner §aon")
+	f.add("§b[hacks]§r Diamond Miner §aon")
 	got := f.since(0)
-	if len(got) != 1 || got[0].Text != "[hacks] DiamondMiner on" || got[0].Seq != 1 {
+	if len(got) != 1 || got[0].Text != "[hacks] Diamond Miner on" || got[0].Seq != 1 {
 		t.Fatalf("got %+v", got)
 	}
 	for i := 0; i < feedCap+10; i++ {

@@ -3,6 +3,7 @@ package hack
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 )
 
@@ -63,20 +64,18 @@ func (m *Radar) radarFormat(w *World) string {
 	if len(nearby) == 0 {
 		return ""
 	}
+	count := strconv.Itoa(len(nearby))
 	if len(nearby) > 8 {
+		count += ", nearest 8"
 		nearby = nearby[:8]
 	}
 	parts := make([]string, 0, len(nearby))
 	for _, e := range nearby {
-		label := e.Name
-		if label == "" {
-			label = strings.TrimPrefix(e.Type, "minecraft:")
-		}
 		dist := w.DistanceToBox(e)
 		dir := radarDirection(w.Self.Pos.X(), w.Self.Pos.Z(), e.Pos.X(), e.Pos.Z())
-		parts = append(parts, fmt.Sprintf("%s %.0fm %s", label, dist, dir))
+		parts = append(parts, fmt.Sprintf("%s %.0fm %s", e.Label(), dist, dir))
 	}
-	return fmt.Sprintf("§bRadar (%d):§r %s", len(nearby), strings.Join(parts, ", "))
+	return fmt.Sprintf("§bRadar (%s):§r %s", count, strings.Join(parts, ", "))
 }
 
 func (m *Radar) OnTick(ctx Ctx, w *World) error {

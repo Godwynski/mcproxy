@@ -9,6 +9,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -324,5 +325,61 @@ func TestServeReturnsNilAfterClose(t *testing.T) {
 	p.Close()
 	if err := within(t, served, "Serve to return"); err != nil {
 		t.Fatalf("Serve after Close = %v, want nil", err)
+	}
+}
+
+// conflictServer refuses the first n joins the way a server does that still counts the player as online.
+func conflictServer(t *testing.T, n int, reason int32) (addr string, joins *atomic.Int32) {
+	t.Helper()
+	upstream, err := minecraft.ListenConfig{AuthenticationDisabled: true}.Listen("raknet", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { upstream.Close() })
+	joins = new(atomic.Int32)
+	go func() {
+		for {
+			c, err := upstream.Accept()
+			if err != nil {
+				return
+			}
+			conn := c.(*minecraft.Conn)
+			if int(joins.Add(1)) <= n {
+				_ = conn.WritePacket(&packet.Disconnect{Reason: reason, Message: "refused"})
+				_ = conn.Flush()
+				continue
+			}
+			go func() { _ = conn.StartGame(minecraft.GameData{}) }()
+		}
+	}()
+	return upstream.Addr().String(), joins
+}
+
+func TestRelayWaitsOutItsOwnStaleSession(t *testing.T) {
+	defer func(w []time.Duration) { staleSessionWaits = w }(staleSessionWaits)
+	staleSessionWaits = []time.Duration{10 * time.Millisecond, 10 * time.Millisecond}
+	for name, tc := range map[string]struct {
+		refusals  int
+		reason    int32
+		wantJoins int32
+		wantErr   string
+	}{
+		"gone after two tries":  {2, packet.DisconnectReasonServerIdConflict, 3, ""},
+		"really playing there":  {99, packet.DisconnectReasonServerIdConflict, 3, "Proxy could not join"},
+		"refused for something": {99, packet.DisconnectReasonNotAllowed, 1, "Proxy could not join"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			addr, joins := conflictServer(t, tc.refusals, tc.reason)
+			client, err := minecraft.Dialer{}.DialTimeout("raknet", startProxy(t, addr).Addr().String(), timeout)
+			if err == nil {
+				defer client.Close()
+			}
+			if got := joins.Load(); got != tc.wantJoins {
+				t.Errorf("the server saw %d joins, want %d", got, tc.wantJoins)
+			}
+			if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Errorf("err = %v, want %q", err, tc.wantErr)
+			}
+		})
 	}
 }

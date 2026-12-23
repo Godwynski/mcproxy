@@ -11,6 +11,7 @@ import (
 
 	"mcproxy/internal/macro"
 	"mcproxy/internal/nav"
+	"mcproxy/internal/social"
 
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
@@ -21,9 +22,9 @@ type MacroMod struct {
 	engine         *macro.Engine
 	clock          func() time.Time
 	mgr            *Manager
-	loadMu     sync.Mutex
-	macrosPath string
-	loaded     bool
+	loadMu         sync.Mutex
+	macrosPath     string
+	loaded         bool
 	commandRunner  func(line string) error
 	waypointLookup func(name string) (float64, float64, float64, bool)
 
@@ -112,7 +113,9 @@ func (m *MacroMod) OnEnable(_ Ctx, _ *World) error {
 	needLoad := !m.loaded && m.macrosPath != ""
 	m.loadMu.Unlock()
 	if needLoad {
-		_ = m.Reload()
+		if err := m.Reload(); err != nil {
+			return fmt.Errorf("macros.json: %w", err)
+		}
 	}
 	m.engine.OnJoin()
 	return nil
@@ -128,9 +131,10 @@ func (m *MacroMod) OnServerPacket(_ Ctx, _ *World, pk packet.Packet) (packet.Pac
 		return pk, false
 	}
 	if t, ok := pk.(*packet.Text); ok {
-		m.engine.OnChat(t.Message)
-		if t.SourceName != "" {
-			m.engine.OnChat(t.SourceName + ": " + t.Message)
+		msg := social.StripFormatting(t.Message) // patterns are written for the text you see
+		m.engine.OnChat(msg)
+		if name := social.StripFormatting(t.SourceName); name != "" {
+			m.engine.OnChat(name + ": " + msg)
 		}
 	}
 	return pk, false
@@ -152,7 +156,7 @@ func (m *MacroMod) HandleCommand(ctx Ctx, _ *World, _ string, args []string) err
 	case "list":
 		st := m.engine.Status()
 		if len(st) == 0 {
-			return ctx.Say("No macros loaded. Place macros.json in the data dir and run .macro reload.")
+			return ctx.Say("No macros yet. Add one in the launcher: Jobs, then Macros.")
 		}
 		var b strings.Builder
 		b.WriteString("Macros:")
@@ -168,8 +172,10 @@ func (m *MacroMod) HandleCommand(ctx Ctx, _ *World, _ string, args []string) err
 		if len(args) < 2 {
 			return ctx.Say("Usage: .macro run <name>")
 		}
-		if !m.Enabled() {
-			return ctx.Say("Macro module is OFF. Enable it first with .t macro.")
+		if !m.Enabled() && m.mgr != nil {
+			if err := m.mgr.setEnabledLocked(m, true, false); err != nil {
+				return nil // already said why
+			}
 		}
 		if err := m.engine.Start(args[1]); err != nil {
 			return err
@@ -191,7 +197,7 @@ func (m *MacroMod) HandleCommand(ctx Ctx, _ *World, _ string, args []string) err
 		if err := m.Reload(); err != nil {
 			return fmt.Errorf("reload macros.json: %w", err)
 		}
-		return ctx.Say(fmt.Sprintf("Reloaded %d macro(s).", len(m.engine.Status())))
+		return ctx.Say("Reloaded " + Count(len(m.engine.Status()), "macro") + ".")
 	default:
 		return ctx.Say("Usage: .macro <run <name>|stop [name]|list|reload>")
 	}

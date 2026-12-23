@@ -278,4 +278,17 @@ func TestChestStealerRejectedMoveIsUndone(t *testing.T) {
 	if n := len(sentTo[*packet.InventorySlot](ctx.toClient)); n != 2 {
 		t.Fatalf("client not resynced: %d slot packets", n)
 	}
+
+	// The refused slot is left alone while this chest is open, and tried again in the next one.
+	for range 10 {
+		_ = steal.OnTick(ctx, w)
+	}
+	if n := len(sentTo[*packet.ItemStackRequest](ctx.toServer)); n != 1 {
+		t.Fatalf("asked for the refused item again: %d requests", n)
+	}
+	openTestChest(w, 3, loot)
+	_ = steal.OnTick(ctx, w)
+	if n := len(sentTo[*packet.ItemStackRequest](ctx.toServer)); n != 2 {
+		t.Fatalf("a new chest should be looted: %d requests", n)
+	}
 }

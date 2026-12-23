@@ -12,6 +12,7 @@ class Element extends EventTarget {
   dataset = {}; hidden = false; disabled = false; textContent = ""; title = ""; className = ""; v = "";
   get value() { return this.v; }
   set value(x) { this.v = String(x); }
+  get type() { return this.checked === undefined ? "text" : "checkbox"; }
   attrs = {}; children = []; classes = new Set();
   classList = { toggle: (c, on) => { if (on) this.classes.add(c); else this.classes.delete(c); } };
   setAttribute(k, v) { this.attrs[k] = String(v); }
@@ -26,6 +27,8 @@ function loadJobs({ visible = "jobs" } = {}) {
   const elements = new Map();
   const get = (id) => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); };
   const commands = [];
+  const options = [];
+  const macroFile = { macros: [], raw: '{"macros": []}\n', path: "C:/x/macros.json" };
   const walks = [];
   const views = [];
   const startButtons = [get("start-a"), get("start-b")];
@@ -33,7 +36,7 @@ function loadJobs({ visible = "jobs" } = {}) {
   const stored = {};
   const globals = {
     byId: get,
-    window: Object.assign(new EventTarget(), { goTo: (...a) => walks.push(a), liveState: () => ({ x: 10.7, y: 64.2, z: -3.5 }) }),
+    window: Object.assign(new EventTarget(), { goTo: (...a) => walks.push(a), setOption: (...a) => options.push(a), liveState: () => ({ x: 10.7, y: 64.2, z: -3.5 }) }),
     document: { createElement: () => new Element(), querySelectorAll: (sel) => (sel.includes(".job-go") ? startButtons : []), querySelector: () => null, activeElement: null, hidden: false, createTextNode: (s) => ({ textContent: s }) },
     onHealth: (fn) => listeners.health.push(fn),
     onModules: (fn) => listeners.modules.push(fn),
@@ -44,13 +47,14 @@ function loadJobs({ visible = "jobs" } = {}) {
     setInterval() {}, toast() {},
     runCommand: (line) => commands.push(line),
     store: { get: (k, d) => (k in stored ? stored[k] : d), set: (k, v) => { stored[k] = v; } },
-    request: async () => ({ macros: [] }),
+    request: async () => ({ ...macroFile }),
+    fetch: async (_url, opts) => { macroFile.raw = opts.body; return { ok: true, json: async () => ({}) }; },
   };
   const ctx = createContext({ ...globals, EventTarget, Event, CustomEvent });
   runInContext(coreSrc, ctx);
   runInContext(partsSrc, ctx);
   runInContext(jobsSrc, ctx);
-  return { ctx, get, commands, walks, views, startButtons, listeners, stored, click: (id) => get(id).dispatchEvent(new Event("click")) };
+  return { ctx, get, commands, options, macroFile, walks, views, startButtons, listeners, stored, click: (id) => get(id).dispatchEvent(new Event("click")) };
 }
 
 test("job panels start with the chosen options and the Move panel walks via goTo", () => {
@@ -121,12 +125,8 @@ test("job panels start with the chosen options and the Move panel walks via goTo
   j.get("area-plug-fluids").dispatchEvent(new Event("change"));
   j.get("area-free-look").checked = false;
   j.get("area-free-look").dispatchEvent(new Event("change"));
-  assert.deepEqual(j.commands, [
-    ".set diamondminer areaFillFloor off",
-    ".set diamondminer areaPlugFluids on",
-    ".set diamondminer lookAtMining on",
-  ]);
-  j.commands.length = 0;
+  assert.deepEqual(j.options, [["diamondminer", "areaFillFloor", false], ["diamondminer", "areaPlugFluids", true], ["diamondminer", "lookAtMining", true]]);
+  j.options.length = 0;
 
   assert.equal(j.get("tunnel-dir").value, "follow");
   assert.equal(j.get("t3-dir").value, "follow");
@@ -152,14 +152,11 @@ test("job panels start with the chosen options and the Move panel walks via goTo
   j.get("t3-dig").dispatchEvent(new Event("change"));
   j.get("t3-mend").checked = false;
   j.get("t3-mend").dispatchEvent(new Event("change"));
-  assert.deepEqual(j.commands, [
-    ".set autotunnel walk_mode auto",
-    ".set autotunnel pace sprint",
-    ".set autotunnel slope up",
-    ".set autotunnel build_floor off",
-    ".set autotunnel dig_interior on",
-    ".set autotunnel mend_pick off",
+  assert.deepEqual(j.options.map(([m, k, v]) => [m, k, v]), [
+    ["autotunnel", "walk_mode", "auto"], ["autotunnel", "pace", "sprint"], ["autotunnel", "slope", "up"],
+    ["autotunnel", "build_floor", false], ["autotunnel", "dig_interior", true], ["autotunnel", "mend_pick", false],
   ]);
+  assert.deepEqual(j.commands, []);
 
   j.ctx.window.setTunnel3x3Target(300.9, "", -12.2);
   assert.deepEqual([j.get("t3-x").value, j.get("t3-y").value, j.get("t3-z").value], ["300", "", "-13"]);
@@ -191,6 +188,62 @@ test("running jobs mark their panel and Start buttons explain why they are disab
   assert.equal(j.get("jobs-note").hidden, true);
 });
 
+test("options are saved before joining; in game a running job hears about them too", () => {
+  const j = loadJobs();
+  const change = (id, prop, value) => { j.get(id)[prop] = value; j.get(id).dispatchEvent(new Event("change")); };
+  change("miner-unsafe", "checked", true);
+  change("area-mode", "value", "side");
+  change("place-mode", "value", "brush");
+  change("tunnel-food", "value", "900");
+  assert.deepEqual(j.options, [["diamondminer", "unsafe", true], ["diamondminer", "areaMode", "side"], ["autoplacer", "mode", "brush"], ["autotunnel", "food_reserve", "64"]]);
+  assert.equal(j.get("tunnel-food").value, "64", "out of range is corrected in the box");
+  assert.deepEqual(j.commands, []);
+
+  j.options.length = 0;
+  j.listeners.health[0]({ active_sessions: 1, upstream_state: "connected", running_jobs: ["area"] });
+  change("miner-unsafe", "checked", false);
+  change("area-mode", "value", "nearest");
+  change("place-mode", "value", "top");
+  change("miner-move", "value", "keys");
+  assert.deepEqual(j.commands, [".miner unsafe off", ".miner area mode nearest", ".place mode top"]);
+  assert.deepEqual(j.options, [["diamondminer", "move", "keys"]]);
+});
+
+test("macro edits survive leaving the panel, can be undone, and start from a working example", async () => {
+  const j = loadJobs();
+  const settle = () => new Promise((r) => setImmediate(r));
+  const editor = j.get("macros-editor"), type = (text) => { editor.value = text; editor.dispatchEvent(new Event("input")); };
+  j.ctx.window.showJob("macros");
+  await settle();
+  assert.equal(editor.value, j.macroFile.raw);
+  assert.equal(j.get("macro-revert").disabled, true);
+
+  type('{"macros": [ half');
+  j.ctx.window.showJob("miner");
+  j.ctx.window.showJob("macros");
+  await settle();
+  assert.equal(editor.value, '{"macros": [ half', "coming back does not throw the edit away");
+  assert.equal(j.get("macro-revert").disabled, false);
+  j.click("macro-example");
+  assert.match(j.get("macros-msg").textContent, /^Fix the text first: /);
+  assert.equal(editor.value, '{"macros": [ half');
+
+  j.click("macro-revert");
+  assert.equal(editor.value, j.macroFile.raw);
+  j.click("macro-example");
+  assert.equal(JSON.parse(editor.value).macros[0].name, "example");
+  j.click("save-btn");
+  await settle(); await settle();
+  assert.equal(JSON.parse(j.macroFile.raw).macros.length, 1);
+  assert.equal(j.get("macros-msg").textContent, "Saved.");
+  assert.equal(j.get("macro-revert").disabled, true);
+
+  j.macroFile.raw = '{"macros": [], "note": "changed elsewhere"}';
+  j.ctx.window.showJob("macros");
+  await settle();
+  assert.equal(editor.value, j.macroFile.raw, "with nothing unsaved the editor follows the file");
+});
+
 test("showJob shows one panel, remembers it, and opens the Jobs view when hidden", () => {
   const j = loadJobs({ visible: "home" });
   j.ctx.window.showJob("tunnel");
@@ -212,8 +265,8 @@ test("job logs only receive the messages that belong to them", () => {
     return logs[id];
   };
   for (const fn of j.listeners.feed) fn([
-    { text: "AutoTunnel: stopped (lava ahead)", time: "2026-12-16T00:00:00Z" },
-    { text: "AutoTunnel (3×3): reached target (10, 20) (15 blocks)", time: "2026-12-16T00:00:00Z" },
+    { text: "Tunnel: stopped (lava ahead)", time: "2026-12-16T00:00:00Z" },
+    { text: "Tunnel: reached target (10, 20) (15 blocks)", time: "2026-12-16T00:00:00Z" },
     { text: "Packet cut armed", time: "2026-12-16T00:00:01Z" },
   ]);
   assert.deepEqual(Object.keys(logs).sort(), ["cut", "tunnel"]);
@@ -258,4 +311,18 @@ test("areaBlocker allows a selected area, the brush, and an unknown state", () =
   assert.equal(ctx.areaBlocker("place", {}, "brush"), "");
   assert.equal(ctx.areaBlocker("place", {}, "bottom"), "Choose an area first.");
   assert.equal(ctx.areaBlocker("area", null), "", "before the first live update nothing is blocked");
+});
+
+test("the flight panel offers a place, free flight, landing and stopping, each a command the proxy knows", async () => {
+  const html = await readFile(new URL("./web/index.html", import.meta.url), "utf8");
+  const panel = html.slice(html.indexOf('id="job-elytra"'), html.indexOf('id="job-macros"'));
+  const buttons = [...panel.matchAll(/<button ([^>]*)>([^<]*)<\/button>/g)].map(([, attrs, text]) => ({
+    text, cmd: /data-cmd="([^"]*)"/.exec(attrs)?.[1], when: /when-(idle|running)/.exec(attrs)?.[1],
+  }));
+  const of = (cmd) => buttons.find((b) => b.cmd === cmd);
+  assert.deepEqual([of(".efly")?.when, of(".efly land")?.when, of(".efly stop")?.when], ["idle", "running", "running"]);
+  assert.equal(of(".efly up"), undefined, "taking off without a goal is gone");
+  const { ctx } = loadJobs();
+  const subs = runInContext('SUBCOMMANDS[".efly"].map((s) => s.sub)', ctx);
+  assert.deepEqual([...subs], ["land", "stop"]);
 });

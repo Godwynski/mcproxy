@@ -1,6 +1,8 @@
 package hack
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -210,83 +212,22 @@ func countRockets(ins []*packet.PlayerAuthInput) int {
 	return n
 }
 
-func TestElytraFiresARocketWhenSlowAndGivesTheHandBack(t *testing.T) {
+// groundRig stands the player on a stone floor at Y 64.
+func groundRig(t *testing.T) *elytraRig {
 	r := newElytraRig(t)
-	r.m.autoRocket.Value = true
-	r.input(mgl32.Vec3{0.5, 99, 0.5}, 0)
-	r.serverGlide(true)
-	ins := r.glide(3, mgl32.Vec3{0.2, -0.05, 0}, 0) // 4 blocks/s: slow
-	use, ok := rocketUse(ins[0])
-	if !ok {
-		ins = append(ins, r.glide(3, mgl32.Vec3{0.2, -0.05, 0}, 0)...)
-		for _, in := range ins {
-			if use, ok = rocketUse(in); ok {
-				break
-			}
+	r.feet = mgl32.Vec3{0.5, 64, 0.5}
+	base := r.w.BlockAt
+	r.w.BlockAt = func(x, y, z int32) (string, bool) {
+		if b, ok := r.blocks[[3]int32{x, y, z}]; ok {
+			return b, true
 		}
-	}
-	if !ok || use.HotBarSlot != 3 || use.HeldItem.Stack.NetworkID != idElRocket || use.ActionType != protocol.UseItemActionClickAir {
-		t.Fatalf("want a rocket used from slot 3, got %+v (used %v)", use, ok)
-	}
-	equips := sentTo[*packet.MobEquipment](r.ctx.toServer)
-	if len(equips) == 0 || equips[0].HotBarSlot != 3 {
-		t.Fatal("the server must hear about the rocket slot before the use")
-	}
-	r.glide(5, mgl32.Vec3{2, -0.05, 0}, 0)
-	equips = sentTo[*packet.MobEquipment](r.ctx.toServer)
-	if last := equips[len(equips)-1]; last.HotBarSlot != 0 || r.w.Self.HeldSlot != 0 {
-		t.Fatalf("should be back on the sword (slot 0), holding %d", r.w.Self.HeldSlot)
-	}
-	if r.w.Self.SlotBorrowed() {
-		t.Fatal("the hotbar slot is still marked borrowed")
-	}
-}
-
-func TestElytraSavesRocketsWhenFastDivingOrOff(t *testing.T) {
-	for name, set := range map[string]func(*elytraRig) (mgl32.Vec3, float32){
-		"fast":   func(r *elytraRig) (mgl32.Vec3, float32) { return mgl32.Vec3{2, -0.05, 0}, 0 },
-		"diving": func(r *elytraRig) (mgl32.Vec3, float32) { return mgl32.Vec3{0.2, -0.05, 0}, 40 },
-		"off": func(r *elytraRig) (mgl32.Vec3, float32) {
-			r.m.autoRocket.Value = false
-			return mgl32.Vec3{0.2, -0.05, 0}, 0
-		},
-	} {
-		r := newElytraRig(t)
-		r.m.autoRocket.Value = true
-		r.input(mgl32.Vec3{0.5, 99, 0.5}, 0)
-		r.serverGlide(true)
-		step, pitch := set(r)
-		if n := countRockets(r.glide(40, step, pitch)); n != 0 {
-			t.Errorf("%s: fired %d rockets", name, n)
+		if y == 63 {
+			return "minecraft:stone", true
 		}
+		return base(x, y, z)
 	}
-}
-
-func TestElytraRocketsComeFromTheInventoryWhenTheHotbarHasNone(t *testing.T) {
-	r := newElytraRig(t)
-	r.m.autoRocket.Value = true
-	openTestUserInventory(r.w)
-	r.w.Inventory[3] = protocol.ItemInstance{}
-	r.w.Inventory[20] = item(idElRocket, 16)
-	r.input(mgl32.Vec3{0.5, 99, 0.5}, 0)
-	r.serverGlide(true)
-	ins := r.glide(30, mgl32.Vec3{0.2, -0.05, 0}, 0)
-	if len(sentTo[*packet.ItemStackRequest](r.ctx.toServer)) != 1 {
-		t.Fatal("rockets should be moved to the hotbar once")
-	}
-	slot := findItem(r.w, "firework_rocket", 0, 9)
-	if slot < 0 {
-		t.Fatal("rockets not in the hotbar after the move")
-	}
-	for _, in := range ins {
-		if use, ok := rocketUse(in); ok {
-			if int(use.HotBarSlot) != slot {
-				t.Fatalf("fired from slot %d, rockets are in %d", use.HotBarSlot, slot)
-			}
-			return
-		}
-	}
-	t.Fatal("never fired once the rockets were in the hotbar")
+	r.input(r.feet, 0, packet.InputFlagVerticalCollision)
+	return r
 }
 
 // untouched fails when Elytra changed the look or the glide/jump flags of a player-flown input.
@@ -377,7 +318,7 @@ func TestElytraWarnsBeforeAHardLandingOnly(t *testing.T) {
 	r.input(mgl32.Vec3{0.5, 99, 0.5}, 5)
 	r.serverGlide(true)
 	r.glide(8, mgl32.Vec3{1.2, -0.1, 0}, 5)
-	if got := lastActionBar(r); strings.Contains(got, "⚠") {
+	if got := lastActionBar(r); strings.Contains(got, "Ground in") {
 		t.Fatalf("warned about a soft landing: %q", got)
 	}
 }
@@ -406,11 +347,11 @@ func TestElytraLeavesTheInputToVoidRescue(t *testing.T) {
 	NewManager(r.ctx, r.w, "", []Module{r.m, vr})
 	vr.setEnabled(true)
 	vr.state = voidRescueClimb
-	r.m.autoRocket.Value = true
 	r.m.autoOpen.Value = true
+	r.m.pilot = &elytraPilot{free: true, pup: newPuppet()}
 	ins := r.glide(10, mgl32.Vec3{0, -1, 0}, 10)
-	if countOpens(ins) != 0 || countRockets(ins) != 0 {
-		t.Fatal("Elytra acted while VoidRescue owned the flight")
+	if countOpens(ins) != 0 || countRockets(ins) != 0 || r.m.pilot != nil || !r.said("VoidRescue has the controls") {
+		t.Fatalf("Elytra acted while VoidRescue owned the flight: %v", r.ctx.said)
 	}
 }
 
@@ -426,9 +367,9 @@ func TestElytraShowsFlightInfoWhileGliding(t *testing.T) {
 	}
 	r.serverGlide(false)
 	r.input(r.feet, 0, packet.InputFlagVerticalCollision)
-	titles = sentTo[*packet.SetTitle](r.ctx.toClient)
-	if titles[len(titles)-1].ActionType != packet.TitleActionClear {
-		t.Fatal("the flight line must clear after the glide")
+	shown := len(titles)
+	if titles = sentTo[*packet.SetTitle](r.ctx.toClient); len(titles) != shown || r.w.ActionbarBusy(ActionbarHUD) {
+		t.Fatal("the flight line must end with the glide")
 	}
 }
 
@@ -446,9 +387,8 @@ func TestElytraSettingsAreGroupedInTheUI(t *testing.T) {
 	for _, c := range el.Controls {
 		groups[c.ID] = c.Group
 	}
-	for id, want := range map[string]string{"hud": "While you glide", "warn": "While you glide",
-		"open_on_fall": "Done for you", "auto_rocket": "Done for you",
-		"cruise_y": "Fly to (Jobs → Elytra flight)", "spare": "Elytra swap"} {
+	for id, want := range map[string]string{"hud": "While you fly yourself", "warn": "While you fly yourself",
+		"open_on_fall": "While you fly yourself", "fly_above": "Flying for you (Jobs → Elytra flight)", "spare": "Elytra swap"} {
 		if groups[id] != want {
 			t.Errorf("%s is under %q, want %q", id, groups[id], want)
 		}
@@ -457,5 +397,22 @@ func TestElytraSettingsAreGroupedInTheUI(t *testing.T) {
 		if c.Group != "" {
 			t.Errorf("a module without sections got group %q", c.Group)
 		}
+	}
+}
+
+// hacks.json from before the pilot still holds settings that are gone; the others must keep their values.
+func TestElytraKeepsSavedSettingsOfOlderVersions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hacks.json")
+	old := `{"modules": {"elytra": {"enabled": false, "settings": {"auto_rocket": "false", "cruise_y": "160", "fall_blocks": "6",
+		"keep_hand": "true", "max_rockets": "64", "min_speed": "20", "open_on_fall": "true", "swap_chest": "true"}}}}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := NewElytra()
+	m := NewManager(&fakeCtx{}, &World{}, path, []Module{e})
+	m.Start()
+	defer m.Stop()
+	if !e.autoOpen.Value || e.openAfter.Value != 6 || !e.swapChest.Value || e.flyAbove.Value != 100 {
+		t.Fatalf("open_on_fall %v, fall_blocks %v, swap_chest %v, fly_above %v", e.autoOpen.Value, e.openAfter.Value, e.swapChest.Value, e.flyAbove.Value)
 	}
 }

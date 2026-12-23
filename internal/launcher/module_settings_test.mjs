@@ -22,7 +22,7 @@ const modules = () => [
   { id: "hack_killaura", hack_id: "killaura", name: "KillAura", category: "Hacks · Combat", state: "Off", available: true, description: "Attacks nearby mobs.", command: ".t killaura",
     controls: [{ id: "range", name: "Range", type: "float", min: 1, max: 6, step: 0.1, value: "6" }, { id: "players", name: "Players", type: "bool", value: "false" }] },
   { id: "hack_breadcrumbs", hack_id: "breadcrumbs", name: "Breadcrumbs", category: "Hacks · Render", state: "Off", available: true, description: "Draws a trail.", controls: [] },
-  { id: "hack_diamondminer", hack_id: "diamondminer", name: "DiamondMiner", category: "Hacks · World", state: "Off", available: true, description: "Mines diamonds.", controls: [{ id: "x", name: "X", type: "bool", value: "true" }] },
+  { id: "hack_diamondminer", hack_id: "diamondminer", name: "Diamond Miner", category: "Hacks · World", state: "Off", available: true, description: "Mines diamonds.", controls: [{ id: "x", name: "X", type: "bool", value: "true" }] },
   { id: "coordinates", name: "Coordinates", category: "Render", state: "Off", available: true, description: "Shows your coordinates.", command: ".coords", controls: [] },
 ];
 
@@ -54,7 +54,7 @@ function load({ inGame = true, refuse = "", initialPresets = [] } = {}) {
     },
   });
   for (const code of [coreSrc, partsSrc, modsSrc]) runInContext(code, ctx);
-  const poll = (items = modules()) => { ctx.hacksCache = items.filter((m) => m.hack_id); for (const fn of listeners) fn({ in_game: inGame, defaults: { killaura: { range: "3.6", players: "false" } }, items }); };
+  const poll = (items = modules()) => { ctx.modulesCache = { items }; ctx.hacksCache = items.filter((m) => m.hack_id); for (const fn of listeners) fn({ in_game: inGame, defaults: { killaura: { range: "3.6", players: "false" } }, items }); };
   poll();
   const tiles = () => get("panel").children.filter((n) => n.dataset.id);
   const tile = (id) => tiles().find((n) => n.dataset.id === id);
@@ -119,14 +119,63 @@ test("the tray switches the module, and says why when it can't", async () => {
 
   p.gear("coordinates").click();
   go.click();
-  assert.deepEqual(p.commands, [".coords"]); // a toggle command
+  await settle();
+  assert.deepEqual(p.posts.at(-1), ["/api/hack/toggle", { id: "coordinates", on: true }], "a world tool is switched like any module");
 
+  // Before joining, world tools switch too; what needs a player says so.
   const away = load({ inGame: false });
   away.gear("coordinates").click();
-  assert.equal(away.get("mod-sheet-go").disabled, true);
-  assert.equal(away.get("mod-sheet-go").title, "Join a game to change Coordinates.");
+  assert.equal(away.get("mod-sheet-go").disabled, false);
   away.get("mod-sheet-go").click();
-  assert.deepEqual(away.commands, []);
+  await settle();
+  assert.deepEqual(away.posts, [["/api/hack/toggle", { id: "coordinates", on: true }]]);
+  away.poll([...modules(), { id: "hack_fly", hack_id: "fly", name: "Fly", category: "Hacks · Movement", state: "Off", available: true, transient: true, controls: [] }]);
+  away.gear("hack_fly").click();
+  assert.equal(away.get("mod-sheet-go").disabled, true);
+  assert.equal(away.get("mod-sheet-go").title, "Fly needs an active game.");
+});
+
+test("a refused switch goes back to exactly what it was, and a world without a target says why", async () => {
+  const xray = (extra) => ({ id: "xray", name: "X-ray", category: "Render", state: "On (Nether)", available: true, command: ".xray", controls: [{ id: "preset", name: "Preset", type: "enum", value: "nether", options: ["all", "nether"] }, { id: "search", name: "Search Block", type: "text", value: "" }], ...extra });
+  const p = load({ refuse: "Pick a world first." });
+  const items = [...modules(), xray()];
+  p.poll(items);
+  p.gear("xray").click();
+  p.get("mod-sheet-go").click();
+  assert.equal(items.at(-1).state, "Off (Nether)", "shown at once, keeping what it would frame");
+  await settle();
+  assert.equal(items.at(-1).state, "On (Nether)");
+  p.poll(items);
+  assert.match(p.tile("xray").textContent, /Pick a world first\./);
+
+  const none = load({ inGame: false });
+  none.poll([...modules(), xray({ state: "Off (All ores)", available: false, reason: "Select a Realm or server target first." })]);
+  none.gear("xray").click();
+  assert.equal(none.get("mod-sheet-go").disabled, true);
+  assert.equal(none.get("mod-sheet-go").title, "Select a Realm or server target first.");
+
+  const away = load({ inGame: false });
+  away.poll([...modules(), xray()]);
+  away.gear("xray").click();
+  const box = (cls) => away.get("mod-sheet-body").querySelector(cls);
+  assert.deepEqual([box(".sel").disabled, box(".txt").disabled], [false, true], "the preset can change before joining; a block search needs the game");
+  const rows = away.get("mod-sheet-body").all().filter((n) => n.classList.contains("setting"));
+  assert.deepEqual(rows.map((r) => r.title), ["", "Join a game to search for a block."]);
+  assert.deepEqual(box(".sel").children.map((o) => [o.value, o.textContent]), [["all", "All"], ["nether", "Nether"]]);
+});
+
+test("loading a preset can be undone, world tools included, and names what would not start", async () => {
+  const p = load({ initialPresets: [{ name: "night", enabled: ["breadcrumbs"], world: { coordinates: true } }] });
+  const toasts = [];
+  p.ctx.toast = (msg, opts) => toasts.push([msg, opts]);
+  p.ctx.window.refreshModules = async () => p.poll(modules().map((m) => (["hack_breadcrumbs", "coordinates"].includes(m.id) ? { ...m, state: "On" } : m)));
+  const real = p.ctx.request;
+  p.ctx.request = async (url, body) => ({ ...(await real(url, body)), warnings: ["KillAura: no target"] });
+  await p.ctx.window.loadPreset("night");
+  assert.equal(toasts[0][0], "Loaded night (2 changes). KillAura: no target");
+  p.posts.length = 0;
+  await toasts[0][1].action.run();
+  assert.deepEqual(p.posts, [["/api/hack/toggle", { id: "breadcrumbs", on: false }], ["/api/hack/toggle", { id: "coordinates", on: false }]]);
 });
 
 test("the tray shows the description, a plain risk note, the settings and only the actions that apply", () => {
@@ -245,6 +294,19 @@ test("focusModule opens a module by hack id, and an unknown one opens nothing", 
   const q = load();
   q.ctx.window.focusModule("gone");
   assert.equal(q.sheet.hidden, true);
+});
+
+test("the same setting shown in two jobs keeps its own label in each", () => {
+  const p = load();
+  const [miner, area] = [p.get("job-miner-settings"), p.get("job-area-settings")];
+  for (const box of [miner, area]) p.ctx.window.renderModuleSettings("killaura", box);
+  const ids = [miner, area].flatMap((box) => box.children.map((row) => {
+    const control = row.querySelector(".s-ctl").children.find((n) => n.id);
+    assert.equal(row.querySelector(".s-name").htmlFor, control.id, "a label belongs to the control next to it");
+    return control.id;
+  }));
+  assert.equal(ids.length, 4);
+  assert.equal(new Set(ids).size, 4, "and to no other one");
 });
 
 test("two-step preset delete disarms before deleting and removes the chip on re-render", async () => {

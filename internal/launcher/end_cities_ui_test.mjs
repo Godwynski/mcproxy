@@ -122,6 +122,8 @@ test("Unconfigured worlds, failed scans, and late responses cannot display stale
   await layer.update({ target_id: "realm:9", player }, player);
   assert.equal(f.requests.length, 0);
   assert.match(f.get("end-cities-status").textContent, /Set a Chunkbase link/);
+  await layer.update({ target_id: "realm:9", seed: "42", player }, player);
+  assert.equal(new URL(f.requests.pop(), "http://localhost").searchParams.get("seed"), "42", "the server's own seed is enough");
   f.setLoad(async () => { throw new Error("offline"); });
   await layer.update({ target_id: "realm:7", player }, player);
   assert.match(f.get("end-cities-status").textContent, /offline/);

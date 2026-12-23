@@ -13,6 +13,8 @@ var itemMaxDurabilityTable = map[string]int{
 	"wooden_sword": 60, "wooden_pickaxe": 60, "wooden_axe": 60, "wooden_shovel": 60, "wooden_hoe": 60,
 	// Stone tools
 	"stone_sword": 132, "stone_pickaxe": 132, "stone_axe": 132, "stone_shovel": 132, "stone_hoe": 132,
+	// Copper tools
+	"copper_sword": 190, "copper_pickaxe": 190, "copper_axe": 190, "copper_shovel": 190, "copper_hoe": 190,
 	// Iron tools
 	"iron_sword": 251, "iron_pickaxe": 251, "iron_axe": 251, "iron_shovel": 251, "iron_hoe": 251,
 	// Golden tools
@@ -22,8 +24,13 @@ var itemMaxDurabilityTable = map[string]int{
 	// Netherite tools
 	"netherite_sword": 2032, "netherite_pickaxe": 2032, "netherite_axe": 2032, "netherite_shovel": 2032, "netherite_hoe": 2032,
 
+	// Spears
+	"wooden_spear": 60, "stone_spear": 130, "copper_spear": 190, "iron_spear": 250, "golden_spear": 30,
+	"diamond_spear": 1560, "netherite_spear": 2030,
+
 	// Armour
 	"leather_helmet": 55, "leather_chestplate": 80, "leather_leggings": 75, "leather_boots": 65,
+	"copper_helmet": 121, "copper_chestplate": 176, "copper_leggings": 165, "copper_boots": 143,
 	"golden_helmet": 77, "golden_chestplate": 112, "golden_leggings": 105, "golden_boots": 91,
 	"chainmail_helmet": 165, "chainmail_chestplate": 240, "chainmail_leggings": 225, "chainmail_boots": 195,
 	"iron_helmet": 165, "iron_chestplate": 240, "iron_leggings": 225, "iron_boots": 195,
@@ -32,6 +39,7 @@ var itemMaxDurabilityTable = map[string]int{
 	"turtle_helmet": 275,
 
 	// Special gear
+	"fishing_rod": 384, "shears": 238, "flint_and_steel": 64, "brush": 64, "carrot_on_a_stick": 25,
 	"elytra":   432,
 	"shield":   336,
 	"trident":  250,

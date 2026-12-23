@@ -130,7 +130,7 @@ function createPlaces({ map, request }) {
     closeSpot({ quiet: true });
     map.closeCity({ quiet: true });
     openKey = "";
-    const summary = (c.items || []).map((it) => `${itemLabel(it.name)} ×${it.count}`).join(", ") || `Chest: ${query}`;
+    const summary = chestItems(c.items) || `Chest: ${query}`;
     openChest = {
       kind: "chest",
       key: "chest",
@@ -239,7 +239,7 @@ function createPlaces({ map, request }) {
     byId("spot-h").textContent = pick ? "This spot" : "New waypoint";
     byId("wp-use-corner").classList.toggle("primary", Boolean(pick) && pick !== "go" && pick !== "fly");
   }
-  const groundAt = (dimension) => (here(dimension) ? Math.floor(player().y) : 64); // the height you stand at, or sea level
+  const groundAt = (dimension) => (here(dimension) ? standY(player().y) : 64); // the height you stand at, or sea level
   function openSpot({ x, y, z, dimension }, name = "") {
     if (!meta()?.target_id) { toast("Wait for the map to load before adding a waypoint.", { error: true }); return; }
     closePlace({ quiet: true });
@@ -323,7 +323,7 @@ function createPlaces({ map, request }) {
     toast("Set. Start it from " + jobById(job).label + " in Jobs.", { action: { label: "Open", run: () => window.showJob?.(job) } });
   });
   window.addEventListener("launcher:pick", (e) => { pick = e.detail; });
-  byId("wp-add").addEventListener("click", () => openSpot({ ...(here(map.dim()) ? player() : { ...map.center(), y: 64 }), dimension: map.dim() }));
+  byId("wp-add").addEventListener("click", () => openSpot({ ...(here(map.dim()) ? { ...player(), y: standY(player().y) } : { ...map.center(), y: 64 }), dimension: map.dim() }));
 
   byId("view-map").addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || e.defaultPrevented || !(spot || openKey || map.cityOpen())) return;
@@ -366,11 +366,11 @@ function createPlaces({ map, request }) {
       const data = await request("/api/chests?q=" + encodeURIComponent(q));
       const found = data.containers || [];
       const n = found.length;
-      chestStatus.textContent = n ? `${data.total_count} match${data.total_count === 1 ? "" : "es"} in ${n} container${n === 1 ? "" : "s"}.` : `No indexed chests contain “${q}”.`;
+      chestStatus.textContent = n ? `${data.total_count} match${data.total_count === 1 ? "" : "es"} in ${n} container${n === 1 ? "" : "s"}.` : `No “${q}” in the chests you have opened.`;
       const away = (c) => (here(c.dimension) ? Math.hypot(c.x - player().x, c.z - player().z) : 1e9);
       chestList.replaceChildren(...found.slice().sort((a, b) => away(a) - away(b)).slice(0, 30).map((c) => {
         const row = placeRow("chest", () => openChestPlace(c, q));
-        row.name.textContent = (c.items || []).map((it) => `${itemLabel(it.name)} ×${it.count}`).join(", ") || `×${c.count}`;
+        row.name.textContent = chestItems(c.items) || `×${c.count}`;
         row.far.textContent = here(c.dimension) ? bearingTo(player(), c.x, c.z) : dimensionBadge(c.dimension).label;
         row.where.textContent = xyz(c);
         row.main.title = row.name.textContent;

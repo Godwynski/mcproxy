@@ -179,11 +179,11 @@ func (m *AutoWalk) OnEnable(ctx Ctx, w *World) error {
 	m.seqMu.Unlock()
 	if !m.useWalker() {
 		m.holdActive = false
-		return ctx.Say("AutoWalk on (packet mode: the server may pull you back). Press S to stop.")
+		return ctx.Say("AutoWalk: packet mode, the server may pull you back. Press S to stop.")
 	}
 	m.holdActive = true
 	m.hold(ctx, m.walkRequest(true, w), gen)
-	return ctx.Say("AutoWalk on. Press S or tap forward to stop.")
+	return ctx.Say("AutoWalk: press S or tap forward to stop.")
 }
 
 func (m *AutoWalk) OnDisable(ctx Ctx, w *World) error {

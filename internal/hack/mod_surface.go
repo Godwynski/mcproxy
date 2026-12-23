@@ -135,7 +135,7 @@ func (m *Surface) resetRun(w *World) error {
 		return fmt.Errorf("stop %s before starting Surface", c)
 	}
 	if w != nil && w.Self.Dead {
-		return fmt.Errorf("cannot start while dead")
+		return fmt.Errorf("you are dead")
 	}
 	if w != nil {
 		if _, ok := m.pickSlot(w); !ok {
@@ -254,7 +254,7 @@ func (m *Surface) HandleCommand(ctx Ctx, w *World, _ string, args []string) erro
 		if err := m.OnEnable(ctx, w); err != nil {
 			m.setEnabled(false)
 			m.hasOverride = false
-			return ctx.Say("Surface: " + err.Error())
+			return ctx.Say("Surface: not started, " + err.Error())
 		}
 	}
 	if ty, ok := m.effectiveTargetY(); ok {
@@ -268,22 +268,14 @@ func (m *Surface) HandleCommand(ctx Ctx, w *World, _ string, args []string) erro
 }
 
 func (m *Surface) statusLine(w *World) string {
-	state := "stopped"
-	if m.Enabled() && m.active {
-		state = "ascending"
-		if m.hasRouteStep() {
-			state = "sidestepping"
-		}
+	if !m.Enabled() || !m.active || w == nil {
+		return "Surface is off."
 	}
-	y := int32(0)
-	if w != nil {
-		y = selfFeetPos(w).Y
-	}
-	target := "sky"
+	target := "open sky"
 	if ty, ok := m.effectiveTargetY(); ok {
-		target = fmt.Sprintf("Y=%d", ty)
+		target = fmt.Sprintf("Y %d", ty)
 	}
-	return fmt.Sprintf("Surface [%s] y=%d target=%s placed=%d broken=%d", state, y, target, m.blocksPlaced, m.blocksBroken)
+	return fmt.Sprintf("Digging up from Y %d to %s · %d dug, %d placed", selfFeetPos(w).Y, target, m.blocksBroken, m.blocksPlaced)
 }
 
 func (m *Surface) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
@@ -435,7 +427,7 @@ func (m *Surface) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Pa
 }
 
 func (m *Surface) stepInput(ctx Ctx, w *World, p *packet.PlayerAuthInput) {
-	feet := minerInputFeet(p)
+	feet := minerInputFeet(w, p)
 	if msg, done := m.reached(w, feet); done {
 		m.halt(ctx, w, msg)
 		return
@@ -444,7 +436,6 @@ func (m *Surface) stepInput(ctx Ctx, w *World, p *packet.PlayerAuthInput) {
 	// Continue active block break if one is in progress.
 	if m.breaker.active {
 		pos := m.breaker.pos
-		mpos := miner.Pos{X: pos.X(), Y: pos.Y(), Z: pos.Z()}
 		name, ok := w.Block(pos.X(), pos.Y(), pos.Z())
 		cls := miner.Classify(name)
 		invalid := !ok || cls == miner.Air || cls == miner.Passable ||
@@ -459,8 +450,10 @@ func (m *Surface) stepInput(ctx Ctx, w *World, p *packet.PlayerAuthInput) {
 		} else if cls != miner.Air && cls != miner.Passable {
 			m.route = nil
 			m.stepIdx = 0
+		} else if ok { // the server finished it a tick before us
+			m.lastProgressTick = m.tickCount
+			m.blocksBroken++
 		}
-		_ = mpos
 		return
 	}
 
@@ -707,7 +700,7 @@ func (m *Surface) reached(w *World, feet miner.Pos) (string, bool) {
 		return "", false
 	}
 	if surfaceOpenSkyAbove(w, feet) {
-		return fmt.Sprintf("reached the surface at (%d, %d, %d) (+%d blocks)", feet.X, feet.Y, feet.Z, m.blocksPlaced), true
+		return fmt.Sprintf("reached the surface at %d %d %d (+%d blocks)", feet.X, feet.Y, feet.Z, m.blocksPlaced), true
 	}
 	return "", false
 }
@@ -720,7 +713,9 @@ func (m *Surface) trySidestep(ctx Ctx, w *World, feet miner.Pos, hazard string) 
 	opts.MinY, opts.MaxY = feet.Y, feet.Y
 	opts.AllowStepUp = false
 	opts.MaxExpansions = 2000
-	g := miner.NewCachedGrid(minerBlockLookup(w), nil)
+	look := minerBlockLookup(w)
+	opts.Blocked, opts.Steep = noFooting(w), tooSteep(w)
+	g := miner.NewCachedGrid(look, nil)
 
 	dirs := [4]miner.Pos{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}}
 	for _, dist := range []int32{2, 3, 1} {
@@ -738,7 +733,7 @@ func (m *Surface) trySidestep(ctx Ctx, w *World, feet miner.Pos, hazard string) 
 				m.stepIdx = 0
 				m.lastProgressTick = m.tickCount
 				if ctx != nil {
-					_ = ctx.Say(fmt.Sprintf("Surface: %s — sidestepping to (%d, %d, %d).", hazard, goal.X, goal.Y, goal.Z))
+					_ = ctx.Say(fmt.Sprintf("Surface: %s — sidestepping to %d %d %d.", hazard, goal.X, goal.Y, goal.Z))
 				}
 				return true
 			}

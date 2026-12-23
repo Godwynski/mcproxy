@@ -96,11 +96,11 @@ func TestModsMenuCategoryNavigationXrayAndUpstreamForms(t *testing.T) {
 
 	// Open root categorized menu -> navigate into Visibility -> toggle X-ray ON.
 	chat(t, client, ".mods")
-	rootForm, rootData := readModForm(t, client, "World Mods")
+	rootForm, rootData := readModForm(t, client, "mcproxy")
 	replyButton(t, client, rootForm.FormID, buttonIndex(t, rootData, "Render & X-ray"))
 
-	visForm, visData := readModForm(t, client, "World Mods · Visibility")
-	replyButton(t, client, visForm.FormID, buttonIndex(t, visData, "X-ray · Off"))
+	visForm, visData := readModForm(t, client, "Render & X-ray")
+	replyButton(t, client, visForm.FormID, buttonIndex(t, visData, "X-ray: Off"))
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "ON") {
 		t.Fatalf("X-ray confirmation = %q", msg)
 	}
@@ -111,14 +111,14 @@ func TestModsMenuCategoryNavigationXrayAndUpstreamForms(t *testing.T) {
 
 	// Stale form response from rootForm must not act or go upstream.
 	chat(t, client, ".mods")
-	secondRoot, secondRootData := readModForm(t, client, "World Mods")
+	secondRoot, secondRootData := readModForm(t, client, "mcproxy")
 	if !strings.Contains(secondRootData.Content, "X-ray") {
 		t.Fatalf("root summary should list active X-ray, got %q", secondRootData.Content)
 	}
 	replyButton(t, client, rootForm.FormID, 0) // stale!
 	replyButton(t, client, secondRoot.FormID, buttonIndex(t, secondRootData, "Render & X-ray"))
-	visForm2, visData2 := readModForm(t, client, "World Mods · Visibility")
-	replyButton(t, client, visForm2.FormID, buttonIndex(t, visData2, "X-ray · On"))
+	visForm2, visData2 := readModForm(t, client, "Render & X-ray")
+	replyButton(t, client, visForm2.FormID, buttonIndex(t, visData2, "X-ray: On"))
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "OFF") {
 		t.Fatalf("X-ray confirmation = %q", msg)
 	}
@@ -153,9 +153,9 @@ func TestModsMenuCoordinatesAndUnsupportedXray(t *testing.T) {
 
 	// Visibility menu must mark X-ray unavailable on non-hashed server.
 	chat(t, client, ".mods")
-	root, rootData := readModForm(t, client, "World Mods")
+	root, rootData := readModForm(t, client, "mcproxy")
 	replyButton(t, client, root.FormID, buttonIndex(t, rootData, "Render & X-ray"))
-	vis, visData := readModForm(t, client, "World Mods · Visibility")
+	vis, visData := readModForm(t, client, "Render & X-ray")
 	if !strings.Contains(visData.Content, "unavailable") {
 		t.Fatalf("expected X-ray unavailable note, got %q", visData.Content)
 	}
@@ -166,10 +166,10 @@ func TestModsMenuCoordinatesAndUnsupportedXray(t *testing.T) {
 	}
 	// Back to root -> Navigation & HUD -> Coordinates toggle.
 	replyButton(t, client, vis.FormID, buttonIndex(t, visData, "Back"))
-	root2, rootData2 := readModForm(t, client, "World Mods")
+	root2, rootData2 := readModForm(t, client, "mcproxy")
 	replyButton(t, client, root2.FormID, buttonIndex(t, rootData2, "Navigation"))
-	navForm, navData := readModForm(t, client, "World Mods · Navigation")
-	replyButton(t, client, navForm.FormID, buttonIndex(t, navData, "Coordinates · World default (On)"))
+	navForm, navData := readModForm(t, client, "Navigation & HUD")
+	replyButton(t, client, navForm.FormID, buttonIndex(t, navData, "Coordinates: World default (On)"))
 
 	rule := next[*packet.GameRulesChanged](t, client).GameRules[0]
 	if rule.Name != "showcoordinates" || rule.Value != false {
@@ -185,10 +185,10 @@ func TestModsMenuCoordinatesAndUnsupportedXray(t *testing.T) {
 	}
 
 	chat(t, client, ".mods")
-	root3, rootData3 := readModForm(t, client, "World Mods")
+	root3, rootData3 := readModForm(t, client, "mcproxy")
 	replyButton(t, client, root3.FormID, buttonIndex(t, rootData3, "Navigation"))
-	navForm2, navData2 := readModForm(t, client, "World Mods · Navigation")
-	replyButton(t, client, navForm2.FormID, buttonIndex(t, navData2, "Coordinates · Use world default"))
+	navForm2, navData2 := readModForm(t, client, "Navigation & HUD")
+	replyButton(t, client, navForm2.FormID, buttonIndex(t, navData2, "Coordinates: use world default"))
 	if value := next[*packet.GameRulesChanged](t, client).GameRules[0].Value; value != true {
 		t.Fatalf("world coordinate setting restored to %v", value)
 	}
@@ -209,10 +209,10 @@ func TestPanicRestoresOverridesWhilePreservingPendingUpstreamForm(t *testing.T) 
 	next[*packet.Text](t, client)
 
 	chat(t, client, ".mods")
-	root, rootData := readModForm(t, client, "World Mods")
+	root, rootData := readModForm(t, client, "mcproxy")
 	replyButton(t, client, root.FormID, buttonIndex(t, rootData, "Render & X-ray"))
-	vis, visData := readModForm(t, client, "World Mods · Visibility")
-	replyButton(t, client, vis.FormID, buttonIndex(t, visData, "Local Daylight · Off"))
+	vis, visData := readModForm(t, client, "Render & X-ray")
+	replyButton(t, client, vis.FormID, buttonIndex(t, visData, "Daylight: Off"))
 	if st := next[*packet.SetTime](t, client); st.Time != 6000 {
 		t.Fatalf("expected noon time 6000, got %d", st.Time)
 	}
@@ -270,9 +270,8 @@ func TestProfileSeparationAndWaypointScoping(t *testing.T) {
 		t.Fatalf("wp add = %q", msg)
 	}
 
-	chat(t, c1, ".profile save")
-	if msg := next[*packet.Text](t, c1).Message; !strings.Contains(msg, "realm:101") {
-		t.Fatalf("save profile msg = %q", msg)
+	if got := profiles.Get("realm:101").XrayPreset; got != "nether" {
+		t.Fatalf("realm:101 preset was not saved by itself: %q", got)
 	}
 
 	// Session 2 on realm:202 must NOT inherit realm:101's preset or waypoints!
@@ -360,20 +359,20 @@ func TestUnauthenticatedAndUnidentifiedTargetsDisablePrivateModules(t *testing.T
 func TestModsMenuRejectsInvalidAndRetriesBusy(t *testing.T) {
 	client, _ := join(t, minecraft.GameData{UseBlockNetworkIDHashes: true})
 	chat(t, client, ".mods")
-	form, _ := readModForm(t, client, "World Mods")
+	form, _ := readModForm(t, client, "mcproxy")
 	if err := client.WritePacket(&packet.ModalFormResponse{
 		FormID: form.FormID, CancelReason: protocol.Option(uint8(packet.ModalFormCancelReasonUserBusy)),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	retry, _ := readModForm(t, client, "World Mods")
+	retry, _ := readModForm(t, client, "mcproxy")
 	if retry.FormID == form.FormID {
 		t.Fatal("retry reused a consumed form ID")
 	}
 	for _, invalid := range []string{"null", "-1", "99", "[0]", "garbage"} {
 		replyToForm(t, client, retry.FormID, invalid)
 		chat(t, client, ".mods")
-		retry, _ = readModForm(t, client, "World Mods")
+		retry, _ = readModForm(t, client, "mcproxy")
 	}
 }
 
@@ -396,11 +395,12 @@ func TestModsXrayModeToggleAndManualNightVisionPrecedence(t *testing.T) {
 	chat(t, client, ".xray on")
 	next[*packet.Text](t, client)
 
-	// Save profile while X-ray is active: outline X-ray never turns Night Vision on, so it must not save as on.
-	chat(t, client, ".profile save")
-	next[*packet.Text](t, client)
-
+	// Outline X-ray never turns Night Vision on, so it must not save as on.
+	settle(t, client)
 	saved := profiles.Get("realm:777")
+	if !saved.Xray || saved.XrayStyleOrDefault() != xray.StyleOutline {
+		t.Fatalf("X-ray was not saved by itself: %+v", saved)
+	}
 	if saved.NightVision {
 		t.Fatal("X-ray must not persist as manual NightVision=true")
 	}
@@ -417,20 +417,13 @@ func TestModsXrayModeToggleAndManualNightVisionPrecedence(t *testing.T) {
 
 	// Open Render & X-ray menu and confirm removed Night Vision (Exp) and X-ray Style buttons are gone.
 	chat(t, client, ".mods")
-	r4, r4d := readModForm(t, client, "World Mods")
+	r4, r4d := readModForm(t, client, "mcproxy")
 	replyButton(t, client, r4.FormID, buttonIndex(t, r4d, "Render & X-ray"))
-	_, v4d := readModForm(t, client, "World Mods · Visibility")
+	_, v4d := readModForm(t, client, "Render & X-ray")
 	for _, b := range v4d.Buttons {
 		if strings.Contains(b.Text, "X-ray Style") || strings.Contains(b.Text, "Night Vision") {
 			t.Fatalf("removed button should not appear, got %+v", v4d.Buttons)
 		}
-	}
-
-	// Save profile and verify XrayStyle persisted as "outline".
-	chat(t, client, ".profile save")
-	next[*packet.Text](t, client)
-	if got := profiles.Get("realm:777").XrayStyleOrDefault(); got != xray.StyleOutline {
-		t.Fatalf("saved XrayStyle = %q, want %q", got, xray.StyleOutline)
 	}
 }
 
@@ -447,11 +440,11 @@ func TestWorldToolDirectCommandsAndCatalog(t *testing.T) {
 	client, _, p := joinWithStores(t, minecraft.GameData{UseBlockNetworkIDHashes: true}, "realm:778", true, login.IdentityData{DisplayName: "Steve"}, profiles, waypoints)
 
 	chat(t, client, ".daylight on")
-	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Local Daylight On") {
+	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Local Daylight §aON") {
 		t.Fatalf("daylight reply = %q", msg)
 	}
 	chat(t, client, ".weather on")
-	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Clear Weather On") {
+	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Clear Weather §aON") {
 		t.Fatalf("weather reply = %q", msg)
 	}
 	chat(t, client, ".nightvision on")
@@ -462,9 +455,9 @@ func TestWorldToolDirectCommandsAndCatalog(t *testing.T) {
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Coordinates") {
 		t.Fatalf("coords reply = %q", msg)
 	}
-	chat(t, client, ".profile save")
-	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Saved preferences") {
-		t.Fatalf("profile save reply = %q", msg)
+	chat(t, client, ".nightvision on")
+	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "already §aON") {
+		t.Fatalf("second nightvision on = %q", msg)
 	}
 	if !profiles.Get("realm:778").Daylight || !profiles.Get("realm:778").ClearWeather {
 		t.Fatalf("expected saved profile to record daylight & clear weather: %+v", profiles.Get("realm:778"))

@@ -3,7 +3,7 @@ type: object
 cluster: world-view
 universe: live
 status: verified
-verified_date: 2026-12-18
+verified_date: 2026-12-22
 entity: internal/nav/waypoints.go
 description: Player pose/death tracker, per-target WaypointStore, entity index, HUD guidance, and 3D beacons
 ---
@@ -18,13 +18,14 @@ description: Player pose/death tracker, per-target WaypointStore, entity index, 
 
 ## Shape
 
-- `nav.Tracker`: observes client/server packets for pose, dimension, and `LastDeath` (persisted automatically on death in `internal/proxy/session.go:232-247`).
-- `nav.WaypointStore`: per-target bookmarks (`MaxWaypointsPerTarget = 64`, `MaxWaypointNameLength = 40`) + `WaypointGuidance` (distance, bearing, cardinal, relative arrow, Overworld/Nether `8x` conversion).
+- `nav.Tracker`: observes client/server packets for pose, dimension, and `LastDeath` (persisted automatically on death in `internal/proxy/session.go:245-260`).
+- `nav.WaypointStore`: per-target bookmarks (`MaxWaypointsPerTarget = 64`, `MaxWaypointNameLength = 40`) + `WaypointGuidance` (distance, bearing, cardinal, relative direction in words, Overworld/Nether `8x` conversion).
+- `.goto <waypoint>` walks to a saved waypoint in this dimension (`gotoWaypoint` in `internal/proxy/session.go`).
 - `nav.EntityIndex`: bounded entity index (`NewEntityIndex(maxEntries)`).
-- `proxy.beaconTracker`: renders in-world name labels (text shapes) for waypoints and last death, only for the dimension the player is in.
+- `proxy.beaconTracker`: renders in-world name labels (text shapes) for waypoints and last death, only for the dimension the player is in. The label grows with distance, so it stays readable at 64 blocks (further ones are drawn 64 blocks away).
 - `.wp list [all]` and the in-game waypoint form show the current dimension (`waypointsHereLocked`); the launcher Map filters the same way (`placesIn` in `core.js`).
 
-Citations: `internal/nav/state.go:55-70`, `internal/nav/waypoints.go:22-60`, `internal/nav/entities.go:108-118`, `internal/proxy/beacons.go:55-60`, `internal/proxy/session.go:232-247`.
+Citations: `internal/nav/state.go:55-70`, `internal/nav/waypoints.go:22-60`, `internal/nav/entities.go:108-118`, `internal/proxy/beacons.go:58-63`, `internal/proxy/session.go:245-260`.
 
 ## Connected to
 

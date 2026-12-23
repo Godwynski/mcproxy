@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"strings"
 
 	"mcproxy/internal/miner"
 
@@ -28,26 +29,29 @@ const (
 	puppetSlip            = 0.6
 	puppetGroundFric      = puppetSlip * 0.91 // 0.546
 	puppetAirFric         = 0.91
-	puppetAirAccel        = 0.02
-	puppetSprintAirAccel  = 0.026
+	puppetInputScale      = 0.98 // the server takes 98% of the move vector (BDS 1.26.70)
+	puppetAirAccel        = 0.02 * puppetInputScale
+	puppetSprintAirAccel  = 0.026 * puppetInputScale
 	puppetSprintJumpBoost = 0.2
 	puppetWalkSpeed       = 0.1 // minecraft:movement attribute
 	puppetSprintMult      = 1.3
 	puppetMinVel          = 0.003
-	puppetArriveDist      = 0.04 // centred on a cell when this close
-	puppetHistory         = 96   // ticks of commands kept to replay after a server correction
-	puppetCorrWindow      = 80   // ticks
-	puppetCorrLimit       = 4    // distinct correction incidents inside the window before giving up
-	puppetKnockGrace      = 15   // ticks after knockback whose corrections don't count as failures
-	puppetSyncEpsilon     = 0.02 // don't re-sync the client when it is already this close
-	puppetCamTurnDeg      = 15   // max camera turn per tick when camFollow is on (smooth, not a snap)
-	puppetCamEpsilon      = 1    // degrees: camera this close to the client's view needs no update
+	puppetAutoStep        = 0.5625 // edges this low are walked up without a jump
+	puppetArriveDist      = 0.04   // centred on a cell when this close
+	puppetHistory         = 96     // ticks of commands kept to replay after a server correction
+	puppetCorrWindow      = 80     // ticks
+	puppetCorrLimit       = 4      // distinct correction incidents inside the window before giving up
+	puppetKnockGrace      = 15     // ticks after knockback whose corrections don't count as failures
+	puppetSyncEpsilon     = 0.02   // don't re-sync the client when it is already this close
+	puppetCamTurnDeg      = 15     // max camera turn per tick when camFollow is on (smooth, not a snap)
+	puppetCamEpsilon      = 1      // degrees: camera this close to the client's view needs no update
 )
 
-// puppetGroundAccel is Bedrock's ground acceleration: speed * 0.16277136 / friction³ (= speed on stone).
+// puppetGroundAccel is Bedrock's ground acceleration: speed * 0.16277136 / friction³ (= speed on stone),
+// for a full move vector.
 func puppetGroundAccel(speed float32) float32 {
 	f := float32(puppetGroundFric)
-	return speed * 0.16277136 / (f * f * f)
+	return speed * 0.16277136 / (f * f * f) * puppetInputScale
 }
 
 // puppetBody is the simulated player: feet position, velocity (blocks/tick), ground contact.
@@ -67,11 +71,14 @@ type puppetInput struct {
 	sprintYaw float32
 }
 
-type solidFunc func(x, y, z int32) bool
+// topFunc gives the height of a cell's collision box in each quarter of the cell: 0 for none, 1 for a full
+// cube. Stairs have two heights.
+type topFunc func(x, y, z int32) quarterTops
 
 // step advances the body one tick (vanilla order: jump, accelerate, collide-move, gravity/friction)
 // and reports horizontal collision and whether it jumped.
-func (b *puppetBody) step(in puppetInput, speed float32, solid solidFunc) (horizColl, jumped bool) {
+func (b *puppetBody) step(in puppetInput, speed float32, top topFunc) (horizColl, jumped bool) {
+	grounded := b.onGround // the ground under the start of the tick brakes, also when jumping off it
 	if in.swimUp {
 		b.vel[1] += 0.04
 		if b.vel[1] > 0.14 {
@@ -105,7 +112,12 @@ func (b *puppetBody) step(in puppetInput, speed float32, solid solidFunc) (horiz
 	b.vel[2] += a[1]
 
 	want := b.vel
-	got := moveAABB(b.feet, want, solid)
+	got := moveAABB(b.feet, want, top)
+	if (got[0] != want[0] || got[2] != want[2]) && (b.onGround || got[1] > want[1]) {
+		if up := stepAABB(b.feet, want, top); up[0]*up[0]+up[2]*up[2] > got[0]*got[0]+got[2]*got[2] {
+			got = up
+		}
+	}
 	b.feet = b.feet.Add(got)
 	yColl := got[1] != want[1]
 	b.onGround = yColl && want[1] < 0
@@ -122,7 +134,7 @@ func (b *puppetBody) step(in puppetInput, speed float32, solid solidFunc) (horiz
 	fric := float32(puppetAirFric)
 	if in.swimUp {
 		fric = 0.8
-	} else if b.onGround {
+	} else if grounded {
 		fric = puppetGroundFric
 	}
 	b.vel[0] *= fric
@@ -149,13 +161,20 @@ func (b *puppetBody) knock(v mgl32.Vec3) {
 	}
 }
 
-// moveAABB moves the player box at feet by d against full-cube solids, resolving Y, then X, then Z.
-func moveAABB(feet, d mgl32.Vec3, solid solidFunc) mgl32.Vec3 {
+// stepAABB is moveAABB for a player walking up a low edge (slab, bed) without jumping.
+func stepAABB(feet, d mgl32.Vec3, top topFunc) mgl32.Vec3 {
+	out := moveAABB(feet, mgl32.Vec3{0, puppetAutoStep, 0}, top)
+	out = out.Add(moveAABB(feet.Add(out), mgl32.Vec3{d[0], 0, d[2]}, top))
+	return out.Add(moveAABB(feet.Add(out), mgl32.Vec3{0, min(d[1], 0) - out[1], 0}, top))
+}
+
+// moveAABB moves the player box at feet by d against the blocks, resolving Y, then X, then Z.
+func moveAABB(feet, d mgl32.Vec3, top topFunc) mgl32.Vec3 {
 	minB := mgl32.Vec3{feet[0] - puppetHalfWidth, feet[1], feet[2] - puppetHalfWidth}
 	maxB := mgl32.Vec3{feet[0] + puppetHalfWidth, feet[1] + puppetHeight, feet[2] + puppetHalfWidth}
 	var out mgl32.Vec3
 	for _, axis := range [3]int{1, 0, 2} {
-		v := clipAxis(minB, maxB, axis, d[axis], solid)
+		v := clipAxis(minB, maxB, axis, d[axis], top)
 		out[axis] = v
 		minB[axis] += v
 		maxB[axis] += v
@@ -165,64 +184,84 @@ func moveAABB(feet, d mgl32.Vec3, solid solidFunc) mgl32.Vec3 {
 
 const aabbEps = 1e-4
 
-// clipAxis returns how far the box can move along axis (signed) before touching a solid cube.
-func clipAxis(minB, maxB mgl32.Vec3, axis int, d float32, solid solidFunc) float32 {
+// clipScale makes the layers that clipAxis looks at: half a block sideways, a block up and down.
+var clipScale = [3]float32{2, 1, 2}
+
+// clipAxis returns how far the box can move along axis (signed) before touching a block.
+func clipAxis(minB, maxB mgl32.Vec3, axis int, d float32, top topFunc) float32 {
 	if d == 0 {
 		return 0
 	}
 	lo := [3]int32{}
 	hi := [3]int32{}
+	layer := func(v float32, axis int) int32 { return int32(math.Floor(float64(v * clipScale[axis]))) }
 	for i := 0; i < 3; i++ {
-		lo[i] = int32(math.Floor(float64(minB[i] + aabbEps)))
-		hi[i] = int32(math.Floor(float64(maxB[i] - aabbEps)))
+		lo[i] = layer(minB[i]+aabbEps, i)
+		hi[i] = layer(maxB[i]-aabbEps, i)
 	}
 	if d > 0 {
-		start := int32(math.Floor(float64(maxB[axis]-aabbEps))) + 1
-		end := int32(math.Floor(float64(maxB[axis] + d - aabbEps)))
+		start := layer(maxB[axis]-aabbEps, axis) + 1
+		end := layer(maxB[axis]+d-aabbEps, axis)
 		for c := start; c <= end; c++ {
-			if layerSolid(lo, hi, axis, c, solid) {
-				return float32(c) - maxB[axis]
+			if layerTop(lo, hi, axis, c, minB[1], top) > 0 {
+				return float32(c)/clipScale[axis] - maxB[axis]
 			}
 		}
 		return d
 	}
-	start := int32(math.Floor(float64(minB[axis]+aabbEps))) - 1
-	end := int32(math.Floor(float64(minB[axis] + d + aabbEps)))
-	for c := start; c >= end; c-- {
-		if layerSolid(lo, hi, axis, c, solid) {
-			return float32(c+1) - minB[axis]
+	start := layer(minB[axis]+aabbEps, axis)
+	end := layer(minB[axis]+d+aabbEps, axis)
+	if axis == 1 {
+		for c := start; c >= end; c-- { // from the feet's own cell: a bed or slab may be in it
+			if t := layerTop(lo, hi, 1, c, minB[1], top); t > 0 && float32(c)+t > minB[1]+d+aabbEps {
+				return float32(c) + t - minB[1]
+			}
+		}
+		return d
+	}
+	for c := start - 1; c >= end; c-- {
+		if layerTop(lo, hi, axis, c, minB[1], top) > 0 {
+			return float32(c+1)/clipScale[axis] - minB[axis]
 		}
 	}
 	return d
 }
 
-func layerSolid(lo, hi [3]int32, axis int, c int32, solid solidFunc) bool {
+// layerTop returns the tallest box in layer c along axis that can stop a player whose feet are at
+// feetY: moving down, those not above the feet; moving sideways, those that reach over them.
+func layerTop(lo, hi [3]int32, axis int, c int32, feetY float32, top topFunc) (tallest float32) {
 	l, h := lo, hi
 	l[axis], h[axis] = c, c
+	floor := axis == 1 && float32(c) <= feetY+aabbEps
 	for x := l[0]; x <= h[0]; x++ {
 		for y := l[1]; y <= h[1]; y++ {
 			for z := l[2]; z <= h[2]; z++ {
-				if solid(x, y, z) {
-					return true
+				if t := top(x>>1, y, z>>1)[x&1|(z&1)<<1]; t > tallest && (float32(y)+t > feetY+aabbEps) != floor {
+					tallest = t
 				}
 			}
 		}
 	}
-	return false
+	return tallest
 }
 
-// worldSolid treats anything but air, plants, water and lava as a full cube; unknown blocks are solid.
-func worldSolid(w *World) solidFunc {
-	return func(x, y, z int32) bool {
-		name, ok := w.Block(x, y, z)
+// worldTops reads block heights from the world: plants, water and lava have none, unknown cells are full.
+func worldTops(w *World) topFunc {
+	return func(x, y, z int32) quarterTops {
+		name, states, ok := w.BlockState(x, y, z)
 		if !ok {
-			return true
+			return allQuarters(1)
 		}
 		switch miner.Classify(name) {
 		case miner.Air, miner.Passable, miner.Water, miner.Lava:
-			return false
+			if !strings.HasSuffix(name, "carpet") {
+				return quarterTops{}
+			}
 		}
-		return true
+		if strings.HasSuffix(name, "_stairs") {
+			return stairTops(states)
+		}
+		return allQuarters(shapeOf(name, states).top)
 	}
 }
 
@@ -301,6 +340,8 @@ type puppetCmd struct {
 	speed  float32
 	setVel bool // server knockback (SetActorMotion) applied before this tick
 	vel    mgl32.Vec3
+	glide  glideCmd   // elytra flight, instead of in
+	before puppetBody // where the tick started from
 }
 
 // puppet owns the server-side position while engaged.
@@ -326,6 +367,12 @@ type puppet struct {
 	status     string
 	sprinting  bool
 	flags      protocol.InputFlags // input flags last sent to the server
+	// Elytra flight (glide.go): flying while a pilot owns the puppet, gliding while the elytra is open.
+	flying    bool
+	gliding   bool
+	confirmed bool   // the server has said that the elytra is open
+	openedAt  uint64 // tick of the input that opened it
+	rockets   []flightRocket
 	// camFollow turns the user's camera toward where the puppet looks (the block being mined).
 	camFollow       bool
 	camSet          bool
@@ -355,17 +402,10 @@ func (pp *puppet) eye() mgl32.Vec3 { return pp.body.feet.Add(mgl32.Vec3{0, EyeHe
 func (pp *puppet) engage(w *World, clientEye mgl32.Vec3, yaw float32) {
 	pp.engaged = true
 	pp.sprinting = false
-	solid := worldSolid(w)
+	pp.flying, pp.gliding = false, false
 	feet := clientEye.Sub(mgl32.Vec3{0, EyeHeight, 0})
-	// Recessed full blocks (soul_sand, mud, farmland) sit at y-0.125..y-0.0625; snap to the
-	// full-cube top so the full-cube collision model does not fall through the floor block.
-	if ceilY := float32(math.Ceil(float64(feet[1]))); ceilY-feet[1] > 1e-4 && ceilY-feet[1] <= 0.15 &&
-		solid(int32(math.Floor(float64(feet[0]))), int32(ceilY)-1, int32(math.Floor(float64(feet[2])))) {
-		feet[1] = ceilY
-		clientEye[1] = ceilY + EyeHeight
-	}
 	probe := mgl32.Vec3{0, -0.05, 0}
-	pp.body = restingBody(clientEye, moveAABB(feet, probe, solid) != probe)
+	pp.body = restingBody(clientEye, moveAABB(feet, probe, worldTops(w)) != probe)
 	pp.history = pp.history[:0]
 	pp.corrs = pp.corrs[:0]
 	pp.failed = ""
@@ -403,6 +443,28 @@ var keptFlags = []int{
 	packet.InputFlagCameraRelativeMovementEnabled,
 }
 
+// keptInput is a fresh flag set with the client's flags that do not move the player.
+func keptInput(p *packet.PlayerAuthInput) protocol.InputFlags {
+	flags := protocol.NewInputFlags(packet.InputFlagCount)
+	if p.InputData.Present() {
+		for _, f := range keptFlags {
+			if f < p.InputData.Len() && p.InputData.Load(f) {
+				flags.Set(f)
+			}
+		}
+	}
+	return flags
+}
+
+// record keeps a sent tick so that it can be replayed.
+func (pp *puppet) record(cmd puppetCmd) {
+	pp.history = append(pp.history, cmd)
+	pp.lastSent = cmd.tick
+	if len(pp.history) > puppetHistory {
+		pp.history = pp.history[len(pp.history)-puppetHistory:]
+	}
+}
+
 // apply simulates one tick toward g and rewrites p (a copy is returned) to match.
 func (pp *puppet) apply(ctx Ctx, w *World, p *packet.PlayerAuthInput, g puppetGoal) *packet.PlayerAuthInput {
 	clientEye, clientYaw, clientPitch := p.Position, p.Yaw, p.Pitch
@@ -410,7 +472,7 @@ func (pp *puppet) apply(ctx Ctx, w *World, p *packet.PlayerAuthInput, g puppetGo
 	if s := w.Self.MoveSpeed; s > 0.001 && s < 2 {
 		pp.speed = s // the server's movement attribute: Speed/Slowness change it
 	}
-	cmd := puppetCmd{tick: p.Tick, speed: pp.speed}
+	cmd := puppetCmd{tick: p.Tick, speed: pp.speed, before: pp.body}
 	if pp.hasImpulse {
 		cmd.setVel, cmd.vel, pp.hasImpulse = true, pp.impulse, false
 		pp.body.knock(pp.impulse)
@@ -434,12 +496,8 @@ func (pp *puppet) apply(ctx Ctx, w *World, p *packet.PlayerAuthInput, g puppetGo
 	}
 	cmd.in = pp.body.steer(g, pp.speed)
 	in := cmd.in
-	horiz, jumped := pp.body.step(in, pp.speed, worldSolid(w))
-	pp.history = append(pp.history, cmd)
-	pp.lastSent = p.Tick
-	if len(pp.history) > puppetHistory {
-		pp.history = pp.history[len(pp.history)-puppetHistory:]
-	}
+	horiz, jumped := pp.body.step(in, pp.speed, worldTops(w))
+	pp.record(cmd)
 	moved := pp.body.feet.Sub(prev)
 	pp.walked += mgl32.Vec2{moved[0], moved[2]}.Len()
 
@@ -465,14 +523,7 @@ func (pp *puppet) apply(ctx Ctx, w *World, p *packet.PlayerAuthInput, g puppetGo
 	out.CameraOrientation = lookVector(yaw, pitch)
 	mv := localMoveWith(in.accel, yaw, pp.body.onGround || in.jump, pp.speed, cmd.in.sprint)
 	out.MoveVector, out.AnalogueMoveVector, out.RawMoveVector = mv, mv, mv
-	flags := protocol.NewInputFlags(packet.InputFlagCount)
-	if p.InputData.Present() {
-		for _, f := range keptFlags {
-			if f < p.InputData.Len() && p.InputData.Load(f) {
-				flags.Set(f)
-			}
-		}
-	}
+	flags := keptInput(p)
 	if mv[1] > 0.1 {
 		flags.Set(packet.InputFlagUp)
 	} else if mv[1] < -0.1 {
@@ -623,17 +674,15 @@ func (pp *puppet) onServer(w *World, pk packet.Packet) (drop bool) {
 func (pp *puppet) correct(w *World, eye, vel mgl32.Vec3, onGround bool, tick uint64) {
 	before := pp.body.feet
 	pp.body = puppetBody{feet: eye.Sub(mgl32.Vec3{0, EyeHeight, 0}), vel: vel, onGround: onGround}
-	solid := worldSolid(w)
+	top := pp.tops(w)
 	if len(pp.history) > 0 && tick+1 < pp.history[0].tick && pp.failed == "" {
 		// Inputs between tick and the oldest kept one are gone: the replay would be wrong.
 		pp.failed = fmt.Sprintf("server correction for tick %d is older than the replay history", tick)
 	}
-	for _, c := range pp.history {
-		if c.tick > tick {
-			if c.setVel {
-				pp.body.knock(c.vel)
-			}
-			pp.body.step(c.in, c.speed, solid)
+	for i := range pp.history {
+		if c := &pp.history[i]; c.tick > tick {
+			c.before = pp.body
+			pp.body.run(*c, top)
 		}
 	}
 	pp.corrTotal++
@@ -697,8 +746,8 @@ func (pp *puppet) liveStatus() string {
 	if !pp.engaged {
 		return pp.status
 	}
-	return fmt.Sprintf("packet-walking at (%.1f, %.1f, %.1f), client %.2f away, %d corrections",
-		pp.body.feet[0], pp.body.feet[1], pp.body.feet[2], pp.lastErr, len(pp.corrs))
+	f := pp.body.feet
+	return fmt.Sprintf("walking at %d %d %d", int32(math.Floor(float64(f[0]))), int32(math.Floor(float64(f[1]))), int32(math.Floor(float64(f[2]))))
 }
 
 const puppetLateralTol = 0.1 // blocks off the corridor centre line before walking on

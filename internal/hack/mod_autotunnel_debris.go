@@ -19,6 +19,7 @@ const (
 	debrisColumnMax       = 5   // debris up to this far above the feet is dug out from below (4.5-block reach)
 	tunnelHomePickReserve = 2   // the walk home may dig with the pickaxe reserve, but never breaks the pickaxe
 	debrisRetryTicks      = 600 // an unreachable debris is tried again after 30 s
+	tunnelSkipSayTicks    = 600 // at most one chat line about skipped debris per 30 s
 	debrisPlugMaxLava     = 3   // more lava than this near a debris: skip it instead of plugging
 	debrisPlugRadius      = 3
 	tunnelLavaCrowdRadius = 4
@@ -75,10 +76,10 @@ func (m *AutoTunnel) coveredTunnelShell(w *World, feet miner.Pos, entrances ...m
 		}
 		name, known := m.tunnelBlock(w, p)
 		if !known {
-			return fmt.Sprintf("unloaded tunnel boundary at (%d,%d,%d)", p.X, p.Y, p.Z)
+			return fmt.Sprintf("unloaded tunnel boundary at %d %d %d", p.X, p.Y, p.Z)
 		}
 		if !tunnelSupports(miner.Classify(name)) {
-			return fmt.Sprintf("uncovered tunnel boundary (%s) at (%d,%d,%d)",
+			return fmt.Sprintf("uncovered tunnel boundary (%s) at %d %d %d",
 				strings.TrimPrefix(name, "minecraft:"), p.X, p.Y, p.Z)
 		}
 		return ""
@@ -268,7 +269,7 @@ func (m *AutoTunnel) tryDigShellDebris(ctx Ctx, w *World, p *packet.PlayerAuthIn
 	name, _ := w.Block(dig.X, dig.Y, dig.Z)
 	m.walking = false
 	m.shellDebris = true
-	m.statusNote = fmt.Sprintf("digging to Ancient Debris at (%d,%d,%d)", dig.X, dig.Y, dig.Z)
+	m.statusNote = fmt.Sprintf("digging to Ancient Debris at %d %d %d", dig.X, dig.Y, dig.Z)
 	m.startBreakCell(ctx, w, p, dig, name)
 	m.syncWorldState(w)
 	return true
@@ -322,7 +323,7 @@ func (m *AutoTunnel) beginDebrisPickup(ctx Ctx, w *World, pos miner.Pos, startPi
 	slog.Info("autotunnel: Ancient Debris mined", "debris", pos, "run_total", m.debrisMined)
 	m.statusNote = fmt.Sprintf("picking up Ancient Debris (%d mined)", m.debrisMined)
 	if ctx != nil {
-		_ = ctx.Say(fmt.Sprintf("§dAutoTunnel:§r Ancient Debris mined at (%d, %d, %d), %d this run.", pos.X, pos.Y, pos.Z, m.debrisMined))
+		_ = ctx.Say(fmt.Sprintf("§dTunnel:§r Ancient Debris mined at %d %d %d, %d this run.", pos.X, pos.Y, pos.Z, m.debrisMined))
 	}
 }
 
@@ -353,7 +354,7 @@ func debrisStandable(w *World, feet, cell miner.Pos) bool {
 	if abs32(cell.X-feet.X)+abs32(cell.Z-feet.Z) != 1 || abs32(cell.Y-feet.Y) > 1 {
 		return false
 	}
-	if name, ok := w.Block(cell.X, cell.Y-1, cell.Z); !ok || !tunnelSupports(miner.Classify(name)) {
+	if !tunnelFloorAt(w, tunnelAbove(cell, -1)) {
 		return false
 	}
 	open := func(x, y, z int32) bool {
@@ -459,7 +460,7 @@ func (m *AutoTunnel) stepDebrisPickup(ctx Ctx, w *World) bool {
 		if dp.done {
 			why = "picked up, but could not get back into the tunnel"
 		}
-		m.halt(ctx, w, fmt.Sprintf("Ancient Debris at (%d,%d,%d) %s", pos.X, pos.Y, pos.Z, why), true)
+		m.halt(ctx, w, fmt.Sprintf("Ancient Debris at %d %d %d %s", pos.X, pos.Y, pos.Z, why), true)
 		return true
 	}
 	// No room for it: throw a junk stack once. FreeSlots can be stale (pickups send no InventorySlot),
@@ -545,7 +546,7 @@ func (m *AutoTunnel) stageBridgeToHotbar(ctx Ctx, w *World, src int) bool {
 	m.stageBusy = true
 	m.walking = false
 	m.statusNote = "pulling blocks to hotbar"
-	_, _, err := w.moveToHotbarWith(ctx, src, "AutoTunnel", hotbarMoveOpts{
+	_, _, err := w.moveToHotbarWith(ctx, src, "Tunnel", hotbarMoveOpts{
 		pickDest: minerHotbarDest,
 		quiet:    true,
 		onOK: func(_ int32, _ protocol.ItemStackResponse) {
@@ -571,19 +572,35 @@ func (m *AutoTunnel) skipDebris(ctx Ctx, g miner.Pos, why string, forever bool) 
 	}
 	m.debrisSkip[g] = math.MaxUint64
 	slog.Info("autotunnel: skipping Ancient Debris", "debris", g, "why", why)
-	if ctx != nil {
-		_ = ctx.Say(fmt.Sprintf("§eAutoTunnel:§r skipping Ancient Debris at (%d, %d, %d): %s.", g.X, g.Y, g.Z, why))
+	if m.skipNew++; m.skipNew == 1 {
+		m.skipFirst, m.skipWhy = g, why
 	}
+	m.saySkipped(ctx)
+}
+
+// saySkipped tells about debris left alone for good, many at once in one line and at most one line per
+// tunnelSkipSayTicks: near a lava sea there are dozens.
+func (m *AutoTunnel) saySkipped(ctx Ctx) {
+	if m.skipNew == 0 || m.skipHold || ctx == nil || m.tickCount < m.skipSayAt {
+		return
+	}
+	g := m.skipFirst
+	if m.skipNew == 1 {
+		_ = ctx.Say(fmt.Sprintf("§eTunnel:§r skipping Ancient Debris at %d %d %d: %s.", g.X, g.Y, g.Z, m.skipWhy))
+	} else {
+		_ = ctx.Say(fmt.Sprintf("§eTunnel:§r skipping %d Ancient Debris because of lava. First: %d %d %d, %s.", m.skipNew, g.X, g.Y, g.Z, m.skipWhy))
+	}
+	m.skipNew, m.skipSayAt = 0, m.tickCount+tunnelSkipSayTicks
 }
 
 func (m *AutoTunnel) headFor(ctx Ctx, g miner.Pos, steps int) {
-	m.statusNote = fmt.Sprintf("heading to Ancient Debris at (%d,%d,%d)", g.X, g.Y, g.Z)
+	m.statusNote = fmt.Sprintf("heading to Ancient Debris at %d %d %d", g.X, g.Y, g.Z)
 	if m.hasGoal && m.goal == g {
 		return
 	}
 	m.goal, m.hasGoal = g, true
 	if ctx != nil {
-		_ = ctx.Say(fmt.Sprintf("§dAutoTunnel:§r heading to Ancient Debris at (%d, %d, %d), %d steps.", g.X, g.Y, g.Z, steps))
+		_ = ctx.Say(fmt.Sprintf("§dTunnel:§r heading to Ancient Debris at %d %d %d, %d steps.", g.X, g.Y, g.Z, steps))
 	}
 }
 
@@ -626,7 +643,7 @@ func (m *AutoTunnel) beginPlug(ctx Ctx, w *World, through, lava miner.Pos) {
 		face: face, clicked: clicked, slot: slot, restore: restore}
 	m.walking = false
 	m.lastProgressTick = m.tickCount
-	m.statusNote = fmt.Sprintf("blocking lava at (%d,%d,%d)", lava.X, lava.Y, lava.Z)
+	m.statusNote = fmt.Sprintf("blocking lava at %d %d %d", lava.X, lava.Y, lava.Z)
 	m.syncWorldState(w)
 }
 
@@ -847,5 +864,5 @@ func (m *AutoTunnel) dropItems(ctx Ctx, w *World, targets []string) error {
 		}
 		dropped++
 	}
-	return ctx.Say(fmt.Sprintf("AutoTunnel: dropping %d stack(s).", dropped))
+	return ctx.Say("Tunnel: dropping " + Count(dropped, "stack") + ".")
 }

@@ -754,3 +754,46 @@ func TestMinerFullInventoryDropsJunkInsteadOfStopping(t *testing.T) {
 		t.Fatalf("full of keepers: state=%s said=%v", env.mod.state, env.ctx.said)
 	}
 }
+
+// A run that would end at its first tick is refused with the reason, instead of "started" and then "stopped",
+// and Quit On Stop does not throw the player out for it.
+func TestDiamondMinerRefusesAStartThatCannotLast(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		setup      func(m *DiamondMiner, w *World)
+		miner, box string // the reason said, "" when it starts
+	}{
+		{"all there", func(*DiamondMiner, *World) {}, "", ""},
+		{"food at the reserve", func(m *DiamondMiner, w *World) { m.foodReserve.Value = 5 }, "low food: 5 left", "low food: 5 left"},
+		{"one more than the reserve", func(m *DiamondMiner, w *World) { m.foodReserve.Value = 4 }, "", ""},
+		{"no pickaxe", func(m *DiamondMiner, w *World) { w.Inventory[0] = item(0, 0) }, "no usable pickaxe", "no usable pickaxe"},
+		{"pickaxe in the backpack", func(m *DiamondMiner, w *World) { w.Inventory[20], w.Inventory[0] = w.Inventory[0], item(0, 0) }, "", ""},
+		{"stone pickaxe", func(m *DiamondMiner, w *World) { w.ItemNames[100] = "minecraft:stone_pickaxe" }, "no iron-or-better pickaxe", ""},
+		{"dead", func(m *DiamondMiner, w *World) { w.Self.Dead = true }, "you are dead", "you are dead"},
+	} {
+		for line, want := range map[string]string{"start": tc.miner, "area start": tc.box, "area down 2": tc.box} {
+			t.Run(tc.name+"/"+line, func(t *testing.T) {
+				w := minerSafetyWorld()
+				m := NewDiamondMiner()
+				m.syncTest = true
+				m.quitOnStop.Value = true
+				m.area.setCorners(miner.Pos{X: 0, Y: 0, Z: 0}, miner.Pos{X: 2, Y: 1, Z: 2}, w.Self.Dimension)
+				tc.setup(m, w)
+				ctx := &fakeCtx{}
+				if err := m.HandleCommand(ctx, w, ".miner", strings.Fields(line)); err != nil {
+					t.Fatal(err)
+				}
+				said := strings.Join(ctx.saidCopy(), " | ")
+				if m.Enabled() != (want == "") || !strings.Contains(said, want) || (want != "") != strings.Contains(said, "not started") {
+					t.Fatalf("enabled=%v said=%q, want reason %q", m.Enabled(), said, want)
+				}
+				if shifted := m.area.min.Y != 0; shifted != (line == "area down 2" && want == "") {
+					t.Errorf("the box starts at Y %d", m.area.min.Y)
+				}
+				if n := len(sentTo[*packet.Disconnect](ctx.toClient)); n != 0 {
+					t.Errorf("a refused start disconnected the player")
+				}
+			})
+		}
+	}
+}

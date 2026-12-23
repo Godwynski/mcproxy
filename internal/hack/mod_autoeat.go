@@ -24,6 +24,10 @@ var autoeatFoods = setOf(
 	"mushroom_stew", "rabbit_stew", "beetroot_soup", "suspicious_stew",
 )
 
+// autoeatLast are too precious, or may poison you: eaten only when nothing else is there and you are too
+// hungry to sprint, or when a list of allowed foods names them.
+var autoeatLast = setOf("golden_apple", "enchanted_golden_apple", "suspicious_stew")
+
 func autoeatIsFood(name string) bool {
 	if name == "" {
 		return false
@@ -105,14 +109,23 @@ func (m *AutoEat) switchBack(ctx Ctx, w *World) {
 }
 
 func autoeatFindAllowedFood(w *World, allowed map[string]bool) (int, protocol.ItemInstance, bool) {
-	limit := min(9, len(w.Inventory))
-	for i := 0; i < limit; i++ {
-		name := w.ItemName(w.Inventory[i])
-		if autoeatIsFood(name) && (allowed == nil || allowed[name]) {
-			return i, w.Inventory[i], true
+	last := -1
+	for i, it := range w.Inventory[:min(9, len(w.Inventory))] {
+		name := w.ItemName(it)
+		if !autoeatIsFood(name) || (allowed != nil && !allowed[name]) {
+			continue
+		}
+		if !autoeatLast[strings.TrimPrefix(name, "minecraft:")] {
+			return i, it, true
+		}
+		if last < 0 {
+			last = i
 		}
 	}
-	return -1, protocol.ItemInstance{}, false
+	if last < 0 || (allowed == nil && w.Self.Hunger > 6) {
+		return -1, protocol.ItemInstance{}, false
+	}
+	return last, w.Inventory[last], true
 }
 
 // OnClientPacket injects item-use data into PlayerAuthInput on Bedrock 1.26.

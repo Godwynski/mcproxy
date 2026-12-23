@@ -46,7 +46,13 @@ func Classify(blockName string) Class {
 		"dead_bush", "double_plant", "dandelion", "poppy", "red_flower", "yellow_flower", "vine", "glow_lichen",
 		"seagrass", "tall_seagrass", "hanging_roots", "brown_mushroom", "red_mushroom", "spore_blossom",
 		"crimson_roots", "warped_roots", "nether_sprouts", "weeping_vines", "twisting_vines",
-		"crimson_fungus", "warped_fungus":
+		"crimson_fungus", "warped_fungus",
+		"leaf_litter", "wildflowers", "pink_petals", "bush", "firefly_bush", "red_shrub", "short_dry_grass", "tall_dry_grass",
+		"allium", "azure_bluet", "blue_orchid", "cornflower", "lily_of_the_valley", "oxeye_daisy", "golden_dandelion",
+		"torchflower", "pitcher_plant", "cactus_flower", "lilac", "peony", "rose_bush", "sunflower",
+		"reeds", "mangrove_propagule", "resin_clump", "pale_hanging_moss",
+		"cave_vines", "cave_vines_body_with_berries", "cave_vines_head_with_berries",
+		"rail", "golden_rail", "detector_rail", "activator_rail", "redstone_wire", "lever", "frame", "glow_frame", "structure_void":
 		return Passable
 	case "diamond_ore", "deepslate_diamond_ore":
 		return Ore
@@ -73,7 +79,9 @@ func Classify(blockName string) Class {
 		return Avoid
 	case strings.HasSuffix(name, "_concrete_powder"):
 		return Falling
-	case strings.HasSuffix(name, "_torch"):
+	case strings.HasSuffix(name, "_torch"), strings.HasSuffix(name, "carpet"), // feet on a carpet are in its own cell
+		strings.HasSuffix(name, "_sapling"), strings.HasSuffix(name, "_tulip"), strings.HasSuffix(name, "_eyeblossom"),
+		strings.HasSuffix(name, "_button"), strings.HasPrefix(name, "colored_torch_"), strings.HasPrefix(name, "light_block"):
 		return Passable
 	default:
 		return Solid
@@ -90,7 +98,7 @@ func isPlayerBlock(name string) bool {
 		"glass", "glass_pane", "bed", "respawn_anchor", "lodestone", "decorated_pot", "crafter":
 		return true
 	}
-	for _, suffix := range []string{"shulker_box", "_bed", "_door", "_trapdoor", "_stained_glass", "_stained_glass_pane", "_sign", "_hanging_sign", "_banner", "_wool", "_carpet"} {
+	for _, suffix := range []string{"shulker_box", "_bed", "_door", "_trapdoor", "_stained_glass", "_stained_glass_pane", "_sign", "_hanging_sign", "_banner", "_wool"} {
 		if strings.HasSuffix(name, suffix) {
 			return true
 		}

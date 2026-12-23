@@ -1,9 +1,11 @@
 package hack
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
+	"mcproxy/internal/mcstructure"
 	"mcproxy/internal/miner"
 
 	"github.com/go-gl/mathgl/mgl32"
@@ -177,7 +179,7 @@ func TestMinerAreaLeavesBlocksNextToLavaAndReportsThem(t *testing.T) {
 	_, _ = env.mgr.Command(".miner area start")
 	env.runArea(t, 2000)
 
-	if !strings.Contains(env.lastSaid(), "1 blocks left") {
+	if !strings.Contains(env.lastSaid(), "1 block left") {
 		t.Fatalf("finish message = %q", env.lastSaid())
 	}
 	if got := env.block(miner.Pos{X: 3, Y: 0, Z: 1}); got != "minecraft:cobblestone" {
@@ -274,7 +276,7 @@ func TestMinerAreaModeSideAndSkipsLavaSlice(t *testing.T) {
 	_, _ = env.mgr.Command(".miner area start side")
 	env.runArea(t, 5000)
 
-	if got := env.lastSaid(); !strings.Contains(got, "1 blocks left") {
+	if got := env.lastSaid(); !strings.Contains(got, "1 block left") {
 		t.Fatalf("finish message = %q", got)
 	}
 	if len(env.broken) == 0 || env.broken[0].X != 2 {
@@ -406,7 +408,7 @@ func TestMinerAreaShortcutsModesAndLiveState(t *testing.T) {
 	_, _ = env.mgr.Command(".miner area pos1 -3 20 17")
 	_, _ = env.mgr.Command(".miner area pos2 -2 20 18")
 	_, _ = env.mgr.Command(".miner area start side")
-	if st := env.mgr.LiveState(); !st.AreaActive || !strings.Contains(st.Area, "side to side") {
+	if st := env.mgr.LiveState(); !st.AreaActive || !strings.Contains(st.Area, "side to side") || !slices.Equal(st.Jobs, []string{"area"}) {
 		t.Fatalf("LiveState while active = %+v", st)
 	}
 	_, _ = env.mgr.Command(".miner area stop")
@@ -546,4 +548,133 @@ func TestMinerAreaSkipsBuriedBlocksAndRequeuesRejectedBreaks(t *testing.T) {
 			t.Fatalf("expected rejected block restored to ores index, len=%d", env.mod.ores.Len())
 		}
 	})
+}
+
+func TestMinerAreaSaysWhatItLeftStanding(t *testing.T) {
+	env := newMinerTestEnv(t, miner.Pos{X: 0, Y: 0, Z: 0}, true)
+	env.fillBox(-6, -4, -6, 10, -1, 10, "minecraft:stone")
+	env.fillBox(-6, 0, -6, 10, 8, 10, "minecraft:air")
+	env.fillBox(2, 0, 0, 4, 1, 2, "minecraft:oak_planks")
+	env.fillBox(3, 1, 0, 3, 1, 0, "minecraft:oak_stairs")
+	env.fillBox(3, 0, 2, 4, 0, 2, "minecraft:chest")
+	_, _ = env.mgr.Command(".miner area pos1 2 0 0")
+	_, _ = env.mgr.Command(".miner area pos2 4 1 2")
+	_, _ = env.mgr.Command(".miner area start")
+	env.runArea(t, 2000)
+
+	if got := env.lastSaid(); !strings.Contains(got, "area cleared (16 blocks mined); left standing: 2 chests, beds, doors, glass and the like") {
+		t.Fatalf("finish message = %q", got)
+	}
+	if env.block(miner.Pos{X: 4, Y: 0, Z: 2}) != "minecraft:chest" {
+		t.Fatal("the chest is gone")
+	}
+}
+
+// Digging each ring, slice or floor to the bottom of a tall box left a lump floating out of reach.
+func TestMinerAreaClearsTallBoxesInEveryLayeredMode(t *testing.T) {
+	for _, mode := range []string{"top", "side", "bottom", "perimeter"} {
+		t.Run(mode, func(t *testing.T) {
+			env := newMinerTestEnv(t, miner.Pos{X: 5, Y: 12, Z: 3}, true)
+			env.fillBox(-6, -4, -6, 14, -1, 14, "minecraft:stone")
+			env.fillBox(-6, 0, -6, 14, 18, 14, "minecraft:air")
+			env.fillBox(2, 0, 0, 8, 11, 6, "minecraft:dirt") // 7×12×7, the player on top
+			_, _ = env.mgr.Command(".miner area pos1 2 0 0")
+			_, _ = env.mgr.Command(".miner area pos2 8 11 6")
+			_, _ = env.mgr.Command(".miner area start " + mode)
+			env.runArea(t, 60000)
+			if got := env.lastSaid(); !strings.Contains(got, "area cleared (") {
+				t.Fatalf("finish message = %q", got)
+			}
+		})
+	}
+}
+
+func TestMinerAreaWaitsForTheChunkBeforeGivingUp(t *testing.T) {
+	env := newMinerTestEnv(t, miner.Pos{X: 0, Y: 0, Z: 0}, true)
+	_, _ = env.mgr.Command(".miner area pos1 2 0 0")
+	_, _ = env.mgr.Command(".miner area pos2 4 1 2")
+	_, _ = env.mgr.Command(".miner area start")
+	for i := 0; i < 60; i++ {
+		env.step()
+	}
+	if env.mod.state == minerStateHalted {
+		t.Fatalf("gave up while the chunk was still loading: %q", env.lastSaid())
+	}
+	env.fillBox(-6, -4, -6, 10, -1, 10, "minecraft:stone")
+	env.fillBox(-6, 0, -6, 10, 8, 10, "minecraft:air")
+	env.fillBox(2, 0, 0, 4, 1, 2, "minecraft:dirt")
+	env.runArea(t, 3000)
+	if got := env.lastSaid(); !strings.Contains(got, "area cleared (18 blocks mined)") {
+		t.Fatalf("finish message = %q", got)
+	}
+}
+
+func TestMinerAreaStopsWhenTheChunkNeverLoads(t *testing.T) {
+	env := newMinerTestEnv(t, miner.Pos{X: 0, Y: 0, Z: 0}, true)
+	_, _ = env.mgr.Command(".miner area pos1 2 0 0")
+	_, _ = env.mgr.Command(".miner area pos2 4 1 2")
+	_, _ = env.mgr.Command(".miner area start")
+	env.runArea(t, 500)
+	if got := env.lastSaid(); !strings.Contains(got, "18 cells were not loaded") {
+		t.Fatalf("finish message = %q", got)
+	}
+}
+
+func TestMinerAreaSaysWhereTheLeftoversAre(t *testing.T) {
+	env := newMinerTestEnv(t, miner.Pos{X: 0, Y: 0, Z: 0}, true)
+	env.fillBox(-6, -4, -6, 10, -1, 10, "minecraft:stone")
+	env.fillBox(-6, 0, -6, 10, 12, 10, "minecraft:air")
+	env.setBlock(miner.Pos{X: 3, Y: 9, Z: 2}, "minecraft:dirt") // floats far overhead
+	_, _ = env.mgr.Command(".miner area pos1 2 0 0")
+	_, _ = env.mgr.Command(".miner area pos2 4 10 2")
+	_, _ = env.mgr.Command(".miner area start")
+	env.runArea(t, 3000)
+	if got := env.lastSaid(); !strings.Contains(got, "area done: 1 block left (dirt at 3 9 2)") {
+		t.Fatalf("finish message = %q", got)
+	}
+}
+
+// The count in the panel is the number of blocks still to dig, so a server block update may only change it when
+// the block really comes or goes.
+func TestMinerAreaCountFollowsBlockUpdates(t *testing.T) {
+	env := newMinerTestEnv(t, miner.Pos{X: 0, Y: 0, Z: 0}, true)
+	env.fillBox(2, 0, 0, 4, 0, 0, "minecraft:stone")
+	m := env.mod
+	m.area.setCorners(miner.Pos{X: 2, Y: 0, Z: 0}, miner.Pos{X: 4, Y: 0, Z: 0}, 0)
+	m.area.active = true
+	m.scanArea(env.w)
+	update := func(p miner.Pos, name string) {
+		t.Helper()
+		env.setBlock(p, name)
+		m.OnServerPacket(env.ctx, env.w, &packet.UpdateBlock{Position: protocol.BlockPos{p.X, p.Y, p.Z}, NewBlockRuntimeID: mcstructure.HashBlockState(name, nil)})
+	}
+	want := func(when string, n int) {
+		t.Helper()
+		if m.ores.Len() != n || m.area.left != n {
+			t.Fatalf("%s: %d on the list, %d shown, want %d", when, m.ores.Len(), m.area.left, n)
+		}
+	}
+	want("scanned", 3)
+	update(miner.Pos{X: 3}, "minecraft:gravel") // changed, still to dig
+	want("stone became gravel", 3)
+	update(miner.Pos{X: 3}, "minecraft:air")
+	want("one gone", 2)
+	update(miner.Pos{X: 3}, "minecraft:gravel") // fell in from above
+	want("gravel fell in", 3)
+	update(miner.Pos{X: 9}, "minecraft:diamond_ore")
+	want("ore outside the area", 3)
+	m.ores.Remove(miner.Pos{X: 2})
+	m.areaTrackPending(miner.Pos{X: 2})
+	update(miner.Pos{X: 2}, "minecraft:stone") // the break is still on its way
+	want("break not answered yet", 2)
+
+	m.area.active = false
+	update(miner.Pos{X: 9}, "minecraft:diamond_ore")
+	update(miner.Pos{X: 8}, "minecraft:stone")
+	if near := m.ores.Nearest(miner.Pos{X: 9}, 1, 1, nil); len(near) != 1 || near[0] != (miner.Pos{X: 9}) {
+		t.Fatalf("a diamond run must pick up new ore: %v", near)
+	}
+	if near := m.ores.Nearest(miner.Pos{X: 8}, 5, 0, nil); len(near) != 0 {
+		t.Fatalf("a diamond run must not want stone: %v", near)
+	}
 }

@@ -1,6 +1,10 @@
 package mcstructure
 
-import "strings"
+import (
+	"math"
+	"math/bits"
+	"strings"
+)
 
 // PlacementPlan describes how to place one blueprint block against an existing solid support block
 // using survival Bedrock UseItemActionClickBlock mechanics.
@@ -100,6 +104,9 @@ func PlanPlacementWhere(target PlacedBlock, supportAt func(Pos) (solid bool, blo
 		}
 
 		prio := c.basePrio
+		if IsInteractiveBlock(supName) {
+			prio += 3 // a click there opens or toggles it unless the player sneaks
+		}
 		if !bestFound || prio < best.Priority {
 			plan := PlacementPlan{
 				Target:    target.Pos,
@@ -124,13 +131,15 @@ func PlanPlacementWhere(target PlacedBlock, supportAt func(Pos) (solid bool, blo
 }
 
 // PlanAirPlacement plans placing target with no neighbour to click: it clicks the empty target cell
-// itself, which the server fills in place (the same packet as the AirPlace module). Face and hit point
-// still pick slab halves, log axes and facing exactly as against a real neighbour. Blocks that must
-// hang off a face or stand on one (torches, ladders, buttons, carpets, rails, sand, gravel, ...) are
-// refused: they would pop off or fall.
+// itself, which the server fills in place (the same packet as the AirPlace module) as if its floor had
+// been clicked (measured 2026-12-22). So top slabs, upside-down stairs and trapdoors, and logs on their
+// side need a real neighbour, and are refused. So are blocks that must hang off a face or stand on one
+// (torches, ladders, buttons, carpets, rails, sand, gravel, ...): they would pop off or fall.
 func PlanAirPlacement(target PlacedBlock, allowed func(PlacementPlan) bool) (PlacementPlan, bool) {
-	if requiredSupportFace(strings.TrimPrefix(normalizeBlockName(target.Name), "minecraft:"), target.States) >= 0 ||
-		IsNonSolidBlock(target.Name) { // also sand/gravel, doors, beds, flowers, rails: they need a block under them
+	base := strings.TrimPrefix(normalizeBlockName(target.Name), "minecraft:")
+	axis := stateString(target.States, "pillar_axis", "")
+	if requiredSupportFace(base, target.States) >= 0 || desiredVerticalHalf(base, target.States) > 0 || axis == "x" || axis == "z" ||
+		IsNonSolidBlock(target.Name) || Fluid(target.Name) != "" { // also sand/gravel, doors, beds, flowers, rails: they need a block under them
 		return PlacementPlan{}, false
 	}
 	inPlace := func(p PlacementPlan) PlacementPlan {
@@ -147,45 +156,100 @@ func PlanAirPlacement(target PlacedBlock, allowed func(PlacementPlan) bool) (Pla
 	return inPlace(plan), true
 }
 
+// faceBits names, for each bit of the state, the face of the neighbour that the block hangs on.
+var faceBits = map[string][]int32{
+	"multi_face_direction_bits": {1, 0, 2, 5, 3, 4}, // below, above, south, west, north, east
+	"vine_direction_bits":       {2, 5, 3, 4},
+}
+
 func requiredSupportFace(base string, states map[string]any) int32 {
-	// Torches (modern or legacy).
+	// Torches (modern or legacy): the direction names the wall they hang on.
 	if td := stateString(states, "torch_facing_direction", ""); td != "" {
 		switch td {
 		case "top":
 			return 1
 		case "north":
-			return 2
-		case "south":
 			return 3
+		case "south":
+			return 2
 		case "west":
-			return 4
-		case "east":
 			return 5
+		case "east":
+			return 4
 		}
+	}
+	if base == "lever" {
+		dir := stateString(states, "lever_direction", "")
+		if f, ok := facingNameToFace(dir); ok {
+			return f
+		}
+		if strings.HasPrefix(dir, "down_") {
+			return 0
+		}
+		return 1
+	}
+	switch stateString(states, "attachment", "") { // bells and grindstones
+	case "standing":
+		return 1
+	case "hanging":
+		return 0
+	}
+	if d, ok := stateInt(states["direction"]); ok && base == "tripwire_hook" && d >= 0 && d <= 3 {
+		return [...]int32{3, 4, 2, 5}[d]
 	}
 	if base == "torch" || base == "soul_torch" {
 		return 1
 	}
 
-	// Lanterns.
-	if base == "lantern" || base == "soul_lantern" {
+	if _, ok := states["hanging"]; ok && strings.HasSuffix(base, "lantern") {
 		if stateBool(states, "hanging") {
 			return 0
 		}
 		return 1
 	}
+	if f, ok := facingNameToFace(stateString(states, "minecraft:block_face", "")); ok { // amethyst buds
+		return f
+	}
+	switch base {
+	case "hanging_roots", "spore_blossom", "weeping_vines", "pale_hanging_moss",
+		"cave_vines", "cave_vines_body_with_berries", "cave_vines_head_with_berries":
+		return 0
+	case "cocoa": // direction names the log it hangs on: south, west, north, east
+		if d, ok := stateInt(states["direction"]); ok && d >= 0 && d <= 3 {
+			return [...]int32{2, 5, 3, 4}[d]
+		}
+	case "frame", "glow_frame", "skeleton_skull", "wither_skeleton_skull", "player_head", "zombie_head",
+		"creeper_head", "piglin_head", "dragon_head":
+		if d, ok := stateInt(states["facing_direction"]); ok && d >= 0 && d <= 5 {
+			return d
+		}
+	}
+	for _, key := range []string{"multi_face_direction_bits", "vine_direction_bits"} {
+		if set, ok := stateInt(states[key]); ok && set > 0 {
+			// shortcut: a cell with several sides gets the first; place the others too when that matters
+			if i := bits.TrailingZeros32(uint32(set)); i < len(faceBits[key]) {
+				return faceBits[key][i]
+			}
+		}
+	}
+	if d, ok := stateInt(states["coral_direction"]); ok && d >= 0 && d <= 3 { // wall fans: west, east, north, south
+		return [...]int32{4, 5, 2, 3}[d]
+	}
 
 	// Wall-mounted blocks with facing_direction 2..5 or minecraft:facing_direction.
 	if base == "ladder" || base == "wall_sign" || base == "wall_banner" ||
 		strings.HasSuffix(base, "_wall_sign") || strings.HasSuffix(base, "_wall_banner") ||
-		base == "tripwire_hook" || strings.HasSuffix(base, "_button") {
+		strings.HasSuffix(base, "_rod") || strings.HasSuffix(base, "_button") {
 		if mfd := stateString(states, "minecraft:facing_direction", ""); mfd != "" {
 			if f, ok := facingNameToFace(mfd); ok {
 				return f
 			}
 		}
 		if fd, ok := stateInt(states["facing_direction"]); ok {
-			if (fd >= 2 && fd <= 5) || ((fd == 0 || fd == 1) && strings.HasSuffix(base, "_button")) {
+			if base == "end_rod" && fd >= 2 {
+				return fd ^ 1 // on a wall its state names the wall
+			}
+			if (fd >= 2 && fd <= 5) || ((fd == 0 || fd == 1) && (strings.HasSuffix(base, "_button") || strings.HasSuffix(base, "_rod"))) {
 				return fd
 			}
 		}
@@ -216,7 +280,7 @@ func requiredSupportFace(base string, states map[string]any) int32 {
 		"rail", "golden_rail", "powered_rail", "detector_rail", "activator_rail",
 		"standing_sign", "standing_banner", "banner",
 		"wooden_door", "iron_door", "bed", "flower_pot",
-		"sand", "red_sand", "gravel", "anvil", "chipped_anvil", "damaged_anvil", "dragon_egg", "water",
+		"sand", "red_sand", "gravel", "anvil", "chipped_anvil", "damaged_anvil", "dragon_egg",
 		"snow_layer", "wheat", "carrots", "potatoes", "beetroot", "nether_wart", "sugar_cane", "reeds",
 		"dandelion", "poppy", "blue_orchid", "allium", "azure_bluet", "red_tulip",
 		"orange_tulip", "white_tulip", "pink_tulip", "oxeye_daisy", "cornflower",
@@ -227,6 +291,15 @@ func requiredSupportFace(base string, states map[string]any) int32 {
 		if strings.HasSuffix(base, suf) {
 			return 1
 		}
+	}
+	switch base {
+	case "azalea", "flowering_azalea", "cactus", "bamboo", "chorus_flower", "cake":
+		return 1
+	case "web", "trip_wire", "vine", "glow_lichen", "sculk_vein", "resin_clump", "chalkboard", "water", "lava":
+		return -1
+	}
+	if noCollision()[base] || stackKey(base) != "" || strings.HasSuffix(base, "_crop") || strings.HasSuffix(base, "dripleaf") {
+		return 1
 	}
 	return -1
 }
@@ -253,7 +326,7 @@ func Companion(block PlacedBlock) (Pos, bool) {
 // for the initial click, without depending on it afterward.
 func SupportCanBeRemoved(block PlacedBlock) bool {
 	base := strings.TrimPrefix(block.Name, "minecraft:")
-	return !block.NonSolid && !IsInteractiveBlock(block.Name) && requiredSupportFace(base, block.States) == -1 &&
+	return !block.NonSolid && (!IsInteractiveBlock(block.Name) || strings.HasSuffix(base, "trapdoor")) && requiredSupportFace(base, block.States) == -1 &&
 		!strings.HasSuffix(base, "_lantern") && base != "lantern"
 }
 
@@ -319,6 +392,25 @@ func desiredAim(base string, states map[string]any) (ok bool, yaw, pitch float32
 		}
 	}
 
+	if d, has := stateInt(states["rail_direction"]); has { // along the way the player looks; the rest follows the neighbours
+		if d == 1 || d == 2 || d == 3 {
+			return true, -90, 0
+		}
+		return true, 0, 0
+	}
+	if d, has := stateInt(states["ground_sign_direction"]); has { // signs and banners face the player
+		return true, float32(d)*22.5 - 180, 0
+	}
+	switch dir := stateString(states, "lever_direction", ""); {
+	case strings.HasSuffix(dir, "_north_south"):
+		return true, 0, 0
+	case strings.HasSuffix(dir, "_east_west"):
+		return true, -90, 0
+	}
+	if d, has := stateInt(states["direction"]); has && d >= 0 && d <= 3 && (base == "trapdoor" || strings.HasSuffix(base, "_trapdoor")) {
+		return true, [...]float32{90, -90, 180, 0}[d], 0
+	}
+
 	// 6-way blocks (piston, sticky_piston, observer, dispenser, dropper, barrel, crafter).
 	if isSixWayBlock(base) {
 		fd, has := stateInt(states["facing_direction"])
@@ -328,7 +420,10 @@ func desiredAim(base string, states map[string]any) (ok bool, yaw, pitch float32
 			}
 		}
 		if has && fd >= 0 && fd <= 5 {
-			// In Bedrock, dispensers/pistons/droppers/barrels face toward the player (opposite of look direction).
+			if fd >= 2 && (base == "piston" || base == "sticky_piston") || base == "observer" {
+				fd ^= 1 // their state names the way the player looks, not the way back
+			}
+			// Dispensers, droppers and barrels face toward the player (opposite of look direction).
 			switch fd {
 			case 0: // down -> player looks up (-90)
 				return true, 0, -90
@@ -392,6 +487,36 @@ func desiredAim(base string, states map[string]any) (ok bool, yaw, pitch float32
 	return false, 0, 0
 }
 
+// TurnsRight reports whether target comes out facing the right way when placed by a player whose eyes
+// are at eye. The server turns pistons, observers, dispensers, droppers and barrels up or down by where
+// the player stands, whatever they look at: within 2 blocks and more than 2 above the block's floor is
+// up, below it is down, anything else is sideways (measured 2026-12-22).
+func TurnsRight(target PlacedBlock, eye [3]float32) bool {
+	base := strings.TrimPrefix(normalizeBlockName(target.Name), "minecraft:")
+	if !isSixWayBlock(base) {
+		return true
+	}
+	face, ok := stateInt(target.States["facing_direction"])
+	if !ok {
+		if face, ok = facingNameToFace(stateString(target.States, "minecraft:facing_direction", "")); !ok {
+			return true
+		}
+	}
+	if base == "observer" {
+		face ^= 1 // its state names the side away from the player
+	}
+	const margin = 0.1 // for the server's own idea of where the player is
+	away := max(math.Abs(float64(eye[0])-float64(target.Pos.X)-0.5), math.Abs(float64(eye[2])-float64(target.Pos.Z)-0.5))
+	above := float64(eye[1]) - float64(target.Pos.Y)
+	switch face {
+	case 0:
+		return away < 2-margin && above < -margin
+	case 1:
+		return away < 2-margin && above > 2+margin
+	}
+	return away > 2+margin || above > margin && above < 2-margin
+}
+
 func facingNameToFace(dir string) (int32, bool) {
 	switch dir {
 	case "down":
@@ -420,17 +545,19 @@ func isSixWayBlock(base string) bool {
 	}
 }
 
-// cardinalLookYaw converts a target block's cardinal facing into the Bedrock player yaw needed
-// when placing it (blocks like chests/furnaces/glazed terracotta face toward the player, while
-// stairs/repeaters/comparators/doors/beds face away from the player).
+// cardinalLookYaw converts a target block's cardinal facing into the Bedrock player yaw needed when
+// placing it. Most face toward the player; the exceptions were read off a local server (2026-12-22).
 func cardinalLookYaw(base, facing string) (float32, bool) {
 	away := false
 	switch {
-	case strings.HasSuffix(base, "_stairs"),
-		strings.Contains(base, "repeater"), strings.Contains(base, "comparator"),
-		strings.HasSuffix(base, "_door"), base == "wooden_door", base == "iron_door",
-		strings.HasSuffix(base, "_bed"), base == "bed",
-		strings.HasSuffix(base, "_fence_gate"), base == "fence_gate":
+	case strings.HasSuffix(base, "_door"): // a door's direction is a quarter turn right of where the player looks
+		facing = map[string]string{"east": "north", "south": "east", "west": "south", "north": "west"}[facing]
+		away = true
+	case base == "anvil" || strings.HasSuffix(base, "_anvil"): // and an anvil's a quarter turn left
+		facing = map[string]string{"east": "south", "south": "west", "west": "north", "north": "east"}[facing]
+		away = true
+	case strings.HasSuffix(base, "_stairs"), strings.HasSuffix(base, "campfire"),
+		strings.HasSuffix(base, "_bed"), base == "bed":
 		away = true
 	}
 

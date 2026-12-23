@@ -450,7 +450,7 @@ func TestTreeChopLeavesCommandAndCancel(t *testing.T) {
 	if handled, err := m.Command(".chop"); !handled || err != nil {
 		t.Fatalf(".chop failed: handled=%v err=%v", handled, err)
 	}
-	if countSaid(ctx.said, "idle") != 1 {
+	if countSaid(ctx.said, "Chop one log") != 1 {
 		t.Fatalf("expected idle status, got %v", ctx.said)
 	}
 
@@ -1086,5 +1086,38 @@ func TestTreeChopWaitsWhilePlayerIsActivelyCracking(t *testing.T) {
 	out = outPk.(*packet.PlayerAuthInput)
 	if !hasAction(out, protocol.PlayerActionStartBreak, protocol.BlockPos{2, 65, 0}) {
 		t.Fatalf("expected TreeChop to advance immediately to (2,65,0) after client broke (2,64,0), got %+v", out.BlockActions)
+	}
+}
+
+// Poplar leaves are named after their colour, not after the tree.
+func TestTreeChopTakesPoplarAndStillSkipsOtherWoodsLeaves(t *testing.T) {
+	for _, tc := range []struct {
+		log, leaf string
+		chops     bool
+	}{
+		{"minecraft:poplar_log", "minecraft:orange_poplar_leaves", true},
+		{"minecraft:poplar_log", "minecraft:yellow_poplar_leaves", true},
+		{"minecraft:poplar_log", "minecraft:birch_leaves", false},
+		{"minecraft:oak_log", "minecraft:azalea_leaves_flowered", true},
+		{"minecraft:oak_log", "minecraft:dark_oak_leaves", false},
+	} {
+		blocks := map[protocol.BlockPos]testBlock{{2, 63, 0}: {name: "minecraft:dirt"}}
+		for y := int32(64); y < 68; y++ {
+			blocks[protocol.BlockPos{2, y, 0}] = logBlock(tc.log, "y")
+		}
+		for _, p := range []protocol.BlockPos{{2, 68, 0}, {3, 67, 0}, {1, 67, 0}, {2, 67, 1}, {2, 67, -1}} {
+			blocks[p] = leafBlock(tc.leaf, false)
+		}
+		w := treeTestWorld(blocks)
+		w.Inventory[0] = item(1, 1) // diamond_axe
+		m := NewManager(&fakeCtx{}, w, "", []Module{NewTreeChop()})
+		_ = m.SetEnabled("treechop", true)
+		start := startBreakAuthInput(protocol.BlockPos{2, 64, 0}, 1)
+		start.Position = w.Self.Pos
+		m.HandleClient(start)
+		got, _ := driveChopUntilIdle(m, blocks, w.Self.Pos, 2, 200)
+		if (len(got) == 4) != tc.chops || (!tc.chops && len(got) != 0) {
+			t.Errorf("%s with %s: broke %v, want chopped %v", tc.log, tc.leaf, got, tc.chops)
+		}
 	}
 }

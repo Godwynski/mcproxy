@@ -92,6 +92,9 @@ func TestAutoTunnelWalksHomeUpAndDownItsStairs(t *testing.T) {
 	if _, err := m.Command(".autotunnel home"); err != nil || !at.Enabled() {
 		t.Fatalf("home: %v said=%v", err, ctx.said)
 	}
+	if line := at.statusLine(w); !strings.HasPrefix(line, "Going home · ") || !strings.HasSuffix(line, " left") || strings.Contains(line, "dug") {
+		t.Fatalf("status on the way home = %q", line)
+	}
 	driveTunnel(m, w, blocks, 2300, 1500)
 	if selfFeetPos(w) != (miner.Pos{Y: 64}) || !strings.Contains(strings.Join(ctx.said, "\n"), "back at the start") {
 		t.Fatalf("did not walk back down to the start: feet=%v said=%v", selfFeetPos(w), ctx.said)

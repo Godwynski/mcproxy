@@ -124,7 +124,7 @@ func TestSocialRenderRangeAndCommandsAndPersistence(t *testing.T) {
 		Position:        mgl32.Vec3{10, 64, 10},
 		AbilityData:     protocol.AbilityData{EntityUniqueID: 100},
 	})
-	if len(ctx.said) != 1 || !strings.Contains(ctx.said[0], "entered render range") {
+	if len(ctx.said) != 1 || !strings.Contains(ctx.said[0], "Charlie§r is near enough to see") {
 		t.Fatalf("enter range alert = %v", ctx.said)
 	}
 
@@ -140,7 +140,7 @@ func TestSocialRenderRangeAndCommandsAndPersistence(t *testing.T) {
 	// Leave render range.
 	ctx.said = nil
 	m.OnServerPacket(ctx, w, &packet.RemoveActor{EntityUniqueID: 100})
-	if len(ctx.said) != 1 || !strings.Contains(ctx.said[0], "left render range") {
+	if len(ctx.said) != 1 || !strings.Contains(ctx.said[0], "Charlie§r is out of sight") {
 		t.Fatalf("leave range alert = %v", ctx.said)
 	}
 
@@ -160,7 +160,7 @@ func TestSocialRenderRangeAndCommandsAndPersistence(t *testing.T) {
 	if err := m2.HandleCommand(ctx2, w, ".seen", []string{"charlie"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(ctx2.said) != 1 || !strings.Contains(ctx2.said[0], "Charlie") || !strings.Contains(ctx2.said[0], "3m0s ago") {
+	if len(ctx2.said) != 1 || !strings.Contains(ctx2.said[0], "Charlie") || !strings.Contains(ctx2.said[0], "3m0s ago ("+now.Local().Format("Jan 2, 15:04")+")") {
 		t.Fatalf(".seen persisted output = %v", ctx2.said)
 	}
 
@@ -169,7 +169,7 @@ func TestSocialRenderRangeAndCommandsAndPersistence(t *testing.T) {
 	if err := m2.HandleCommand(ctx2, w, ".seen", []string{"Nobody"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(ctx2.said) != 1 || !strings.Contains(ctx2.said[0], "No record") {
+	if len(ctx2.said) != 1 || !strings.Contains(ctx2.said[0], `"Nobody" has not been seen`) {
 		t.Fatalf(".seen unknown = %v", ctx2.said)
 	}
 

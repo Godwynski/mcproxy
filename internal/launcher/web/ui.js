@@ -441,7 +441,8 @@ async function runCommand(line, opts = {}) {
   try {
     const r = await request("/api/command", { line });
     if (opts.history !== false) pushHistory(line);
-    if (opts.toast) toast(opts.toast);
+    const said = replyLine(r.replies) || opts.toast; // what really happened beats what was asked for
+    if (said && !opts.quiet) toast(said, { error: feedLevel(said) === "err" });
     setTimeout(() => pollModules(true), 250);
     return r;
   } catch (e) {
@@ -450,6 +451,14 @@ async function runCommand(line, opts = {}) {
   }
 }
 window.runCommand = runCommand;
+
+// Saves one module setting. Unlike a command it also works before joining a game.
+async function setOption(id, setting, value) {
+  try { await request("/api/hack/set", { id, setting, value: String(value) }); }
+  catch (e) { toast(e.message, { error: true }); }
+  pollModules(true); // shows the stored value, or puts the old one back
+}
+window.setOption = setOption;
 window.runProxyCommand = runCommand;
 
 // Any button with data-cmd runs that command (Home pads, job panels, X-ray).
@@ -514,12 +523,13 @@ byId("cmd-form").addEventListener("submit", async (e) => {
 byId("panic").addEventListener("click", async (e) => {
   const btn = e.currentTarget;
   if (btn.disabled) return;
-  const wereOn = hacksCache.filter((m) => m.state === "On").map((m) => ({ id: m.hack_id, name: m.name }));
+  const wereOn = switchedOn(modulesCache?.items);
+  const undoable = wereOn.filter((m) => !m.job); // an emergency stop must not start a job again
   btn.disabled = true;
   try {
     await request("/api/command", { line: ".panic" });
     const msg = wereOn.length ? `Panic: ${wereOn.length} module${wereOn.length === 1 ? "" : "s"} and all macros off.` : "Panic: everything off.";
-    toast(msg, wereOn.length ? { action: { label: "Undo", primary: true, run: () => undoPanic(wereOn) }, timeout: 12000 } : {});
+    toast(msg, undoable.length ? { action: { label: "Undo", primary: true, run: () => undoPanic(undoable) }, timeout: 12000 } : {});
   } catch (err) {
     toast("Panic failed: " + err.message, { error: true });
   } finally {
@@ -532,9 +542,15 @@ async function undoPanic(mods) {
   for (const m of mods) {
     try { await request("/api/hack/toggle", { id: m.id, on: true }); } catch { failed.push(m.name); }
   }
-  toast(failed.length ? "Still off: " + failed.join(", ") : `Restored ${mods.length} modules (macros stay stopped).`, { error: failed.length > 0 });
+  toast(failed.length ? "Still off: " + failed.join(", ") : `Restored ${mods.length} module${mods.length === 1 ? "" : "s"}. Jobs and macros stay stopped.`, { error: failed.length > 0 });
   pollModules(true);
 }
+
+const quickCut = byId("quick-cut");
+onHealth((h) => {
+  quickCut.disabled = !inGameFromHealth(h);
+  quickCut.title = quickCut.disabled ? "Join a game first." : "Drop the connection to the server now (.cut now)";
+});
 
 // ---------- palette ----------
 const palette = byId("palette");
@@ -549,22 +565,12 @@ function paletteSource() {
   for (const id of JOB_PANELS) items.push({ kind: "job", icon: jobById(id).icon, label: jobById(id).label, keywords: "job task " + id, run: () => window.showJob?.(id) });
   for (const m of (modulesCache?.items || [])) {
     if (moduleKind(m) !== "switch") continue;
-    if (m.hack_id) {
-      items.push({
-        kind: "module", icon: moduleLook(m).icon, on: m.state === "On", label: m.name, keywords: m.hack_id + " " + (m.description || ""),
-        hint: m.state === "On" ? "Enter: turn off" : "Enter: turn on",
-        run: () => window.toggleModule?.(m.hack_id, m.state !== "On"),
-      });
-    } else {
-      const wt = worldToggle(m);
-      if (wt) {
-        items.push({
-          kind: "module", icon: moduleLook(m).icon, on: wt.on, label: m.name, keywords: m.id + " " + (m.command || "") + " " + (m.description || ""),
-          hint: wt.on ? "Enter: turn off" : "Enter: turn on",
-          run: () => runCommand(wt.command),
-        });
-      }
-    }
+    const on = m.hack_id ? m.state === "On" : worldToggle(m).on;
+    items.push({
+      kind: "module", icon: moduleLook(m).icon, on, label: m.name, keywords: [m.hack_id || m.id, m.command, m.description].join(" "),
+      hint: on ? "Enter: turn off" : "Enter: turn on",
+      run: () => window.toggleModule?.(m.hack_id || m.id, !on),
+    });
   }
   for (const line of [...cmdHistory].reverse().slice(0, 8)) items.push({ kind: "recent command", icon: "clock", label: line, run: () => runCommand(line) });
   for (const c of COMMANDS) items.push({ kind: "command", icon: "script", label: c.cmd + (c.args ? " " + c.args : ""), hint: c.hint, run: () => { cmdInput.value = c.cmd + (c.args ? " " : ""); cmdInput.focus(); } });

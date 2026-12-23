@@ -3,7 +3,7 @@ type: object
 cluster: relay
 universe: live
 status: verified
-verified_date: 2026-12-16
+verified_date: 2026-12-22
 entity: internal/proxy/relay.go
 description: Top-level Bedrock listener, session registry, reconnect policy, and World Launcher runtime provider
 ---
@@ -19,11 +19,12 @@ description: Top-level Bedrock listener, session registry, reconnect policy, and
 ## Shape
 
 - Listeners: `Listen` (RakNet) and `ListenNetherNet` (loopback `127.0.0.1` HTTP signaling + ICE `UDPMux` on the same UDP4 port, plus embedded clear-fog resource pack). The listener sets `DisableEducationPacks`, so the ResourcePackStack carries only the fog pack: gophertunnel's built-in entry `44244b83-…/0.0.1` (added for 1.26.70) makes the 1.26.70 Android client fail with "Resource pack failed to load" whenever a server pack is present (`internal/proxy/packstack_test.go`).
+- Joining: `joinTimeout` (2 minutes, `joinContext`) replaces the library's 20 s, because the game shows "Trust this server?" on a first join while the connection waits.
 - Session map: `sessions map[*session]struct{}` protected by `mu sync.RWMutex`.
 - Auto-reconnect: bounded per XUID (`maxAutoReconnects = 3` per 2 min window) using `supervise.Backoff`.
 - Runtime bridges: exposes `RunCommand`, `RunBind`, `HealthSnapshot`, `ActiveModuleCatalog`, `WorldWaypoints`, and `AutoBuildStatus`/`AutoBuildControl` to `internal/launcher`.
 
-Citations: `internal/proxy/relay.go:45-85`, `internal/proxy/relay.go:282-325`, `internal/proxy/relay.go:444`, `internal/proxy/relay.go:552`, `internal/proxy/relay.go:618`, `internal/proxy/nethernet.go:17-58`, `internal/proxy/world_bridge.go:16-52`.
+Citations: `internal/proxy/relay.go:45-85`, `internal/proxy/relay.go:282-325`, `internal/proxy/relay.go:444`, `internal/proxy/relay.go:562`, `internal/proxy/relay.go:628`, `internal/proxy/nethernet.go:17-58`, `internal/proxy/world_bridge.go:17-53`.
 
 ## Connected to
 

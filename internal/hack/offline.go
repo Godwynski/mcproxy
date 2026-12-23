@@ -180,8 +180,9 @@ func PanicFile(path string) error {
 	return writeSavedFileLocked(path, snapshotModules(mods))
 }
 
-// SavePresetFile snapshots the persisted hack configuration in hacksPath into presets.json.
-func SavePresetFile(hacksPath, name string) error {
+// SavePresetFile snapshots the persisted hack configuration in hacksPath, plus the saved world tool
+// states, into presets.json.
+func SavePresetFile(hacksPath, name string, world map[string]bool) error {
 	if err := ValidatePresetName(name); err != nil {
 		return err
 	}
@@ -191,6 +192,7 @@ func SavePresetFile(hacksPath, name string) error {
 	hacksFileMu.Lock()
 	mods, _, err := loadModulesFromFileLocked(hacksPath)
 	snap := snapshotModules(mods)
+	snap.World = world
 	hacksFileMu.Unlock()
 	if err != nil {
 		return err
@@ -209,31 +211,32 @@ func SavePresetFile(hacksPath, name string) error {
 
 // LoadPresetFile applies a saved preset from presets.json directly into hacksPath so it takes
 // effect on the next join. Unknown modules, unknown settings, invalid values, and transient
-// modules skipped while offline are returned as warnings.
-func LoadPresetFile(hacksPath, name string) ([]string, error) {
+// modules skipped while offline are returned as warnings. The preset's world tool states are
+// returned for the caller to save.
+func LoadPresetFile(hacksPath, name string) ([]string, map[string]bool, error) {
 	if err := ValidatePresetName(name); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if hacksPath == "" {
-		return nil, ErrNoConfigPath
+		return nil, nil, ErrNoConfigPath
 	}
 	p := PresetsPath(hacksPath)
 	presetFileMu.Lock()
 	pf, err := readPresetsFile(p)
 	presetFileMu.Unlock()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	snap, ok := pf.Presets[name]
 	if !ok {
-		return nil, fmt.Errorf("%w: %q", ErrPresetNotFound, name)
+		return nil, nil, fmt.Errorf("%w: %q", ErrPresetNotFound, name)
 	}
 
 	hacksFileMu.Lock()
 	defer hacksFileMu.Unlock()
 	mods, byID, err := loadModulesFromFileLocked(hacksPath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var warnings []string
@@ -270,8 +273,8 @@ func LoadPresetFile(hacksPath, name string) ([]string, error) {
 		mod.setEnabled(wantOn)
 	}
 	if err := writeSavedFileLocked(hacksPath, snapshotModules(mods)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sort.Strings(warnings)
-	return warnings, nil
+	return warnings, snap.World, nil
 }

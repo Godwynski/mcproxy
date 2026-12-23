@@ -10,38 +10,38 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-// Elytra helps with elytra flight. While you fly yourself it only shows things (speed, height,
-// angle, rockets, warnings before walls and hard landings) and swaps elytras: it never changes
-// the look or flags of your inputs, because the server re-simulates them and corrects your
-// screen whenever its result differs from what your client predicted. That made gliding stutter
-// (2026-12-18, Realm). Live on BDS with the real client: a changed look drew about 1.4 corrections
-// a second, while a glide the server opened (the client follows it) and rockets drew 0-1. So only
-// .efly (mod_elytra_pilot.go) changes the look; opening and rockets are opt-in helpers.
+// Elytra flies for you: .efly takes off and flies where you look, .efly <x> <z> flies to a place and lands
+// (mod_elytra_pilot.go). While you fly yourself it only shows things (speed, height, angle, rockets,
+// warnings before walls and hard landings) and swaps elytras: it never changes the look or flags of your
+// inputs, because the server simulates them again and corrects your screen whenever its result differs from
+// what your client predicted. When the pilot flies, the puppet owns the position instead, on the server's
+// own formulas, and the client is a viewer.
 //
-// Positions are never faked: server-authoritative movement corrects them and they never add
-// distance (elytrabench drift mode).
+// Positions are never faked: the server takes back all but 0.05 blocks of it per tick (docs/rd/elytra-flight.md).
 type Elytra struct {
 	*Base
 	mgr *Manager
 
-	hud, warn, autoOpen, autoRocket, keepHand, swapChest, spare *BoolSetting
-	openAfter, minSpeed, cruiseY, maxRockets                    *IntSetting
+	hud, warn, autoOpen, swapChest, spare *BoolSetting
+	openAfter, flyAbove                   *IntSetting
 
 	recent    []mgl32.Vec3 // eye positions of the last inputs, newest last
-	airTop    float32      // highest feet Y since the player last stood or glided
-	openWait  int          // inputs before the glide may be requested again
-	sinceFire int          // inputs since the last rocket
-	backSlot  int          // hotbar slot to go back to after rockets, -1 for none
-	backWait  int          // ticks before going back
-	pullUp    int          // inputs left of a wall-guard pull-up (autopilot only)
-	fallJump  bool         // the player pressed jump during this fall, so opening the glide is theirs
-	fallTried bool         // the glide was requested this fall; a second request would close it
-	pitch     float32      // the player's own pitch in the last input
-	warning   string       // what the flight path hits soon; shown instead of the flight line
-	warned    bool         // the warning sound has played for the current warning
-	openNext  bool         // the elytra was just swapped on for a takeoff: open the glide next input
+	eye, vel  mgl32.Vec3   // where the client was after the input before this one, and its speed
+	lastEye   mgl32.Vec3   // the same after this input
+	lastVel   mgl32.Vec3
+	airTop    float32 // highest feet Y since the player last stood or glided
+	openWait  int     // inputs before the glide may be requested again
+	sinceFire int     // inputs since the last rocket
+	backSlot  int     // hotbar slot to go back to after rockets, -1 for none
+	fallJump  bool    // the player pressed jump during this fall, so opening the glide is theirs
+	fallTried bool    // the glide was requested this fall; a second request would close it
+	pitch     float32 // the player's own pitch in the last input
+	warning   string  // what the flight path hits soon; shown instead of the flight line
+	warned    bool    // the warning sound has played for the current warning
+	openNext  bool    // the elytra was just swapped on for a takeoff: open the glide next input
 	wasGlide  bool
 	pilot     *elytraPilot
+	tower     elytraTower // the last one, to go on with after a stop
 	kit       elytraKit
 	hudShown  bool
 	hudWait   int
@@ -49,13 +49,9 @@ type Elytra struct {
 }
 
 const (
-	elytraHistory     = 6
-	elytraOpenGap     = 10 // inputs between glide requests: the server's answer takes a round trip
-	elytraRocketGap   = 20 // inputs between rockets at least
-	elytraBackTicks   = 3  // ticks a rocket slot is held before switching back
-	elytraPullUpTicks = 6
-	elytraPullUpPitch = -40
-	elytraFlarePitch  = -20
+	elytraHistory   = 6
+	elytraOpenGap   = 10 // inputs between glide requests: the server's answer takes a round trip
+	elytraRocketGap = 20 // inputs between rockets at least
 	// elytraGlidePitch is the pitch that glides furthest per block of height (about 9.6:1 at
 	// 30 blocks/s in the vanilla glide physics; 0-5° are all within 1%, nose up stalls).
 	elytraGlidePitch = 3
@@ -70,21 +66,16 @@ func init() { Register(func() Module { return NewElytra() }) }
 // NewElytra returns a disabled Elytra module.
 func NewElytra() *Elytra {
 	b := NewBase("elytra", "Elytra", CatMovement,
-		"Shows speed, height and the best glide angle while you glide, warns before walls and hard landings, and swaps elytras. It does not steer while you fly yourself. To fly somewhere on its own, use Jobs → Elytra flight (.efly <x> <z>).")
+		"Flies for you, without rockets once it is up: .efly flies where you look, .efly <x> <z> flies to a place and lands (Jobs → Elytra flight). While you fly yourself it shows speed, height and the best glide angle, and warns before walls and hard landings.")
 	m := &Elytra{Base: b, backSlot: -1}
-	b.Section("While you glide")
+	b.Section("Flying for you (Jobs → Elytra flight)")
+	m.flyAbove = b.Int("fly_above", "Stay above Y on the way to a place", 100, 0, 300)
+	b.Section("While you fly yourself")
 	m.hud = b.Bool("hud", "Show speed, height, angle and rockets", true)
 	m.warn = b.Bool("warn", "Warn before walls and hard landings", true)
 	// New ids on purpose: the old auto_open was on by default and saved as on.
-	b.Section("Done for you")
 	m.autoOpen = b.Bool("open_on_fall", "Open the elytra when you fall", false)
 	m.openAfter = b.Int("fall_blocks", "After falling (blocks)", 8, 4, 30)
-	m.autoRocket = b.Bool("auto_rocket", "Fire a rocket when you slow down", false)
-	m.minSpeed = b.Int("min_speed", "Slow means under (blocks/s)", 20, 5, 60)
-	m.keepHand = b.Bool("keep_hand", "Switch back to your item after a rocket", true)
-	b.Section("Fly to (Jobs → Elytra flight)")
-	m.cruiseY = b.Int("cruise_y", "Cruise height (Y)", 160, 70, 300)
-	m.maxRockets = b.Int("max_rockets", "Rockets per flight at most", 64, 1, 512)
 	b.Section("Elytra swap")
 	m.swapChest = b.Bool("swap_chest", "Wear a chestplate when not flying (to fly: rockets in hand, jump, jump again)", false)
 	m.spare = b.Bool("spare", "Swap in a spare elytra before it breaks", true)
@@ -93,11 +84,12 @@ func NewElytra() *Elytra {
 
 func (m *Elytra) setManager(mgr *Manager) { m.mgr = mgr }
 
-// Commands implements Commander: .efly flies somewhere, takes off, or stops.
+// Commands implements Commander: .efly flies where you look, somewhere, lands, or stops.
 func (m *Elytra) Commands() []string { return []string{".efly"} }
 
 func (m *Elytra) OnEnable(_ Ctx, _ *World) error {
-	m.recent, m.pullUp, m.openWait, m.sinceFire = m.recent[:0], 0, 0, elytraRocketGap
+	m.eye, m.lastEye = mgl32.Vec3{}, mgl32.Vec3{}
+	m.recent, m.openWait, m.sinceFire = m.recent[:0], 0, elytraRocketGap
 	m.told = map[string]bool{}
 	return nil
 }
@@ -108,7 +100,7 @@ func (m *Elytra) OnDisable(ctx Ctx, w *World) error {
 	}
 	m.syncWorldState(w)
 	m.returnSlot(ctx, w)
-	m.clearHUD(ctx)
+	m.clearHUD(w)
 	return nil
 }
 
@@ -166,6 +158,7 @@ func (m *Elytra) track(w *World, p *packet.PlayerAuthInput) {
 	if len(m.recent) > elytraHistory {
 		m.recent = m.recent[1:]
 	}
+	m.eye, m.vel, m.lastEye, m.lastVel = m.lastEye, m.lastVel, p.Position, p.Delta
 	m.pitch = p.Pitch
 	feet := p.Position.Y() - EyeHeight
 	if w.Self.OnGround || w.Self.Gliding || feet > m.airTop {
@@ -182,13 +175,6 @@ func (m *Elytra) track(w *World, p *packet.PlayerAuthInput) {
 func inputHas(p *packet.PlayerAuthInput, flag int) bool {
 	return p.InputData.Present() && p.InputData.Len() > flag && p.InputData.Load(flag)
 }
-
-func setLook(p *packet.PlayerAuthInput, pitch, yaw float32) {
-	p.Pitch, p.InteractPitch = pitch, pitch
-	p.Yaw, p.HeadYaw, p.InteractYaw = yaw, yaw, yaw
-}
-
-func setPitch(p *packet.PlayerAuthInput, pitch float32) { p.Pitch, p.InteractPitch = pitch, pitch }
 
 // requestOpen asks the server to open the glide. Sent while the server already says gliding it
 // would close it instead (elytrabench rescue), so it is only sent when it says not.
@@ -220,8 +206,7 @@ func isLiquid(name string) bool {
 	return strings.Contains(n, "water") || strings.Contains(n, "lava")
 }
 
-// OnClientPacket steers: the autopilot when flying somewhere, else the assists the player chose.
-// The wall guard goes last so it can overrule any pitch.
+// OnClientPacket flies: the pilot when it has the controls, else the help the player chose.
 func (m *Elytra) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
 	p, ok := pk.(*packet.PlayerAuthInput)
 	if !ok {
@@ -232,19 +217,17 @@ func (m *Elytra) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Pac
 		m.openWait--
 	}
 	m.sinceFire++
-	if m.yield() || !p.InputData.Present() || p.InputData.Len() <= packet.InputFlagStartGliding {
+	if m.yield() {
+		m.endFlight(ctx, w, "Elytra: flight stopped, VoidRescue has the controls.")
+		return p, false
+	}
+	if !p.InputData.Present() || p.InputData.Len() <= packet.InputFlagStartGliding {
 		return p, false
 	}
 	gliding := w.Self.Gliding
 	m.warning = ""
 	if m.pilot != nil {
-		if done, msg := m.pilot.steer(m, ctx, w, p); done {
-			m.endFlight(ctx, w, msg)
-		}
-		if gliding && m.pilot != nil && m.pilot.phase < pilotLand {
-			m.guard(w, p)
-		}
-		return p, false
+		return m.fly(ctx, w, p), false
 	}
 	// You fly yourself: never change where the input looks (that is what made the game stutter).
 	if gliding && m.warn.Value {
@@ -258,12 +241,52 @@ func (m *Elytra) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Pac
 			m.fallTried = true
 		}
 	}
-	if gliding && m.autoRocket.Value && p.Pitch < 25 && m.speed(w) < float32(m.minSpeed.Value) {
-		if m.fire(ctx, w, p) {
-			m.backWait = elytraBackTicks
+	return p, false
+}
+
+// fly lets the pilot make this input. The proxy owns the player's position while it does.
+func (m *Elytra) fly(ctx Ctx, w *World, p *packet.PlayerAuthInput) *packet.PlayerAuthInput {
+	pl := m.pilot
+	if !pl.pup.engaged {
+		if m.eye == (mgl32.Vec3{}) {
+			return p // just switched on: the flight starts from the input before, so with the next one
+		}
+		pl.pup.takeWing(w, m.eye, m.vel, p.Yaw)
+		pl.pitch, pl.yaw = p.Pitch, p.Yaw
+		pl.crest = pl.pup.body.feet[1]
+		pl.hold = pl.crest
+		pl.best = pl.distance()
+		if !pl.free && pl.pup.body.onGround { // standing still: turn the view to where the flight goes
+			pl.yaw = bearingYaw(pl.x-pl.pup.body.feet[0], pl.z-pl.pup.body.feet[2])
+			_ = ctx.SendToClient(&packet.MovePlayer{
+				EntityRuntimeID: w.Self.RuntimeID, Position: pl.pup.eye(), Yaw: pl.yaw, HeadYaw: pl.yaw,
+				Mode: packet.MoveModeReset, OnGround: true, Tick: p.Tick,
+			})
 		}
 	}
-	return p, false
+	if why := m.landedShort(ctx, w); why != "" {
+		out := pl.pup.fly(ctx, w, p, flyInput{pitch: p.Pitch, yaw: p.Yaw})
+		m.endFlight(ctx, w, "Elytra: "+why)
+		return out
+	}
+	if pl.towering {
+		if out, end := m.climbTower(ctx, w, p); end != "" {
+			out = pl.pup.fly(ctx, w, p, flyInput{pitch: p.Pitch, yaw: p.Yaw})
+			m.endFlight(ctx, w, end)
+			return out
+		} else if out != nil {
+			return out
+		}
+	}
+	in, done, msg := pl.steer(m, ctx, w, p)
+	if done {
+		in = flyInput{pitch: pl.pitch, yaw: pl.yaw}
+	}
+	out := pl.pup.fly(ctx, w, p, in)
+	if done {
+		m.endFlight(ctx, w, msg)
+	}
+	return out
 }
 
 // takeoff makes the vanilla takeoff work with a chestplate on (swap_chest):
@@ -337,58 +360,25 @@ func solidAt(w *World, at mgl32.Vec3) bool {
 	return ok && isSolidGround(name)
 }
 
-// guard pulls up when a known solid block lies in the flight path within about a second.
-func (m *Elytra) guard(w *World, p *packet.PlayerAuthInput) {
-	if m.pullUp == 0 && wallAhead(w, m.feet(w), m.velocity()) {
-		m.pullUp = elytraPullUpTicks
-	}
-	if m.pullUp > 0 {
-		m.pullUp--
-		setPitch(p, min(p.Pitch, elytraPullUpPitch))
-	}
-}
-
-// wallAhead looks along the horizontal flight direction, a second of flight far (at least 6
-// blocks), at feet and head height, for a known solid block.
-func wallAhead(w *World, feet, vel mgl32.Vec3) bool {
-	h := mgl32.Vec2{vel.X(), vel.Z()}
-	speed := h.Len()
-	if speed < 0.3 {
-		return false
-	}
-	dir := h.Mul(1 / speed)
-	reach := max(6, speed*20)
-	for d := float32(1); d <= reach; d++ {
-		x, z := feet.X()+dir.X()*d, feet.Z()+dir.Y()*d
-		for dy := float32(0); dy <= 1; dy++ {
-			if name, ok := w.Block(int32(floorF(x)), int32(floorF(feet.Y()+dy)), int32(floorF(z))); ok && isSolidGround(name) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// heightAboveGround is how far the feet are above the first known solid block below, looking at
-// most limit blocks down; ok is false when nothing solid is known that close.
-func heightAboveGround(w *World, feet mgl32.Vec3, limit int) (float32, bool) {
-	x, z := int32(floorF(feet.X())), int32(floorF(feet.Z()))
-	top := int32(floorF(feet.Y()))
-	for y := top; y >= top-int32(limit); y-- {
-		if name, ok := w.Block(x, y, z); ok && isSolidGround(name) {
-			return feet.Y() - float32(y+1), true
-		}
-	}
-	return 0, false
-}
-
 func (m *Elytra) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
-	switch pk.(type) {
+	switch p := pk.(type) {
+	case *packet.MovePlayer:
+		if p.EntityRuntimeID == w.Self.RuntimeID { // moved by the server: the last inputs say nothing any more
+			m.recent = m.recent[:0]
+			m.eye, m.lastEye = mgl32.Vec3{}, mgl32.Vec3{}
+		}
 	case *packet.Respawn, *packet.ChangeDimension:
 		if m.pilot != nil {
 			m.endFlight(ctx, w, "Elytra: flight stopped (respawn or dimension change).")
 		}
 		m.recent = m.recent[:0]
+		m.eye, m.lastEye = mgl32.Vec3{}, mgl32.Vec3{}
+	}
+	if m.pilot != nil {
+		m.pilot.pup.onFlight(w, pk)
+		if m.pilot.pup.onServer(w, pk) {
+			return nil, true
+		}
 	}
 	return pk, false
 }
@@ -398,11 +388,7 @@ func (m *Elytra) OnTick(ctx Ctx, w *World) error {
 		m.endFlight(ctx, w, "Elytra: flight stopped, you died.")
 	}
 	if m.backSlot >= 0 && m.pilot == nil {
-		if m.backWait > 0 {
-			m.backWait--
-		} else {
-			m.returnSlot(ctx, w)
-		}
+		m.returnSlot(ctx, w)
 	}
 	m.kit.tick(m, ctx, w)
 	if w.Self.Gliding != m.wasGlide {
@@ -416,7 +402,7 @@ func (m *Elytra) OnTick(ctx Ctx, w *World) error {
 
 // returnSlot switches back to the item held before the rockets.
 func (m *Elytra) returnSlot(ctx Ctx, w *World) {
-	if m.backSlot >= 0 && m.keepHand.Value && w.Self.HeldSlot != m.backSlot {
+	if m.backSlot >= 0 && w.Self.HeldSlot != m.backSlot {
 		equipHotbarSlot(ctx, w, m.backSlot)
 	}
 	m.backSlot = -1
@@ -425,21 +411,24 @@ func (m *Elytra) returnSlot(ctx Ctx, w *World) {
 
 // statusLine is the flight summary for the web UI's Jobs panel and Home, "" when not flying.
 func (m *Elytra) statusLine(w *World) string {
-	feet := m.feet(w)
+	feet, speed := m.feet(w), m.speed(w)
 	var parts []string
 	switch {
+	case m.pilot != nil && m.pilot.towering:
+		return fmt.Sprintf("Building a tower to jump off, %d of %d blocks", m.tower.col.Y-m.tower.base, m.tower.top-m.tower.base)
 	case m.pilot != nil:
-		parts = append(parts, m.pilot.status(feet))
+		feet, speed = m.pilot.pup.body.feet, m.pilot.speed()*20
+		parts = append(parts, m.pilot.status())
 	case w.Self.Gliding:
 		parts = append(parts, "Gliding")
 	default:
 		return ""
 	}
-	parts = append(parts, fmt.Sprintf("%.0f blocks/s", m.speed(w)), fmt.Sprintf("Y %.0f", feet.Y()))
+	parts = append(parts, fmt.Sprintf("%.0f blocks/s", speed), fmt.Sprintf("Y %.0f", feet.Y()))
 	if m.pilot == nil {
 		parts = append(parts, noseWord(m.pitch))
 	}
-	parts = append(parts, rocketsWord(w.CountItem("firework_rocket")))
+	parts = append(parts, Count(w.CountItem("firework_rocket"), "rocket"))
 	if left, maxDur, ok := wornElytraDurability(w); ok {
 		parts = append(parts, fmt.Sprintf("elytra %d%%", left*100/maxDur))
 	}
@@ -462,7 +451,7 @@ func noseWord(pitch float32) string {
 func (m *Elytra) drawHUD(ctx Ctx, w *World) error {
 	if !w.Self.Gliding || (!m.hud.Value && m.warning == "") {
 		m.warned = false
-		m.clearHUD(ctx)
+		m.clearHUD(w)
 		return nil
 	}
 	text := "§e" + m.statusLine(w)
@@ -484,62 +473,79 @@ func (m *Elytra) drawHUD(ctx Ctx, w *World) error {
 		m.hudWait = elytraHUDTicks / 2
 	}
 	m.hudShown = true
-	prio := ActionbarHUD
+	prio := ActionbarTask
 	if m.warning != "" {
 		prio = ActionbarWarn
 	}
 	return w.ShowActionbar(ctx, prio, text, 30, 5)
 }
 
-func (m *Elytra) clearHUD(ctx Ctx) {
+func (m *Elytra) clearHUD(w *World) {
 	if m.hudShown {
 		m.hudShown = false
 		m.hudWait = 0
-		_ = ctx.SendToClient(&packet.SetTitle{ActionType: packet.TitleActionClear})
+		w.ReleaseActionbar(ActionbarTask)
 	}
 }
 
-// HandleCommand: .efly <x> <z> | .efly up | .efly stop.
+// HandleCommand: .efly | .efly <x> <z> | .efly land | .efly stop. The session turns a waypoint's name into x and z.
 func (m *Elytra) HandleCommand(ctx Ctx, w *World, _ string, args []string) error {
-	usage := "Usage: .efly <x> <z> (fly there) | .efly up (take off) | .efly stop"
-	if len(args) == 1 && (args[0] == "stop" || args[0] == "cancel") {
-		if m.pilot == nil {
-			return ctx.Say("Elytra: not flying anywhere.")
-		}
-		m.endFlight(ctx, w, "Elytra: flight stopped. You're still gliding: steer to land.")
-		return nil
-	}
-	var pl *elytraPilot
+	const usage = "Usage: .efly (fly where you look, again to stop) | .efly <x> <z> or .efly <waypoint> (fly there and land) | .efly land | .efly stop"
+	pl := &elytraPilot{pup: newPuppet()}
 	feet := m.feet(w)
+	word := ""
+	if len(args) == 1 {
+		word = strings.ToLower(args[0]) // phone keyboards start with a capital
+	}
 	switch {
-	case len(args) == 1 && args[0] == "up":
-		pl = &elytraPilot{takeoffOnly: true}
+	case word == "stop" || word == "cancel" || len(args) == 0 && m.pilot != nil || word == "land" && m.pilot != nil && m.pilot.towering:
+		if m.pilot == nil {
+			return ctx.Say("Elytra: not flying.")
+		}
+		if up := m.tower.col.Y - m.tower.base; m.pilot.towering && up > 0 {
+			m.endFlight(ctx, w, fmt.Sprintf("Elytra: stopped on a tower %s high. Dig down, or start again here to go on with it.", Count(int(up), "block")))
+			return nil
+		}
+		m.endFlight(ctx, w, "Elytra: flight stopped. You have the controls.")
+		return nil
+	case word == "land":
+		if m.pilot != nil {
+			m.pilot.down = true
+			return ctx.Say("Elytra: landing.")
+		}
+		if !w.Self.Gliding {
+			return ctx.Say("Elytra: not flying.")
+		}
+		pl.down, pl.free = true, true
+	case len(args) == 0:
+		pl.free = true
 	case len(args) == 2:
 		x, errX := parseCoord(args[0], feet.X())
 		z, errZ := parseCoord(args[1], feet.Z())
 		if errX != nil || errZ != nil {
 			return ctx.Say("Elytra: bad coordinates. " + usage)
 		}
-		pl = &elytraPilot{x: float32(x) + 0.5, z: float32(z) + 0.5}
+		pl.x, pl.z = float32(x)+0.5, float32(z)+0.5
 	default:
-		if m.pilot != nil {
-			return ctx.Say("Elytra: " + m.pilot.status(feet) + ". " + usage)
-		}
 		return ctx.Say(usage)
 	}
-	if err := m.canFly(w, pl.takeoffOnly); err != "" {
+	if err := m.canFly(w, pl); err != "" {
 		return ctx.Say("Elytra: " + err)
 	}
 	if !m.Enabled() { // the manager holds its lock while a command runs: switch on directly
 		_ = m.OnEnable(ctx, w)
 		m.setEnabled(true)
 	}
-	if m.pilot != nil {
-		m.endFlight(ctx, w, "")
+	if old := m.pilot; old != nil { // a new destination in the air: go on from here
+		pl.pup, pl.phase, pl.pitch, pl.yaw, pl.crest, pl.hold = old.pup, old.phase, old.pitch, old.yaw, old.crest, old.pup.body.feet[1]
+		pl.columns, pl.tower, pl.rising, pl.since, pl.used, pl.towering = old.columns, old.tower, old.rising, old.since, old.used, old.towering
+		if pl.phase == pilotLand {
+			pl.phase = pilotCruise
+		}
+		pl.best = float32(math.Inf(1))
 	}
-	pl.best, pl.phase = float32(math.Inf(1)), pilotTakeoff
-	if w.Self.Gliding {
-		pl.phase = pilotClimb
+	if m.pilot == nil && w.Self.OnGround && !w.Self.Gliding && w.CountItem("firework_rocket") == 0 {
+		m.tower, pl.towering = m.towerFor(w, pl, footCell(w, feet)), true
 	}
 	m.pilot = pl
 	m.syncWorldState(w)
@@ -547,34 +553,71 @@ func (m *Elytra) HandleCommand(ctx Ctx, w *World, _ string, args []string) error
 	if !elytraWorn(w) {
 		m.kit.wearElytra(ctx, w)
 	}
-	if pl.takeoffOnly {
-		return ctx.Say("Elytra: taking off.")
+	if pl.towering {
+		m.sayTower(ctx)
 	}
-	return ctx.Say(fmt.Sprintf("Elytra: flying to %d %d (%.0f blocks) at Y %d. .efly stop to take over.",
-		int(floorF(pl.x)), int(floorF(pl.z)), pl.distance(feet), m.cruiseY.Value))
+	switch {
+	case pl.down:
+		return ctx.Say("Elytra: landing.")
+	case pl.free:
+		return ctx.Say("Elytra: flying where you look. Look up to climb, down to sink. .efly land to land, .efly to take over.")
+	}
+	d := float32(math.Hypot(float64(pl.x-feet.X()), float64(pl.z-feet.Z())))
+	return ctx.Say(fmt.Sprintf("Elytra: flying to %d %d, %.0f blocks, %s. .efly stop to take over.",
+		int(floorF(pl.x)), int(floorF(pl.z)), d, flightTime(d)))
 }
 
 // canFly says why a flight cannot start, or "".
-func (m *Elytra) canFly(w *World, takeoffOnly bool) string {
+func (m *Elytra) canFly(w *World, pl *elytraPilot) string {
+	feet := m.feet(w)
+	standing := w.Self.OnGround && !w.Self.Gliding
+	_, floating := w.Effect(packet.EffectSlowFalling)
+	at := posFromVec3(feet)
+	in, _ := w.Block(at.X, at.Y, at.Z)
 	switch {
 	case w.Self.Dead:
 		return "you are dead."
-	case !takeoffOnly && w.Self.Dimension == 1:
-		return "flying somewhere works in the Overworld and the End, not the Nether (too many walls). .efly up still takes off."
+	case w.Self.Dimension == 1:
+		return "there is no room to fly in the Nether: it needs open sky."
 	case !elytraWorn(w) && findItem(w, "elytra", 0, len(w.Inventory)) < 0:
 		return "no elytra worn or in your inventory."
-	case w.CountItem("firework_rocket") == 0:
-		return "no firework rockets: it needs them to take off and climb."
+	case !w.Self.Gliding && isLiquid(in):
+		return "you are in " + plainName(strings.Replace(in, "flowing_", "", 1)) + ". Get out first."
+	case standing && roofAbove(w, feet):
+		return "there is a roof above you. Go outside first."
+	case floating:
+		return "Slow Falling makes the elytra crawl. Drink milk or wait until it ends."
 	case m.otherMover(w) != "":
 		return m.otherMover(w) + " is moving you; stop it first."
 	case m.yield():
 		return "VoidRescue is busy saving you."
+	case standing && w.CountItem("firework_rocket") == 0:
+		return m.noTower(w, pl, footCell(w, feet))
 	}
 	return ""
 }
 
+// roofAbove reports a known block that a takeoff would hit.
+func roofAbove(w *World, feet mgl32.Vec3) bool {
+	x, y, z := int32(floorF(feet.X())), int32(floorF(feet.Y())), int32(floorF(feet.Z()))
+	for up := int32(2); up <= 60; up++ {
+		if name, ok := w.Block(x, y+up, z); ok && isSolidGround(name) {
+			return true
+		}
+	}
+	return false
+}
+
 // endFlight stops the autopilot, says msg (if any) and gives the hand back.
 func (m *Elytra) endFlight(ctx Ctx, w *World, msg string) {
+	if m.pilot == nil {
+		return
+	}
+	pup := m.pilot.pup
+	if pup.engaged && pup.body.onGround {
+		pup.release(ctx, w, w.Self.Yaw, w.Self.Pitch)
+	}
+	pup.engaged = false // in the air the client is in step already and glides on
 	m.pilot = nil
 	m.syncWorldState(w)
 	m.returnSlot(ctx, w)

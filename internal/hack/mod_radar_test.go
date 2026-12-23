@@ -28,12 +28,12 @@ func TestRadar_Closest8DirectionsAndDedup(t *testing.T) {
 	spawnPlayer(w, 10, "NorthP", mgl32.Vec3{0, 65.62, -10})
 	spawnPlayer(w, 11, "NorthEastP", mgl32.Vec3{10, 65.62, -10})
 	spawnPlayer(w, 12, "EastP", mgl32.Vec3{15, 65.62, 0})
-	spawnMob(w, 13, "minecraft:skeleton", mgl32.Vec3{15, 64, 15}) // SE
-	spawnMob(w, 14, "minecraft:creeper", mgl32.Vec3{0, 64, 25})   // S
-	spawnMob(w, 15, "minecraft:spider", mgl32.Vec3{-20, 64, 20})  // SW
-	spawnMob(w, 16, "minecraft:witch", mgl32.Vec3{-30, 64, 0})    // W
-	spawnMob(w, 17, "minecraft:blaze", mgl32.Vec3{-25, 64, -25})  // NW
-	spawnPlayer(w, 18, "FarP", mgl32.Vec3{0, 65.62, -60})         // 9th closest -> excluded
+	spawnMob(w, 13, "minecraft:skeleton", mgl32.Vec3{15, 64, 15})           // SE
+	spawnMob(w, 14, "minecraft:creeper", mgl32.Vec3{0, 64, 25})             // S
+	spawnMob(w, 15, "minecraft:spider", mgl32.Vec3{-20, 64, 20})            // SW
+	spawnMob(w, 16, "minecraft:zombie_villager_v2", mgl32.Vec3{-30, 64, 0}) // W
+	spawnMob(w, 17, "minecraft:blaze", mgl32.Vec3{-25, 64, -25})            // NW
+	spawnPlayer(w, 18, "FarP", mgl32.Vec3{0, 65.62, -60})                   // 9th closest -> excluded
 
 	// 19 ticks: nothing printed yet.
 	for range 19 {
@@ -49,7 +49,7 @@ func TestRadar_Closest8DirectionsAndDedup(t *testing.T) {
 		t.Fatalf("expected 1 radar message, got %d", len(ctx.said))
 	}
 	msg := ctx.said[0]
-	for _, want := range []string{"Radar (8)", "NorthP", " N", "NorthEastP", " NE", "EastP", " E", "skeleton", " SE", "creeper", " S", "spider", " SW", "witch", " W", "blaze", " NW"} {
+	for _, want := range []string{"Radar (9, nearest 8)", "NorthP", " N", "NorthEastP", " NE", "EastP", " E", "skeleton", " SE", "creeper", " S", "spider", " SW", "zombie villager ", " W", "blaze", " NW"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("expected %q in radar output %q", want, msg)
 		}

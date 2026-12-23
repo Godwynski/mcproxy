@@ -5,8 +5,8 @@
   const list = byId("panel");
   const search = byId("mod-search");
   const chipsBox = byId("mod-chips");
-  const pending = new Map();   // hack_id -> wanted boolean
-  const errors = new Map();    // hack_id -> message
+  const pending = new Map();   // keyOf -> wanted boolean
+  const errors = new Map();    // keyOf -> message
   let filter = store.get("ui.modsFilter", "all");
   const sheet = byId("mod-sheet");
   const sheetBody = byId("mod-sheet-body");
@@ -16,14 +16,16 @@
   let data = { items: [], defaults: {}, in_game: false };
   const rows = new Map();      // id -> { root, sig }
   let settingWrites = 0;
+  let settingIds = 0;
 
   const groupOf = (m) => categoryOf(m);
+  const keyOf = (m) => m.hack_id || m.id; // what /api/hack/toggle and /api/hack/set call it
   const pinKey = (m) => (m.hack_id ? m.hack_id : "w:" + m.id);
   const isOn = (m) => (m.hack_id ? m.state === "On" : Boolean(worldToggle(m)?.on));
   let running = [];
   const isLive = () => (data.items || []).some((m) => m.hack_id && (m.state === "On" || m.state === "Off"));
   function canToggle(m) {
-    const editable = isLive() && (m.state === "On" || m.state === "Off") && m.available !== false;
+    const editable = isLive() && (worldToggle(m) || m.state === "On" || m.state === "Off") && m.available !== false;
     return editable && (data.in_game || !m.transient);
   }
   function savePins() {
@@ -32,27 +34,29 @@
   }
 
   // ---------- toggling ----------
-  function setLocalState(id, on) {
-    const m = (modulesCache?.items || []).find((x) => x.hack_id === id);
-    if (m) { m.state = on ? "On" : "Off"; publishModules(modulesCache); }
+  const findModule = (id) => (modulesCache?.items || []).find((x) => keyOf(x) === id);
+  function setLocalState(id, state) {
+    const m = findModule(id);
+    if (m) { m.state = state; publishModules(modulesCache); }
   }
   async function toggleModule(id, on, opts = {}) {
-    const m = hacksCache.find((x) => x.hack_id === id);
+    const m = findModule(id);
     if (!m || pending.has(id)) return;
+    const before = m.state;
     if (!canToggle(m)) {
       toast(m.transient && !data.in_game ? m.name + " needs an active game session." : m.name + " can't be changed right now.", { error: true });
       return;
     }
     pending.set(id, on);
     errors.delete(id);
-    setLocalState(id, on);
+    setLocalState(id, (on ? "On" : "Off") + (/ \(.*\)$/.exec(before)?.[0] || ""));
     await window.holdModules(async () => {
       try {
         await request("/api/hack/toggle", { id, on });
         if (opts.undo || !on) toast(`${m.name} ${on ? "on" : "off"}`, { action: { label: "Undo", run: () => toggleModule(id, !on) }, timeout: 5000 });
       } catch (e) {
         errors.set(id, e.message);
-        setLocalState(id, !on);
+        setLocalState(id, before);
         toast(`${m.name}: ${e.message}`, { error: true });
       } finally {
         pending.delete(id);
@@ -130,10 +134,11 @@
   }
   function settingControl(m, c) {
     const modKey = m.hack_id || m.id;
-    const live = m.hack_id ? isLive() : data.in_game && m.available !== false;
+    const live = isLive() && m.available !== false && (m.id !== "xray" || c.id !== "search" || data.in_game);
     const def = data.defaults?.[modKey]?.[c.id];
     const row = el("div", "setting");
     const name = el("label", "s-name", c.name);
+    if (!live) row.title = !isLive() ? "Proxy offline." : m.reason || "Join a game to search for a block.";
     const ctl = el("div", "s-ctl");
     const out = el("span", "s-out");
     out.setAttribute("role", "status");
@@ -161,7 +166,7 @@
       };
       if (delay) timer = setTimeout(go, delay); else go();
     };
-    const id = "set-" + modKey + "-" + c.id;
+    const id = "set-" + modKey + "-" + c.id + "-" + ++settingIds; // two jobs can show the same setting
     name.htmlFor = id;
     if (c.type === "bool") {
       const input = el("input");
@@ -173,7 +178,7 @@
     } else if (c.type === "enum") {
       const input = el("select", "sel sm");
       input.id = id; input.disabled = !live;
-      for (const o of c.options || []) { const op = el("option", "", o); op.value = o; op.selected = o === c.value; input.append(op); }
+      for (const o of c.options || []) { const op = el("option", "", optionLabel(o)); op.value = o; op.selected = o === c.value; input.append(op); }
       input.addEventListener("change", () => save(input.value));
       apply = (v) => { input.value = String(v); };
       ctl.append(input);
@@ -227,7 +232,6 @@
   // What a tile does, and the button in its settings: switch the module, or open the view that owns it.
   function primary(m) {
     const kind = moduleKind(m);
-    const wt = worldToggle(m);
     if (kind === "job") {
       const job = jobById(jobForModule(m.hack_id));
       return { opens: true, on: running.includes(job.id), label: "Open in Jobs", title: "Open " + job.label + " in Jobs", run: () => window.showJob?.(job.id) };
@@ -236,15 +240,9 @@
     if (kind !== "switch") return null;
     const on = isOn(m);
     const act = { on, label: on ? "Turn off" : "Turn on", title: m.description || m.name };
-    if (wt) {
-      act.disabled = !data.in_game || m.available === false;
-      if (act.disabled) act.title = !data.in_game ? "Join a game to change " + m.name + "." : (m.reason || m.name + " is unavailable here.");
-      act.run = () => runCommand(wt.command, { toast: m.name + (on ? " off" : " on") });
-    } else {
-      act.disabled = !canToggle(m); // a switch still on its way keeps its focus; toggleModule ignores a second press
-      if (act.disabled) act.title = !isLive() ? "Proxy offline." : m.transient && !data.in_game ? m.name + " needs an active game." : (m.reason || m.name + " can't be changed right now.");
-      act.run = () => toggleModule(m.hack_id, !on);
-    }
+    act.disabled = !canToggle(m); // a switch still on its way keeps its focus; toggleModule ignores a second press
+    if (act.disabled) act.title = !isLive() ? "Proxy offline." : m.transient && !data.in_game ? m.name + " needs an active game." : (m.reason || m.name + " can't be changed right now.");
+    act.run = () => toggleModule(keyOf(m), !on);
     return act;
   }
 
@@ -339,14 +337,14 @@
 
   // ---------- rows ----------
   function rowSig(m) {
-    return JSON.stringify([m.state, m.available, pending.get(m.hack_id), errors.get(m.hack_id), openId === m.id,
+    return JSON.stringify([m.state, m.available, pending.get(keyOf(m)), errors.get(keyOf(m)), openId === m.id,
       window.bindKeyFor?.(m.hack_id || m.command) || "", isLive(), data.in_game, running.includes(jobForModule(m.hack_id))]);
   }
   function buildRow(m) {
     const id = m.id;
     const act = primary(m);
     const open = openId === id;
-    const root = el("div", "mod" + (act?.on ? " is-on" : "") + (open ? " open" : "") + (pending.has(m.hack_id) ? " pending" : ""));
+    const root = el("div", "mod" + (act?.on ? " is-on" : "") + (open ? " open" : "") + (pending.has(keyOf(m)) ? " pending" : ""));
     root.setAttribute("role", "listitem");
     root.dataset.id = id;
     if (m.hack_id) root.dataset.hackId = m.hack_id;
@@ -364,7 +362,7 @@
     main.addEventListener("click", () => (act ? act.run() : openSheet(id)));
     main.append(el("span", "mod-name" + (act?.opens ? " opens" : ""), look.name));
     // The name always gets the first line; everything that qualifies it shares the second.
-    const err = errors.get(m.hack_id);
+    const err = errors.get(keyOf(m));
     if (err) main.append(el("span", "mod-err", err));
     else {
       const desc = el("span", "mod-desc");
@@ -528,14 +526,15 @@
     }));
   }
   async function loadPreset(name) {
-    const before = hacksCache.filter((m) => m.state === "On").map((m) => m.hack_id);
+    const before = switchedOn(modulesCache?.items).map((m) => m.id);
     try {
-      await request("/api/presets", { action: "load", name });
+      const res = await request("/api/presets", { action: "load", name });
       await window.refreshModules();
-      const after = new Set(hacksCache.filter((m) => m.state === "On").map((m) => m.hack_id));
+      const after = new Set(switchedOn(modulesCache?.items).map((m) => m.id));
       const was = new Set(before);
       const changes = [...new Set([...before, ...after])].filter((id) => was.has(id) !== after.has(id)).map((id) => ({ id, on: was.has(id) }));
-      toast(`Loaded ${name} (${changes.length} change${changes.length === 1 ? "" : "s"})`, changes.length ? {
+      const warnings = res.warnings || [];
+      toast(`Loaded ${name} (${changes.length} change${changes.length === 1 ? "" : "s"})` + (warnings.length ? ". " + warnings.join("; ") : ""), changes.length ? {
         action: { label: "Undo", run: async () => {
           for (const c of changes) { try { await request("/api/hack/toggle", c); } catch { /* reported by state */ } }
           window.refreshModules();

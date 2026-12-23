@@ -347,22 +347,22 @@ func ConvertCoords(x, z float32, dim int32) (convX, convZ int, targetDim int32, 
 func (t *Tracker) FormatHUD(selected *Waypoint, latency time.Duration, hasLatency bool) string {
 	snap := t.Snapshot()
 
-	latStr := "n/a"
+	ping := ""
 	if hasLatency && latency >= 0 {
-		latStr = fmt.Sprintf("%dms", latency.Round(time.Millisecond).Milliseconds())
+		ping = fmt.Sprintf(" | %dms", latency.Round(time.Millisecond).Milliseconds())
 	}
 
 	dimTag := DimensionTag(snap.Dimension)
 	if !snap.HasPosition {
-		return fmt.Sprintf("XYZ: -- | -- | %s | 0.0 b/s | %s", dimTag, latStr)
+		return fmt.Sprintf("XYZ: -- | %s%s", dimTag, ping)
 	}
 
 	bx := int(math.Floor(float64(snap.X)))
 	by := int(math.Floor(float64(snap.Y)))
 	bz := int(math.Floor(float64(snap.Z)))
 
-	base := fmt.Sprintf("XYZ: %d, %d, %d | %s | %s | %.1f b/s | %s",
-		bx, by, bz, snap.Heading, dimTag, snap.Speed, latStr)
+	base := fmt.Sprintf("XYZ: %d, %d, %d | %s | %s | %.1f b/s%s",
+		bx, by, bz, snap.Heading, dimTag, snap.Speed, ping)
 
 	if selected == nil {
 		return base
@@ -370,8 +370,8 @@ func (t *Tracker) FormatHUD(selected *Waypoint, latency time.Duration, hasLatenc
 
 	g := Guidance(snap.X, snap.Y, snap.Z, snap.Yaw, snap.Dimension, *selected)
 	if g.SameDimension {
-		return fmt.Sprintf("%s | %s: %dm %s (%s %s)",
-			base, selected.Name, int(math.Round(float64(g.Distance))), g.Cardinal, g.Arrow, g.Relative)
+		return fmt.Sprintf("%s | %s: %dm %s (%s)",
+			base, selected.Name, int(math.Round(float64(g.Distance))), g.Cardinal, g.Relative)
 	}
 	if g.HasConverted {
 		return fmt.Sprintf("%s | %s [%s->%s ~%d, %d]",

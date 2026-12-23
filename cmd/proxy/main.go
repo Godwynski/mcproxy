@@ -178,6 +178,7 @@ func main() {
 	}
 	p.SetStores(profiles, waypoints)
 	p.SetHacksPath(filepath.Join(appDir, "hacks.json"))
+	p.SetConfigPath(*path)
 	p.SetAliases(cfg.Aliases)
 	p.SetAutoPresets(cfg.AutoPresets)
 	p.SetConfiguredTargets(cfg.TargetList(), activeTarget)

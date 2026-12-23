@@ -3,6 +3,7 @@ package hack
 import (
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -10,12 +11,17 @@ import (
 	"time"
 
 	"mcproxy/internal/fsutil"
+	"mcproxy/internal/xray"
 
 	"github.com/go-gl/mathgl/mgl32"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-const chestindexMaxEntries = 500
+const (
+	chestindexMaxEntries = 500
+	doubleChestSlots     = 54
+)
 
 type indexedContainer struct {
 	Dimension int32          `json:"dimension"`
@@ -23,6 +29,7 @@ type indexedContainer struct {
 	Y         int32          `json:"y"`
 	Z         int32          `json:"z"`
 	Type      byte           `json:"type"`
+	Ender     bool           `json:"ender,omitempty"` // every ender chest holds the same items
 	Items     map[string]int `json:"items"`
 	UpdatedAt int64          `json:"updated_at"`
 }
@@ -53,6 +60,10 @@ type ChestIndex struct {
 	entries  map[string]*indexedContainer
 	dirty    bool
 	flusher  *fsutil.Debouncer
+
+	// The half that stands for the open double chest, so opening the other half does not count it twice.
+	lead      protocol.BlockPos
+	leadKnown bool
 }
 
 func init() { Register(func() Module { return NewChestIndex() }) }
@@ -151,6 +162,20 @@ func (m *ChestIndex) Flush() error {
 
 func (m *ChestIndex) OnServerPacket(_ Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
 	switch p := pk.(type) {
+	case *packet.ContainerOpen:
+		m.leadKnown = false
+	case *packet.BlockEvent:
+		if p.EventType == packet.BlockEventChangeChestState && p.EventData == 1 {
+			m.chestOpened(w, p.Position)
+		}
+	case *packet.UpdateBlock:
+		if p.Layer == 0 {
+			m.blockChanged(w.Self.Dimension, p.Position, p.NewBlockRuntimeID)
+		}
+	case *packet.UpdateSubChunkBlocks:
+		for _, ch := range p.Blocks {
+			m.blockChanged(w.Self.Dimension, ch.BlockPos, ch.BlockRuntimeID)
+		}
 	case *packet.InventoryContent:
 		if w.Container != nil && p.WindowID == uint32(w.Container.WindowID) {
 			m.record(w, w.Container)
@@ -167,36 +192,92 @@ func chestindexKey(dim, x, y, z int32) string {
 	return fmt.Sprintf("%d:%d:%d:%d", dim, x, y, z)
 }
 
+// chestOpened learns which half stands for a double chest: the server names the same half whichever
+// one was clicked, right after it sent the items.
+func (m *ChestIndex) chestOpened(w *World, lead protocol.BlockPos) {
+	c := w.Container
+	if c == nil || m.leadKnown || len(c.Content) != doubleChestSlots || lead[1] != c.Pos[1] {
+		return
+	}
+	dx, dz := lead[0]-c.Pos[0], lead[2]-c.Pos[2]
+	if dx*dx+dz*dz > 1 { // another chest opened nearby
+		return
+	}
+	m.lead, m.leadKnown = lead, true
+	if lead == c.Pos {
+		return
+	}
+	m.mu.Lock()
+	delete(m.entries, chestindexKey(w.Self.Dimension, c.Pos[0], c.Pos[1], c.Pos[2]))
+	m.mu.Unlock()
+	m.record(w, c)
+}
+
+// blockChanged forgets a container that was broken or picked up.
+// shortcut: one broken while its chunk is unloaded stays until .find clear, compare loaded chunks if that bites.
+func (m *ChestIndex) blockChanged(dim int32, pos protocol.BlockPos, rid uint32) {
+	key := chestindexKey(dim, pos[0], pos[1], pos[2])
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.entries[key] == nil {
+		return
+	}
+	name, _ := xray.BlockName(rid)
+	switch strings.TrimPrefix(name, "minecraft:") {
+	case "air", "water", "flowing_water":
+		delete(m.entries, key)
+		m.changedLocked()
+	}
+}
+
+func (m *ChestIndex) changedLocked() {
+	if m.path == "" {
+		return
+	}
+	m.dirty = true
+	if m.flusher != nil {
+		m.flusher.Trigger()
+	}
+}
+
 func (m *ChestIndex) record(w *World, c *OpenContainer) {
+	pos := c.Pos
+	if m.leadKnown {
+		pos = m.lead
+	}
+	ender := false
+	if w.BlockAt != nil {
+		name, _ := w.BlockAt(pos[0], pos[1], pos[2])
+		ender = strings.TrimPrefix(name, "minecraft:") == "ender_chest"
+	}
 	items := map[string]int{}
 	for _, it := range c.Content {
 		if name := w.ItemName(it); name != "" && it.Stack.Count > 0 {
 			items[name] += int(it.Stack.Count)
 		}
 	}
-	key := chestindexKey(w.Self.Dimension, c.Pos.X(), c.Pos.Y(), c.Pos.Z())
+	key := chestindexKey(w.Self.Dimension, pos[0], pos[1], pos[2])
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.entries == nil {
 		m.entries = map[string]*indexedContainer{}
 	}
+	if ender {
+		maps.DeleteFunc(m.entries, func(_ string, e *indexedContainer) bool { return e.Ender })
+	}
 	m.entries[key] = &indexedContainer{
 		Dimension: w.Self.Dimension,
-		X:         c.Pos.X(),
-		Y:         c.Pos.Y(),
-		Z:         c.Pos.Z(),
+		X:         pos[0],
+		Y:         pos[1],
+		Z:         pos[2],
 		Type:      c.Type,
+		Ender:     ender,
 		Items:     items,
 		UpdatedAt: time.Now().UnixNano(),
 	}
 	m.evictExcess()
-	if m.path != "" {
-		m.dirty = true
-		if m.flusher != nil {
-			m.flusher.Trigger()
-		}
-	}
+	m.changedLocked()
 }
 
 func (m *ChestIndex) evictExcess() {
@@ -468,10 +549,14 @@ func (m *ChestIndex) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 		shown = shown[:5]
 	}
 
+	order := "nearest first"
+	if len(shown) < totalContainers {
+		order = fmt.Sprintf("the nearest %d", len(shown))
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Found %q (%d total in %d container(s), %d nearest):", raw, totalItems, totalContainers, len(shown))
+	fmt.Fprintf(&b, "Found %d %q in %s, %s:", totalItems, raw, Count(totalContainers, "container"), order)
 	for _, r := range shown {
-		fmt.Fprintf(&b, "\n  x%d at (%d, %d, %d) [%.1fm]", r.entry.Count, r.entry.X, r.entry.Y, r.entry.Z, r.dist)
+		fmt.Fprintf(&b, "\n  x%d at %d %d %d [%.1fm]", r.entry.Count, r.entry.X, r.entry.Y, r.entry.Z, r.dist)
 	}
 	return ctx.Say(b.String())
 }

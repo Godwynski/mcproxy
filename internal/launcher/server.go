@@ -127,11 +127,25 @@ func (h *handler) runCommand(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	lp, _ := h.runtime.(liveProvider)
+	var before uint64
+	if lp != nil {
+		if lines := lp.Feed(0); len(lines) > 0 {
+			before = lines[len(lines)-1].Seq
+		}
+	}
 	if err := c.RunCommand(input.Line); err != nil {
 		fail(w, http.StatusConflict, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	// A command that could not do its job still ran: its chat reply is what says so.
+	replies := []string{}
+	if lp != nil {
+		for _, l := range lp.Feed(before) {
+			replies = append(replies, l.Text)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "replies": replies})
 }
 
 // liveProvider is implemented by the proxy: chat replies and the player's live state.

@@ -20,7 +20,7 @@ func init() { Register(func() Module { return NewNoFall() }) }
 // NewNoFall returns a disabled NoFall module.
 func NewNoFall() *NoFall {
 	return &NoFall{
-		Base: NewBase("nofall", "NoFall", CatPlayer, "Experimental: may not work on server-authoritative movement."),
+		Base: NewBase("nofall", "NoFall", CatPlayer, "Tries to skip fall damage. Realms and current servers count the fall themselves, so expect it to do nothing there."),
 	}
 }
 

@@ -116,7 +116,7 @@
     if (!player) throw new Error("Player position is unavailable.");
     const rad = (Number(player.yaw) || 0) * (Math.PI / 180);
     const x = Math.floor(Number(player.x) || 0) + Math.round(-Math.sin(rad) * distance);
-    const y = Math.floor(Number(player.y) || 0);
+    const y = standY(player.y);
     const z = Math.floor(Number(player.z) || 0) + Math.round(Math.cos(rad) * distance);
     return {
       x: nudgeAnchor({ x }, "x", 0),
@@ -136,20 +136,50 @@
       start: !alive || !hasLibrary || activeBuild || busy,
       preview: !canConfigure,
       peek_solid: !canConfigure,
-      pause: !connected || !buildExists || !activeBuild || busy,
-      takeover: !connected || !buildExists || !activeBuild || busy,
-      stop: !connected || !buildExists || (!activeBuild && !previewing) || busy,
-      emergency: !connected || !buildExists || (!activeBuild && !previewing),
-      resume: !alive || !buildExists || activeBuild || previewing || busy,
+      stop: !connected || !buildExists || (!activeBuild && !previewing), // also while a request is under way
       restart: !alive || !buildExists || activeBuild || busy,
-      repair: !alive || !buildExists || activeBuild || busy,
       verify: !connected || !buildExists || busy,
-      recalculate: !connected || !buildExists || busy,
       skip_layer: !connected || !buildExists || busy,
       apply: !canConfigure,
       nudge: !hasLibrary || activeBuild || busy,
     };
   }
+
+  // Which job buttons have no use in this state, so the bar only holds what can be done now.
+  function buildActionHidden(action, state) {
+    const activeBuild = state === "running" || state === "cleanup";
+    switch (action) {
+      case "start": case "preview": case "peek_solid": return activeBuild;
+      case "stop": return !activeBuild && state !== "preview";
+      default: return false;
+    }
+  }
+  // Why a control is off, for its tooltip. need is what this control alone asks for.
+  function whyBlocked({ connected = false, alive = false, hasLibrary = false, activeBuild = false } = {}, need = "") {
+    if (!connected) return "Join a world through the proxy first.";
+    if (!alive) return "You must be alive to do this.";
+    if (!hasLibrary) return "Choose a structure first.";
+    if (activeBuild) return "Stop the build first.";
+    return need || "One moment.";
+  }
+
+  // What to do next when the build itself has nothing to say.
+  // The numbers and controls belong to the job in the game: hide them while another structure is picked,
+  // unless that job is still at work or has support blocks to take away.
+  function jobShown(build, selected) {
+    const id = build?.config?.structure_id;
+    return Boolean(id) && (!selected || selected === id || build.scaffolds > 0 || ["running", "cleanup", "preview"].includes(build.state));
+  }
+
+  function idleText(state, changed) {
+    if (changed) return "Start build or Show hologram sends these settings to the game.";
+    if (state === "paused" || state === "stopped") return "Resume build goes on from here.";
+    if (state === "complete") return "Every block is in place.";
+    return "Set the anchor, pick a mode, then Start build.";
+  }
+
+  // Starting a job that was interrupted goes on where it was, unless its settings changed since.
+  const startLabel = (state, changed) => (!changed && ["paused", "stopped"].includes(state) ? "Resume build" : "Start build");
 
   // "2×64 + 20" style counts for the materials list; size is the item's max stack (64, 16 or 1).
   function stackLabel(count, size = 64) {
@@ -162,11 +192,12 @@
 
   // Gathering checklist: a row is ready when the player ticked it or the live inventory covers it.
   // live=true uses the inventory's "missing"; a preview has no inventory, so everything needed is to-get.
-  function materialPlan(rows, gathered = [], live = false, title = "") {
+  // Blocks in carried shulker boxes count as gathered. support = { block, max, have } is what climbing may borrow.
+  function materialPlan(rows, gathered = [], live = false, title = "", support = null) {
     const ticked = new Set(gathered);
     const items = (rows || []).map((row) => {
       const size = row.stack_size || 64;
-      const toGet = live ? Math.max(0, row.missing || 0) : Math.max(0, row.needed || 0);
+      const toGet = live ? Math.max(0, (row.missing || 0) - (row.boxed || 0)) : Math.max(0, row.needed || 0);
       const auto = live && toGet === 0;
       return { ...row, size, toGet, auto, ready: auto || ticked.has(row.item_name) };
     });
@@ -176,8 +207,24 @@
     const name = (value) => String(value || "").replace(/^minecraft:/, "").replaceAll("_", " ");
     const lines = open.map((row) => "[ ] " + name(row.item_name) + ": " + stackLabel(row.toGet, row.size) +
       (row.toGet >= row.size && row.size > 1 ? " (" + row.toGet + ")" : ""));
-    const text = (title ? "Materials for " + title + "\n" : "") + (lines.length ? lines.join("\n") : "Everything is gathered.");
-    return { items, ready: items.length - open.length, total: items.length, slots, shulkers: Math.ceil(slots / 27), text };
+    const extra = items.length ? supportLine(support, name) : "";
+    const text = (title ? "Materials for " + title + "\n" : "") + (lines.length ? lines.join("\n") : "Everything is gathered.") + (extra ? "\n" + extra : "");
+    return { items, ready: items.length - open.length, total: items.length, slots, shulkers: Math.ceil(slots / 27), support: extra, text };
+  }
+
+  function supportLine(support, name) {
+    if (!support?.block || !(support.max > 0)) return "";
+    const have = support.have === undefined ? "" : " (you have " + support.have + ")";
+    return "Extra, for temporary supports: up to " + support.max + " " + name(support.block) + have + ". You get them back.";
+  }
+
+  // One line over the materials table. Before the job is sent the inventory is unknown, so nothing is called missing.
+  function gatherSummary(plan, live) {
+    if (!plan.total) return "";
+    if (!plan.slots) return "All gathered";
+    const stacks = plan.slots + (plan.slots === 1 ? " stack" : " stacks") + (live ? " to get" : " needed");
+    return (live || plan.ready ? plan.ready + " / " + plan.total + " ready, " : "") + stacks +
+      (plan.slots >= 27 ? " (about " + plan.shulkers + (plan.shulkers === 1 ? " shulker)" : " shulkers)") : "");
   }
 
   // Health and hunger arrive as floats (15.354061); show whole points out of 20.
@@ -187,16 +234,44 @@
 
   // Settings the proxy applies to a running build (action set_options). The rest wait for a pause,
   // except the mode, which has its own "Switch mode during build" button.
-  const liveOptions = ["air_place", "auto_select", "realm_safe", "avoid_mobs", "allow_night", "reach", "blocks_per_tick", "line_of_sight"];
+  const liveOptions = ["air_place", "auto_select", "realm_safe", "avoid_mobs", "allow_night", "reach", "blocks_per_tick", "line_of_sight", "scaffold", "max_scaffold"];
   const settingLocked = (name, activeBuild) => Boolean(activeBuild) && name !== "mode" && !liveOptions.includes(name);
+
+  // What the chosen Temporary support does in this mode. Guide me places nothing, so it has none.
+  function supportNote(mode, scaffold) {
+    if (mode === "manual") return "";
+    const climbs = mode === "automatic" || mode === "full";
+    if (!scaffold) return climbs ? "Off: parts too high to reach from the ground are left out, and blocks with nothing to hold on to." : "Off: blocks with nothing to hold on to wait for you.";
+    return "Carry some. They hold up loose blocks" + (climbs ? " and lift you to high parts" : "") + ", and are taken away at the end.";
+  }
+
+  // Where the blocks come from in this mode. Only Full auto and Autonomous fetch anything by themselves.
+  function supplyNote(mode, material, chests = 0) {
+    if (mode !== "automatic" && mode !== "full") return "";
+    const carried = "Uses your inventory first, then the shulker boxes in it: it puts one down, takes what the next layers need, and picks it up again.";
+    if (material !== "storage" && material !== "full") return carried;
+    if (material === "full" && mode !== "full") return carried + " Smelting and crafting need the Autonomous mode.";
+    if (chests) return carried + " Then walks to the " + (chests === 1 ? "chest" : chests + " chests") + " below. Shulker boxes in a chest are used too and put back.";
+    return material === "storage" ? "No chests listed. Stand near them and press Use chests near me." : carried;
+  }
 
   // The importer's skip counts in plain words. "entities" and "block entity data" are mcstructure.Parse labels.
   function unsupportedNote(name, count, displayName = (value) => value) {
     const n = Number(count) || 0;
     if (name === "entities") return n + (n === 1 ? " entity" : " entities") + " (mobs, item frames, armor stands) won't be placed";
     if (name === "block entity data") return n + (n === 1 ? " block has" : " blocks have") + " extra data (chest contents, sign text, colors) that won't be copied";
+    if (name === "flowing liquid") return n + (n === 1 ? " block" : " blocks") + " of flowing water or lava will flow there again from the source";
+    if (name === "minecraft:water" || name === "minecraft:lava") return displayName(name) + " × " + n + ": turn on Fill with water and lava, under Terrain and materials";
+    if (name === "waterlogged") return n + (n === 1 ? " block" : " blocks") + " built dry instead of waterlogged: turn on Fill with water and lava, under Terrain and materials";
+    if (name === "waterlogged door") return n + (n === 1 ? " waterlogged door or bed is" : " waterlogged doors or beds are") + " built dry";
+    if (name === "water in the Nether") return "Water × " + n + ": it dries up in the Nether";
     return displayName(name) + " × " + n + ": AutoBuild can't place this block";
   }
+
+  const dryNote = (count) => count + (count === 1 ? " block stands dry that should be" : " blocks stand dry that should be") + " waterlogged: the water would run out there, or the block was there first";
+
+  // What the build leaves out: the preview follows the form, the job only what was last saved.
+  const leftOut = (preview, build) => Object.entries((preview || build)?.unsupported || {});
 
   // AutoBuild step strip: Structure → Place → Mode → Materials → Start. `current` is the first
   // step that is not done yet; ids are the headings the strip scrolls to.
@@ -217,5 +292,5 @@
     return `Rotation ${Number(rotation) || 0}°, mirror ${m === "none" ? "off" : m.toUpperCase()}`;
   }
 
-  Object.assign(globalThis, { buildSteps, orientLabel, liveOptions, settingLocked, unsupportedNote, outOf20,buildConfig, buildProjection, fitProjection, buildActionPayload, nudgeAnchor, stepRotation, nextMirror, placeAheadOfPlayer, buildActionStates, stackLabel, materialPlan });
+  Object.assign(globalThis, { buildSteps, orientLabel, liveOptions, settingLocked, supportNote, supplyNote, unsupportedNote, dryNote, leftOut, outOf20, buildActionHidden, whyBlocked, jobShown, idleText, startLabel, gatherSummary, buildConfig, buildProjection, fitProjection, buildActionPayload, nudgeAnchor, stepRotation, nextMirror, placeAheadOfPlayer, buildActionStates, stackLabel, materialPlan });
 })();

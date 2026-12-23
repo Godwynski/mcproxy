@@ -64,7 +64,7 @@ func TestAutoPlacerSelectShapesAndLiveState(t *testing.T) {
 	// Tap 2 corners while disabled.
 	_, _ = m.Command(".place select")
 	if ap.Enabled() {
-		t.Fatal("select must not enable AutoPlacer")
+		t.Fatal("select must not enable Auto Place")
 	}
 	if st := m.LiveState(); !strings.Contains(st.Placer, "Tap corner 1") || st.PlacerActive {
 		t.Fatalf("LiveState selecting = %+v", st)
@@ -118,7 +118,7 @@ func TestAutoPlacerBottomToTopWallAndHitboxGuard(t *testing.T) {
 	_, _ = m.Command(".place pos2 0 66 2")
 	_, _ = m.Command(".place start bottom")
 	if !ap.Enabled() {
-		t.Fatalf("AutoPlacer failed to start: %v", ctx.said)
+		t.Fatalf("Auto Place failed to start: %v", ctx.said)
 	}
 
 	ctx.toServer = nil
@@ -142,6 +142,36 @@ func TestAutoPlacerBottomToTopWallAndHitboxGuard(t *testing.T) {
 		if want := uint16(64 - i); c != want {
 			t.Fatalf("batch[%d] HeldItem.Count = %d, want %d", i, c, want)
 		}
+	}
+}
+
+// At reach 7 the server refuses clicks whose block corner is over 7.2 from the eyes; one of them spoils the
+// held counts of the whole batch behind it.
+func TestAutoPlacerAtFullReachStaysInTheServersRange(t *testing.T) {
+	blocks := map[protocol.BlockPos]string{}
+	for x := int32(-9); x <= 9; x++ {
+		for z := int32(-9); z <= 9; z++ {
+			blocks[protocol.BlockPos{x, 63, z}] = "minecraft:stone"
+		}
+	}
+	w := placerTestWorld(protocol.BlockPos{0, 64, 0}, blocks)
+	w.Inventory[0] = blockItem(10, 64)
+	ap := NewAutoPlacer()
+	m := NewManager(&fakeCtx{}, w, "", []Module{ap})
+	ap.reach.Value = 7
+	_, _ = m.Command(".place pos1 -8 64 -8")
+	_, _ = m.Command(".place pos2 8 64 8")
+	found := ap.collectCandidates(w, w.Self.Pos, placerModeBottom)
+	west, east := false, false
+	for _, c := range found {
+		if !clickAllowed(w.Self.Pos, c.support[0], c.support[1], c.support[2]) {
+			t.Fatalf("would click %v from %v: out of the server's range", c.support, w.Self.Pos)
+		}
+		west = west || c.pos == protocol.BlockPos{-6, 64, -1}
+		east = east || c.pos == protocol.BlockPos{6, 64, 1}
+	}
+	if west || !east {
+		t.Fatalf("6 blocks west clicked: %v (the server refuses it), 6 blocks east: %v (it takes that)", west, east)
 	}
 }
 
@@ -222,6 +252,28 @@ func TestAutoPlacerSideSweepAndFloorBrushAndNoAirPlace(t *testing.T) {
 	}
 }
 
+func TestAutoPlacerBlockCommandWarnsAboutAnUnknownName(t *testing.T) {
+	ctx := &fakeCtx{}
+	ap := NewAutoPlacer()
+	m := NewManager(ctx, placerTestWorld(protocol.BlockPos{0, 64, 0}, nil), "", []Module{ap})
+	for _, tc := range []struct {
+		line, reply string
+		warns       bool
+	}{
+		{".place block stone_bricks", "minecraft:stone_bricks", false},
+		{".place block stone_briks", "minecraft:stone_briks", true},
+		{".place block held", "held block", false},
+	} {
+		ctx.said = nil
+		if _, err := m.Command(tc.line); err != nil {
+			t.Fatal(err)
+		}
+		if len(ctx.said) != 1 || !strings.Contains(ctx.said[0], tc.reply) || strings.Contains(ctx.said[0], "no block has that name") != tc.warns {
+			t.Errorf("%s replied %q", tc.line, ctx.said)
+		}
+	}
+}
+
 func TestAutoPlacerStackRolloverAndAutoFinish(t *testing.T) {
 	blocks := map[protocol.BlockPos]string{}
 	w := placerTestWorld(protocol.BlockPos{0, 64, 0}, blocks)
@@ -275,7 +327,7 @@ func TestAutoPlacerStackRolloverAndAutoFinish(t *testing.T) {
 		m.HandleClient(authInput(w.Self.Pos, tick, 0))
 	}
 	if ap.Enabled() {
-		t.Fatal("AutoPlacer should auto-disable once box is completely filled")
+		t.Fatal("Auto Place should auto-disable once box is completely filled")
 	}
 }
 

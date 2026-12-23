@@ -3,6 +3,7 @@ package proxy
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"path/filepath"
 	"strings"
@@ -49,6 +50,14 @@ func (p *Proxy) WorldTargetID() string {
 		return s.target.ID
 	}
 	return p.target.snapshot().ID
+}
+
+// WorldSeed is the seed of the world you are in as the server sent it, or 0 when it is not known.
+func (p *Proxy) WorldSeed() int64 {
+	if s := p.activeSession(); s != nil {
+		return s.seed
+	}
+	return 0
 }
 
 // WorldBeaconsEnabled reports whether in-game waypoint beacons are active in the current session.
@@ -321,7 +330,7 @@ func (s *session) handleWaypointExtraLocked(args []string) (bool, error) {
 		}
 		parts := make([]string, 0, len(near))
 		for _, n := range near {
-			parts = append(parts, fmt.Sprintf("%s (%.0fm %s %s)", n.Waypoint.Name, n.Guidance.Distance, n.Guidance.Cardinal, n.Guidance.Arrow))
+			parts = append(parts, fmt.Sprintf("%s (%.0fm %s, %s)", n.Waypoint.Name, n.Guidance.Distance, n.Guidance.Cardinal, n.Guidance.Relative))
 		}
 		return true, s.say("Nearest waypoints: " + strings.Join(parts, "; "))
 	case "export":
@@ -338,7 +347,7 @@ func (s *session) handleWaypointExtraLocked(args []string) (bool, error) {
 		if err != nil {
 			return true, s.say("Could not export waypoints: " + err.Error())
 		}
-		return true, s.say(fmt.Sprintf("Exported %d waypoint(s) to %s.", n, filepath.Base(full)))
+		return true, s.say(fmt.Sprintf("Saved %s to %s.", hack.Count(n, "waypoint"), full))
 	case "import":
 		if len(args) < 2 {
 			return true, s.say("Usage: .wp import <file>")
@@ -350,13 +359,20 @@ func (s *session) handleWaypointExtraLocked(args []string) (bool, error) {
 			return true, s.say("Could not import waypoints: " + err.Error())
 		}
 		added, skipped, err := s.waypoints.Import(s.target.ID, full)
+		if errors.Is(err, fs.ErrNotExist) {
+			return true, s.say("Could not import waypoints: there is no " + filepath.Base(full) + " in " + filepath.Dir(full) + ".")
+		}
 		if err != nil {
 			return true, s.say("Could not import waypoints: " + err.Error())
 		}
 		if err := s.syncBeaconsLocked(); err != nil {
 			return true, err
 		}
-		return true, s.say(fmt.Sprintf("Imported %d waypoint(s) from %s (%d skipped).", added, filepath.Base(full), skipped))
+		text := fmt.Sprintf("Loaded %s from %s", hack.Count(added, "waypoint"), filepath.Base(full))
+		if skipped > 0 {
+			text += fmt.Sprintf(" (skipped %d that you have already or that have no valid place)", skipped)
+		}
+		return true, s.say(text + ".")
 	default:
 		return false, nil
 	}

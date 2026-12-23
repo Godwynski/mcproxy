@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"mime"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 
 	"mcproxy/internal/mcstructure"
 	"mcproxy/internal/proxy"
+	"mcproxy/internal/worldmap"
 
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/nbt"
@@ -95,19 +97,23 @@ func checkAutoBuildError(t *testing.T, w *httptest.ResponseRecorder, status int,
 	}
 }
 
-func autoBuildTestStructure(t *testing.T, size [3]int32, indices []int32) []byte {
+func autoBuildTestStructure(t *testing.T, size [3]int32, indices ...[]int32) []byte {
 	t.Helper()
 	raw, err := nbt.MarshalEncoding(map[string]any{
 		"format_version":         int32(1),
 		"size":                   size[:],
 		"structure_world_origin": []int32{10, 64, -20},
 		"structure": map[string]any{
-			"block_indices": [][]int32{indices},
+			"block_indices": indices,
 			"palette": map[string]any{"default": map[string]any{
 				"block_palette": []map[string]any{
 					{"name": "minecraft:stone"},
 					{"name": "minecraft:dirt"},
 					{"name": "minecraft:barrier"},
+					{"name": "minecraft:red_candle_cake", "states": map[string]any{"lit": uint8(0)}},
+					{"name": "minecraft:water", "states": map[string]any{"liquid_depth": int32(0)}},
+					{"name": "minecraft:lava", "states": map[string]any{"liquid_depth": int32(0)}},
+					{"name": "minecraft:oak_fence"},
 				},
 			}},
 		},
@@ -182,6 +188,7 @@ func TestAutoBuildLibraryWorksWithoutPlayer(t *testing.T) {
 	}
 	valid := postJSON(h, autoBuildActionPath, autoBuildTestOrigin, `{"target_id":"server:autobuild-fixture","session":"unknown","action":"start"}`)
 	checkAutoBuildError(t, valid, http.StatusConflict, proxy.ErrNotInGame.Error())
+	checkAutoBuildError(t, getReq(h, "/api/autobuild/storage"), http.StatusConflict, proxy.ErrNotInGame.Error())
 }
 
 func TestAutoBuildRejectsInvalidImports(t *testing.T) {
@@ -244,6 +251,14 @@ func TestAutoBuildPreviewTransformsAndFiltersLayer(t *testing.T) {
 			}
 		})
 	}
+	t.Run("one colour per shown block, same as the map", func(t *testing.T) {
+		var got builderPreview
+		checkAutoBuildJSON(t, getReq(h, previewPath+"&layer=0"), http.StatusOK, &got)
+		stone := worldmap.BlockColor("minecraft:stone")
+		if len(got.Colors) != 1 || got.Colors["minecraft:stone"] != [3]uint8{stone.R, stone.G, stone.B} {
+			t.Fatalf("colours = %v, want only stone as %v", got.Colors, stone)
+		}
+	})
 	t.Run("selected section", func(t *testing.T) {
 		var got builderPreview
 		checkAutoBuildJSON(t, getReq(h, previewPath+"&rotation=90&mirror=x&min=1,0,0&max=1,1,1"), http.StatusOK, &got)
@@ -280,6 +295,63 @@ func TestAutoBuildPreviewSamplesWithoutReducingMaterialCounts(t *testing.T) {
 	want := []mcstructure.MaterialSummary{{ItemName: "minecraft:stone", Needed: count, Missing: count, StackSize: 64}}
 	if got.Count != count || len(got.Cells) == 0 || len(got.Cells) > 12_000 || !slices.Equal(got.Materials, want) {
 		t.Fatalf("preview count = %d, returned cells = %d, materials = %+v", got.Count, len(got.Cells), got.Materials)
+	}
+}
+
+func TestAutoBuildPreviewCountsTheCandleOnACake(t *testing.T) {
+	h := autoBuildTestHandler(t, autoBuildTestProxy(t, t.TempDir(), proxy.Target{ID: autoBuildTestTarget}))
+	entry := importAutoBuildTestStructure(t, h, "Party.mcstructure", autoBuildTestStructure(t, [3]int32{3, 1, 1}, []int32{3, 0, 3}))
+	var got builderPreview
+	checkAutoBuildJSON(t, getReq(h, "/api/autobuild/preview?id="+entry.ID), http.StatusOK, &got)
+	needs := map[string]int{}
+	for _, m := range got.Materials {
+		needs[m.ItemName] = m.Needed
+	}
+	if want := map[string]int{"minecraft:cake": 2, "minecraft:red_candle": 2, "minecraft:stone": 1}; got.Count != 3 || !maps.Equal(needs, want) {
+		t.Fatalf("%d blocks need %v, want %v", got.Count, needs, want)
+	}
+}
+
+func TestAutoBuildPreviewCountsBuckets(t *testing.T) {
+	h := autoBuildTestHandler(t, autoBuildTestProxy(t, t.TempDir(), proxy.Target{ID: autoBuildTestTarget}))
+	entry := importAutoBuildTestStructure(t, h, "Pool.mcstructure", autoBuildTestStructure(t, [3]int32{7, 1, 1}, []int32{0, 4, 4, 4, 4, 0, 5}))
+	for query, want := range map[string]struct{ needs, left map[string]int }{
+		"":               {map[string]int{"minecraft:stone": 2}, map[string]int{"minecraft:water": 4, "minecraft:lava": 1}},
+		"&fluids=all":    {map[string]int{"minecraft:stone": 2, "minecraft:water_bucket": 3, "minecraft:lava_bucket": 1}, map[string]int{}},
+		"&fluids=nether": {map[string]int{"minecraft:stone": 2, "minecraft:lava_bucket": 1}, map[string]int{"water in the Nether": 4}},
+	} {
+		var got builderPreview
+		checkAutoBuildJSON(t, getReq(h, "/api/autobuild/preview?id="+entry.ID+query), http.StatusOK, &got)
+		needs := map[string]int{}
+		for _, m := range got.Materials {
+			needs[m.ItemName] = m.Needed
+		}
+		if !maps.Equal(needs, want.needs) || !maps.Equal(got.Unsupported, want.left) {
+			t.Errorf("%q: needs %v, leaves %v, want %v", query, needs, got.Unsupported, want)
+		}
+	}
+}
+
+func TestAutoBuildPreviewCountsWaterloggedBlocks(t *testing.T) {
+	h := autoBuildTestHandler(t, autoBuildTestProxy(t, t.TempDir(), proxy.Target{ID: autoBuildTestTarget}))
+	entry := importAutoBuildTestStructure(t, h, "Pier.mcstructure", autoBuildTestStructure(t, [3]int32{4, 1, 1}, []int32{0, 6, 4, 6}, []int32{-1, 4, -1, 4}))
+	for query, want := range map[string]struct {
+		buckets int
+		left    map[string]int
+	}{
+		"":               {0, map[string]int{"minecraft:water": 1, "waterlogged": 2}},
+		"&fluids=all":    {3, map[string]int{}},
+		"&fluids=nether": {0, map[string]int{"water in the Nether": 3}},
+	} {
+		var got builderPreview
+		checkAutoBuildJSON(t, getReq(h, "/api/autobuild/preview?id="+entry.ID+query), http.StatusOK, &got)
+		needs := map[string]int{}
+		for _, m := range got.Materials {
+			needs[m.ItemName] = m.Needed
+		}
+		if needs["minecraft:oak_fence"] != 2 || needs["minecraft:water_bucket"] != want.buckets || !maps.Equal(got.Unsupported, want.left) {
+			t.Errorf("%q: needs %v, leaves %v, want %+v", query, needs, got.Unsupported, want)
+		}
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"mcproxy/internal/hack"
 	"mcproxy/internal/mcstructure"
 	"mcproxy/internal/proxy"
+	"mcproxy/internal/worldmap"
 )
 
 const builderUploadPath = "/api/autobuild/import"
@@ -19,6 +20,7 @@ const builderUploadPath = "/api/autobuild/import"
 type autoBuildProvider interface {
 	AutoBuildLibrary() mcstructure.Library
 	AutoBuildStatus() proxy.AutoBuildView
+	AutoBuildStorage() ([]mcstructure.Pos, error)
 	AutoBuildControl(proxy.AutoBuildRequest) error
 }
 
@@ -26,6 +28,7 @@ func (h *handler) registerAutoBuildRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/autobuild", h.autoBuildStatus)
 	mux.HandleFunc("GET /api/autobuild/structures", h.autoBuildLibrary)
 	mux.HandleFunc("GET /api/autobuild/preview", h.autoBuildPreview)
+	mux.HandleFunc("GET /api/autobuild/storage", h.autoBuildStorage)
 	mux.HandleFunc("POST "+builderUploadPath, h.autoBuildUpload)
 	mux.HandleFunc("POST /api/autobuild/action", h.autoBuildAction)
 }
@@ -91,6 +94,7 @@ type builderPreview struct {
 	SourceOrigin [3]int32                      `json:"source_origin"`
 	Count        int                           `json:"count"`
 	Cells        []builderPreviewCell          `json:"cells"`
+	Colors       map[string][3]uint8           `json:"colors"` // block name -> RGB, as on the map
 	Materials    []mcstructure.MaterialSummary `json:"materials"`
 	Unsupported  map[string]int                `json:"unsupported,omitempty"`
 }
@@ -128,6 +132,9 @@ func (h *handler) autoBuildPreview(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "Choose a layer within the structure.")
 		return
 	}
+	if fluids := q.Get("fluids"); fluids != "" {
+		st.FillFluids(fluids == "nether")
+	}
 	size := st.Size
 	if rotation == 90 || rotation == 270 {
 		size[0], size[2] = size[2], size[0]
@@ -151,22 +158,29 @@ func (h *handler) autoBuildPreview(w http.ResponseWriter, r *http.Request) {
 		return region == nil || region.Contains(st.TransformLocal(mcstructure.Pos{X: block.X, Y: block.Y, Z: block.Z}, rotation, mirror))
 	}
 	preview := builderPreview{Entry: entry, Size: size, SourceOrigin: st.Origin,
-		Cells: []builderPreviewCell{}, Materials: []mcstructure.MaterialSummary{}, Unsupported: st.SkippedByName}
+		Cells: []builderPreviewCell{}, Colors: map[string][3]uint8{}, Materials: []mcstructure.MaterialSummary{}, Unsupported: st.SkippedByName}
 	counts := map[string]int{}
+	var water []mcstructure.Pos
 	for _, block := range st.Blocks {
 		if !inPreview(block) {
 			continue
 		}
+		if block.Waterlogged || mcstructure.Fluid(block.Name) == "water" {
+			water = append(water, mcstructure.Pos{X: block.X, Y: block.Y, Z: block.Z})
+		}
 		preview.Count++
-		counts[block.ItemName]++
-		if block.DoublePlace {
-			counts[block.ItemName]++
+		counts[block.ItemName] += block.Items()
+		if top := mcstructure.Topping(block.Name); top != "" {
+			counts[top]++
 		}
 	}
 	for _, block := range st.Linked {
 		if inPreview(block) {
 			preview.Count++
 		}
+	}
+	if len(water) > 0 {
+		counts["minecraft:water_bucket"] = mcstructure.WaterBuckets(water)
 	}
 	for name, count := range counts {
 		preview.Materials = append(preview.Materials, mcstructure.MaterialSummary{ItemName: name, Needed: count, Missing: count, StackSize: mcstructure.StackSizeOr64(name)})
@@ -185,6 +199,8 @@ func (h *handler) autoBuildPreview(w http.ResponseWriter, r *http.Request) {
 				item = block.ItemName
 			}
 			preview.Cells = append(preview.Cells, builderPreviewCell{Pos: pos, Name: block.Name, Item: item})
+			c := worldmap.BlockColor(block.Name)
+			preview.Colors[block.Name] = [3]uint8{c.R, c.G, c.B}
 		}
 		i++
 	}
@@ -226,12 +242,29 @@ func (h *handler) autoBuildAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := p.AutoBuildControl(input); err != nil {
-		status := http.StatusConflict
-		if errors.Is(err, proxy.ErrAutoBuildDenied) {
-			status = http.StatusForbidden
-		}
-		fail(w, status, err.Error())
+		autoBuildFail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, p.AutoBuildStatus())
+}
+
+func autoBuildFail(w http.ResponseWriter, err error) {
+	status := http.StatusConflict
+	if errors.Is(err, proxy.ErrAutoBuildDenied) {
+		status = http.StatusForbidden
+	}
+	fail(w, status, err.Error())
+}
+
+func (h *handler) autoBuildStorage(w http.ResponseWriter, _ *http.Request) {
+	p, ok := h.autoBuild(w)
+	if !ok {
+		return
+	}
+	found, err := p.AutoBuildStorage()
+	if err != nil {
+		autoBuildFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, found)
 }

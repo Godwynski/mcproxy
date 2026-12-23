@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -40,7 +41,8 @@ type Block struct {
 	AltItems    []string
 	DoublePlace bool
 	NonSolid    bool
-	palette     int // one-based palette index, when imported from NBT
+	Waterlogged bool // stands in a water source, set by FillFluids
+	palette     int  // one-based palette index, when imported from NBT
 }
 
 // Structure holds the decoded, un-transformed contents of an .mcstructure file.
@@ -49,11 +51,13 @@ type Structure struct {
 	Origin        [3]int32
 	Blocks        []Block
 	Linked        []Block // automatically created by placing a companion block
-	Water         []Block // source cells require an explicit contained-water policy
+	Fluids        []Block // still water and lava, placed only after FillFluids
 	Imported      int     // non-air primary cells, including unsupported blocks
 	Skipped       int
 	SkippedByName map[string]int
+	Flows         []Pos // cells that water runs through by itself
 	air           []uint64
+	waterlogged   []int // indexes into Blocks, for FillFluids
 }
 
 // PlacedBlock is one survival block positioned and oriented in world coordinates.
@@ -69,6 +73,8 @@ type PlacedBlock struct {
 	AltItems    []string
 	DoublePlace bool
 	NonSolid    bool
+	Waterlogged bool // goes into a water source, see Water
+	HingeRight  bool // a door hangs on its right side; only its upper half says so
 }
 
 // Blueprint is a Structure anchored at a world origin with rotation and mirror applied.
@@ -82,6 +88,7 @@ type Blueprint struct {
 	BoundsMax         Pos
 	Blocks            []PlacedBlock
 	Linked            []PlacedBlock
+	Flows             map[Pos]bool // cells that water runs through by itself
 	Imported          int
 	ByPos             map[Pos]int
 	Layers            [][]int
@@ -242,6 +249,9 @@ func Parse(data []byte) (*Structure, error) {
 		states = normalizeStates(states)
 		name, states = UpgradeBlockState(name, states)
 		item, alts, dbl, _ := ResolveSurvivalItem(name, states)
+		if known := vanillaByName(); known != nil && known[name] == nil && strings.HasPrefix(name, "minecraft:") {
+			item = "" // this version has no such block, so there is nothing to place
+		}
 		blocks[i] = Block{Name: name, States: states, ItemName: item, AltItems: alts, DoublePlace: dbl, NonSolid: IsNonSolidBlock(name), palette: i + 1}
 	}
 
@@ -263,6 +273,7 @@ func Parse(data []byte) (*Structure, error) {
 			st.SkippedByName[label] = count
 		}
 	}
+	placed := map[int]int{} // cell to index into st.Blocks
 	for layer, cells := range indices {
 		for idx, pIdx := range cells {
 			if pIdx < -1 || int(pIdx) >= len(blocks) {
@@ -281,33 +292,64 @@ func Parse(data []byte) (*Structure, error) {
 				}
 				continue
 			}
+			b.X, b.Y, b.Z = int32(idx)/(sy*sz), int32(idx)/sz%sy, int32(idx)%sz
+			depth, _ := stateInt(b.States["liquid_depth"])
+			fluid := Fluid(b.Name)
 			if layer == 1 {
-				st.SkippedByName["extra layer: "+b.Name]++
+				i, stands := placed[idx]
+				switch {
+				case fluid != "water":
+					st.SkippedByName["extra layer: "+b.Name]++
+				case depth != 0:
+					st.SkippedByName[skipFlowing]++
+					st.Flows = append(st.Flows, Pos{b.X, b.Y, b.Z})
+				case !stands: // the block it goes with is left out too
+				case isPair(st.Blocks[i].Name):
+					st.SkippedByName[skipWetDoor]++
+				default:
+					st.SkippedByName[skipWaterlogged]++
+					st.waterlogged = append(st.waterlogged, i)
+				}
 				continue
 			}
 			st.Imported++
 			if st.Imported > maxBlocks {
 				return nil, fmt.Errorf("mcstructure: more than %d non-air blocks", maxBlocks)
 			}
-			b.X, b.Y, b.Z = int32(idx)/(sy*sz), int32(idx)/sz%sy, int32(idx)%sz
 			switch {
 			case b.ItemName == "":
 				st.Skipped++
-				st.SkippedByName[b.Name]++
-				if b.Name == "minecraft:water" {
-					if depth, known := stateInt(b.States["liquid_depth"]); known && depth == 0 {
-						b.ItemName, b.NonSolid = "minecraft:water_bucket", true
-						st.Water = append(st.Water, b)
+				if fluid != "" && depth != 0 {
+					st.SkippedByName[skipFlowing]++
+					if fluid == "water" {
+						st.Flows = append(st.Flows, Pos{b.X, b.Y, b.Z})
 					}
+					break
+				}
+				if fluid != "" {
+					b.Name, b.ItemName, b.NonSolid = "minecraft:"+fluid, "minecraft:"+fluid+"_bucket", true
+				}
+				st.SkippedByName[b.Name]++
+				if fluid != "" {
+					st.Fluids = append(st.Fluids, b)
 				}
 			case stateBool(b.States, "upper_block_bit") || stateBool(b.States, "head_piece_bit"):
 				st.Linked = append(st.Linked, b)
 			default:
+				if len(indices) > 1 {
+					placed[idx] = len(st.Blocks)
+				}
 				st.Blocks = append(st.Blocks, b)
 			}
 		}
 	}
 	return st, nil
+}
+
+// isPair reports whether a block fills two cells.
+func isPair(name string) bool {
+	name = strings.TrimPrefix(name, "minecraft:")
+	return strings.HasSuffix(name, "_door") || name == "bed" || strings.HasSuffix(name, "_bed")
 }
 
 func selectPalette(palettes map[string]any) map[string]any {
@@ -422,7 +464,7 @@ func (s *Structure) Transform(name string, origin Pos, rotation int, mirror stri
 	transform := func(b Block) PlacedBlock {
 		p, cached := variants[b.palette]
 		if !cached {
-			states := transformStates(b.States, rot, mir)
+			states := transformStates(b.Name, b.States, rot, mir)
 			p = PlacedBlock{Name: b.Name, States: states, ExactHash: HashBlockState(b.Name, states),
 				DefaultHash: HashBlockState(b.Name, nil), ItemName: b.ItemName, AltItems: b.AltItems,
 				DoublePlace: b.DoublePlace, NonSolid: b.NonSolid}
@@ -435,7 +477,15 @@ func (s *Structure) Transform(name string, origin Pos, rotation int, mirror stri
 		p.Local = s.TransformLocal(Pos{b.X, b.Y, b.Z}, rot, mir)
 		p.Pos = Pos{origin.X + p.Local.X, origin.Y + p.Local.Y, origin.Z + p.Local.Z}
 		p.Layer = b.Y
+		p.Waterlogged = b.Waterlogged
 		return p
+	}
+	for _, at := range s.Flows {
+		local := s.TransformLocal(at, rot, mir)
+		if bp.Flows == nil {
+			bp.Flows = make(map[Pos]bool, len(s.Flows))
+		}
+		bp.Flows[Pos{origin.X + local.X, origin.Y + local.Y, origin.Z + local.Z}] = true
 	}
 	for _, b := range s.Blocks {
 		p := transform(b)
@@ -447,7 +497,11 @@ func (s *Structure) Transform(name string, origin Pos, rotation int, mirror stri
 		}
 	}
 	for _, b := range s.Linked {
-		bp.Linked = append(bp.Linked, transform(b))
+		p := transform(b)
+		bp.Linked = append(bp.Linked, p)
+		if i, ok := bp.ByPos[Pos{X: p.Pos.X, Y: p.Pos.Y - 1, Z: p.Pos.Z}]; ok && strings.HasSuffix(p.Name, "_door") {
+			bp.Blocks[i].HingeRight = stateBool(p.States, "door_hinge_bit")
+		}
 	}
 	return bp
 }
@@ -471,14 +525,17 @@ func (s *Structure) TransformLocal(pos Pos, rot int, mir string) Pos {
 	return Pos{x, pos.Y, z}
 }
 
-func transformStates(in map[string]any, rot int, mir string) map[string]any {
+func transformStates(name string, in map[string]any, rot int, mir string) map[string]any {
 	if len(in) == 0 {
 		return nil
 	}
-	out := maps.Clone(in)
-	for _, key := range []string{"minecraft:cardinal_direction", "minecraft:facing_direction"} {
+	out, across := maps.Clone(in), mir
+	if strings.HasSuffix(name, "_door") || strings.HasSuffix(name, "anvil") { // named a quarter turn off the way they face
+		across = map[string]string{"x": "z", "z": "x"}[mir]
+	}
+	for _, key := range []string{"minecraft:cardinal_direction", "minecraft:facing_direction", "minecraft:block_face"} {
 		if v, ok := out[key].(string); ok {
-			out[key] = transformCardinalName(v, rot, mir)
+			out[key] = transformCardinalName(v, rot, across)
 		}
 	}
 	if v, ok := out["torch_facing_direction"].(string); ok {
@@ -500,7 +557,25 @@ func transformStates(in map[string]any, rot int, mir string) map[string]any {
 		out["weirdo_direction"] = transformWeirdoDir(v, rot, mir)
 	}
 	if v, ok := stateInt(out["direction"]); ok && v >= 0 && v <= 3 {
-		out["direction"] = transformLegacyDir(v, rot, mir)
+		if strings.HasSuffix(name, "trapdoor") {
+			out["direction"] = transformSideDir(v, rot, mir)
+		} else {
+			out["direction"] = transformLegacyDir(v, rot, mir)
+		}
+	}
+	if v, ok := stateInt(out["coral_direction"]); ok && v >= 0 && v <= 3 {
+		out["coral_direction"] = transformSideDir(v, rot, mir)
+	}
+	for key, first := range map[string]int32{"vine_direction_bits": 0, "multi_face_direction_bits": 2} {
+		if set, ok := stateInt(out[key]); ok {
+			turned := set & (1<<first - 1) // up and down stay
+			for d := range int32(4) {
+				if set&(1<<(first+d)) != 0 {
+					turned |= 1 << (first + transformLegacyDir(d, rot, mir))
+				}
+			}
+			out[key] = turned
+		}
 	}
 	if v, ok := stateInt(out["rail_direction"]); ok && v >= 0 && v <= 9 {
 		out["rail_direction"] = transformRailDir(v, rot, mir)
@@ -634,6 +709,12 @@ func transformWeirdoDir(v int32, rot int, mir string) int32 {
 	default:
 		return 3
 	}
+}
+
+// transformSideDir turns the direction of trapdoors and coral wall fans.
+func transformSideDir(v int32, rot int, mir string) int32 {
+	sides := []string{"west", "east", "north", "south"}
+	return int32(slices.Index(sides, transformCardinalName(sides[v], rot, mir)))
 }
 
 func transformLegacyDir(v int32, rot int, mir string) int32 {

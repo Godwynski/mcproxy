@@ -77,7 +77,7 @@ func TestAutoWalkHoldsKeyAndStopsWhenPlayerReleasesW(t *testing.T) {
 		t.Fatal(err)
 	}
 	fw.last(t, true)
-	if countSaid(ctx.saidCopy(), "AutoWalk on") != 1 {
+	if countSaid(ctx.saidCopy(), "AutoWalk: press S") != 1 {
 		t.Fatalf("no feedback: %v", ctx.saidCopy())
 	}
 	pos := m.World().Self.Pos

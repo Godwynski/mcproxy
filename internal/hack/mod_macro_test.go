@@ -45,7 +45,7 @@ func TestMacroModTickCommandsTriggersAndStopOnDisconnect(t *testing.T) {
 			},
 			{
 				"name": "chat_alert",
-				"trigger": {"type": "on_chat_match", "pattern": "(?i)creeper"},
+				"trigger": {"type": "on_chat_match", "pattern": "^Alex: Watch out, Creeper!$"},
 				"steps": [
 					{"type": "disable", "module": "dummy"}
 				]
@@ -74,15 +74,9 @@ func TestMacroModTickCommandsTriggersAndStopOnDisconnect(t *testing.T) {
 	dummy2 := newTestDummyMod("dummy2")
 	mgr := NewManager(ctx, w, filepath.Join(dir, "hacks.json"), []Module{mac, dummy, dummy2})
 
-	// Disabled path: OnTick and OnServerPacket do nothing; .macro run reports module OFF.
+	// Disabled path: OnTick and OnServerPacket do nothing.
 	_ = mac.OnTick(ctx, w)
 	mac.OnServerPacket(ctx, w, &packet.Text{Message: "creeper behind you"})
-	if handled, err := mgr.Command(".macro run farm"); !handled || err != nil {
-		t.Fatalf(".macro run while off: handled=%v err=%v", handled, err)
-	}
-	if len(ctx.said) == 0 || !strings.Contains(ctx.said[len(ctx.said)-1], "OFF") {
-		t.Fatalf("expected OFF notice, got %v", ctx.said)
-	}
 	if mac.Engine().RunningCount() != 0 {
 		t.Fatalf("no macro should run while module is disabled")
 	}
@@ -121,7 +115,7 @@ func TestMacroModTickCommandsTriggersAndStopOnDisconnect(t *testing.T) {
 	}
 
 	// Incoming chat matches "creeper" -> disables dummy
-	mac.OnServerPacket(ctx, w, &packet.Text{TextType: packet.TextTypeChat, SourceName: "Alex", Message: "Watch out, Creeper!"})
+	mac.OnServerPacket(ctx, w, &packet.Text{TextType: packet.TextTypeChat, SourceName: "Alex§r", Message: "§eWatch out, Creeper!"})
 	now = now.Add(50 * time.Millisecond)
 	_ = mac.OnTick(ctx, w)
 	if dummy.Enabled() {
@@ -330,5 +324,35 @@ func TestMacroModConcurrentReloadAndOnEnable(t *testing.T) {
 	}
 	if len(mac.Engine().Status()) != 1 {
 		t.Fatalf("expected 1 loaded macro, got %d", len(mac.Engine().Status()))
+	}
+}
+
+func TestMacroRunCommandTurnsTheModuleOn(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "macros.json"), []byte(`{"macros":[{"name":"farm","steps":[{"type":"wait","ms":1000}]}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := &fakeCtx{}
+	mac := NewMacro()
+	mgr := NewManager(ctx, testWorld(), filepath.Join(dir, "hacks.json"), []Module{mac})
+	if handled, err := mgr.Command(".macro run farm"); !handled || err != nil {
+		t.Fatalf("handled=%v err=%v", handled, err)
+	}
+	if !mac.Enabled() || mac.Engine().RunningCount() != 1 || !strings.Contains(ctx.said[len(ctx.said)-1], "Started macro farm") {
+		t.Fatalf("enabled=%v running=%d said=%v", mac.Enabled(), mac.Engine().RunningCount(), ctx.said)
+	}
+	if handled, err := mgr.Command(".macro run nope"); !handled || err != nil || !strings.Contains(ctx.said[len(ctx.said)-1], "nope") {
+		t.Fatalf("unknown macro: handled=%v err=%v said=%v", handled, err, ctx.said)
+	}
+
+	// A broken file says what is wrong instead of "macro not found".
+	bad := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bad, "macros.json"), []byte(`{"macros":[{"name":"farm","steps":[{"type":"dance"}]}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	broken := NewMacro()
+	mgr = NewManager(ctx, testWorld(), filepath.Join(bad, "hacks.json"), []Module{broken})
+	if handled, err := mgr.Command(".macro run farm"); !handled || err != nil || broken.Enabled() || !strings.Contains(ctx.said[len(ctx.said)-1], "macros.json") {
+		t.Fatalf("broken file: handled=%v err=%v enabled=%v said=%v", handled, err, broken.Enabled(), ctx.said)
 	}
 }

@@ -196,13 +196,16 @@ func TestAutoBuilderPlansLoadedWalkingWithNoPoseInjection(t *testing.T) {
 	}
 }
 
-type builderTestWalker struct{ requests chan WalkRequest }
+type builderTestWalker struct {
+	requests chan WalkRequest
+	err      error // what every request returns
+}
 
 func (d *builderTestWalker) HoldForward(on bool) error { return d.HoldForwardWith(WalkRequest{On: on}) }
 
 func (d *builderTestWalker) HoldForwardWith(request WalkRequest) error {
 	d.requests <- request
-	return nil
+	return d.err
 }
 
 func TestAutoBuilderGatheringRequiresTheSelectedRegion(t *testing.T) {
@@ -414,6 +417,56 @@ func TestAutoBuilderTogglesKnownRedstoneStateAndConfirmsIt(t *testing.T) {
 	b.OnServerPacket(ctx, w, &packet.UpdateBlock{Position: protocol.BlockPos{2, 64, 0}, NewBlockRuntimeID: id})
 	if status := b.computeStats(w, w.Self.Pos); status.done != 1 || len(b.places.inFlight) != 0 || b.placedCount != 0 {
 		t.Fatalf("verification missed the toggle or counted an existing lever as a new placement: %+v", status)
+	}
+}
+
+// A repeater's delay takes one click a step. The answer to a click comes a round trip later: clicking on
+// before it is here turns the repeater past the wanted delay.
+func TestAutoBuilderSetsARepeaterOneAnsweredClickAtATime(t *testing.T) {
+	for _, c := range []struct {
+		lag  uint64
+		want int32
+	}{{0, 3}, {1, 1}, {4, 1}, {4, 2}, {4, 3}, {9, 2}, {9, 3}} {
+		lag, want := c.lag, c.want
+		w, grid := builderTestWorld()
+		ctx := &fakeCtx{}
+		config := DefaultBuilderConfig()
+		config.Anchor = mcstructure.Pos{X: 2, Y: 64}
+		config.Replace = true
+		b := fixtureManagedBuilder(w, config)
+		states := func(delay int32) map[string]any {
+			return map[string]any{"minecraft:cardinal_direction": "west", "repeater_delay": delay}
+		}
+		b.structure.Blocks[0] = mcstructure.Block{Name: "minecraft:unpowered_repeater", ItemName: "minecraft:repeater", States: states(want)}
+		b.blueprint = b.structure.Transform("repeater", config.Anchor, 0, "none")
+		grid.set(2, 63, 0, "minecraft:stone", nil)
+		at := protocol.BlockPos{2, 64, 0}
+		delay := int32(0)
+		grid.set(2, 64, 0, "minecraft:unpowered_repeater", states(delay))
+		b.attempts[mcstructure.Pos{X: 2, Y: 64}] = 3 // placing it took three tries of the four
+		clicks := 0
+		var answers []uint64
+		for tick := uint64(1); tick < 200; tick++ {
+			w.Self.Tick = tick
+			for len(answers) > 0 && answers[0] <= tick {
+				answers = answers[1:]
+				delay = (delay + 1) % 4
+				id := grid.set(2, 64, 0, "minecraft:unpowered_repeater", states(delay))
+				b.OnServerPacket(ctx, w, &packet.UpdateBlock{Position: at, NewBlockRuntimeID: id})
+			}
+			if err := b.OnTick(ctx, w); err != nil {
+				t.Fatal(err)
+			}
+			input := authInput(w.Self.Pos, tick)
+			b.OnClientPacket(ctx, w, input)
+			if use, ok := input.ItemInteractionData.Value(); ok && use.BlockPosition == at {
+				clicks++
+				answers = append(answers, tick+1+lag)
+			}
+		}
+		if clicks != int(want) || delay != want {
+			t.Errorf("%d ticks of lag: %d clicks left the delay at %d, want %d", lag, clicks, delay, want)
+		}
 	}
 }
 

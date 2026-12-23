@@ -18,7 +18,7 @@ func init() { Register(func() Module { return NewFly() }) }
 
 // NewFly returns a disabled Fly module.
 func NewFly() *Fly {
-	b := NewBase("fly", "Fly", CatMovement, "Realms with server-authoritative movement may rubber-band you.")
+	b := NewBase("fly", "Fly", CatMovement, "Fly on your screen. Realms and current servers pull you back; for real flight use Elytra.")
 	return &Fly{
 		Base:  b,
 		speed: b.Float("speed", "Fly speed", 0.05, 0.01, 0.5, 0.01),

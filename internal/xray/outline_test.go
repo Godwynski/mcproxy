@@ -3,6 +3,7 @@ package xray
 import (
 	"bytes"
 	"encoding/binary"
+	"image/color"
 	"testing"
 
 	"github.com/go-gl/mathgl/mgl32"
@@ -288,7 +289,7 @@ func TestOutlineTrackerSyncClusteringFilteringDiffsAndWireRoundTrip(t *testing.T
 			floc, _ := fr.Location.Value()
 			fcol, _ := fr.Colour.Value()
 			ts := fr.ExtraShapeData.(*protocol.TextShape)
-			if dist := floc.Sub(loc).Len(); dist < 0.49 || dist > 0.51 {
+			if dist := faceMiddle(fr).Sub(loc).Len(); dist < 0.49 || dist > 0.51 {
 				t.Fatalf("face at %v distance from box %v = %v, want ~%v", floc, loc, dist, BlockFaceOffset)
 			}
 			if fcol != col {
@@ -504,8 +505,7 @@ func TestOutlineTrackerSearchFilter(t *testing.T) {
 	for _, rawPk := range pks {
 		for _, sh := range roundTripPrimitiveShapes(t, rawPk.(*packet.PrimitiveShapes)).Shapes {
 			if ts, ok := sh.ExtraShapeData.(*protocol.TextShape); ok && ts.Text == blockFrameText {
-				loc, _ := sh.Location.Value()
-				frames = append(frames, loc)
+				frames = append(frames, faceMiddle(sh))
 			}
 		}
 	}
@@ -516,6 +516,24 @@ func TestOutlineTrackerSearchFilter(t *testing.T) {
 	for _, loc := range frames {
 		if loc.Sub(center).Len() > 0.55 {
 			t.Fatalf("face %v not attached to spawner center %v", loc, center)
+		}
+	}
+}
+
+func TestResolveBlockHashesCoversStatesAndRefusesUnknownNames(t *testing.T) {
+	// A bell always carries states on the wire, so its bare name hash matches nothing.
+	bells := ResolveBlockHashes("bell")
+	if len(bells) < 2 {
+		t.Fatalf("bell resolved to %d IDs, want every state", len(bells))
+	}
+	for h := range bells {
+		if name, ok := BlockName(h); !ok || name != "minecraft:bell" {
+			t.Fatalf("bell includes %q", name)
+		}
+	}
+	for _, q := range []string{"", "no_such_block", "minecraft:nope"} {
+		if got := ResolveBlockHashes(q); len(got) != 0 {
+			t.Errorf("ResolveBlockHashes(%q) = %d IDs, want none", q, len(got))
 		}
 	}
 }
@@ -564,6 +582,48 @@ func TestResolveBlockHashesLavaAndBlocksMatchingWithID(t *testing.T) {
 	}
 	if !seenIDs[lava0] || !seenIDs[flow5] {
 		t.Fatalf("hits missing expected IDs: %+v", hits)
+	}
+}
+
+// faceMiddle is where the middle of a drawn face shows up: the game puts the first of its 3 lines on the
+// location, half a block "above" the middle (on the top and bottom faces "up" runs along Z).
+func faceMiddle(sh protocol.PrimitiveShape) mgl32.Vec3 {
+	loc, _ := sh.Location.Value()
+	rot, _ := sh.Rotation.Value()
+	if rot.X() != 0 {
+		return loc.Sub(mgl32.Vec3{0, 0, 0.5 * rot.X() / 90})
+	}
+	return loc.Sub(mgl32.Vec3{0, 0.5, 0})
+}
+
+// Minecraft puts a text's first line on its location and the rest below, so a 3-line frame placed on the middle of
+// a block shows half a block too low (on the top and bottom faces: half a block too far north or south).
+func TestThroughWallFramesAreLiftedOntoTheBlock(t *testing.T) {
+	mid := mgl32.Vec3{5.5, 64.5, 5.5}
+	at := func(sh protocol.PrimitiveShape) mgl32.Vec3 {
+		loc, ok := sh.Location.Value()
+		if !ok {
+			t.Fatal("shape without a location")
+		}
+		return loc.Sub(mid)
+	}
+	want := [6]mgl32.Vec3{
+		{0, 0.5, BlockFaceOffset}, {0, 0.5, -BlockFaceOffset},
+		{BlockFaceOffset, 0.5, 0}, {-BlockFaceOffset, 0.5, 0},
+		{0, BlockFaceOffset, 0.5}, {0, -BlockFaceOffset, -0.5},
+	}
+	faces := VisibleBlockFaces(0, 0, 0, 5, 64, 5, 0, true)
+	if len(faces) != 6 {
+		t.Fatalf("got %d faces", len(faces))
+	}
+	for _, f := range faces {
+		got := at(MakeBlockFaceShape(1, 0, mid.Add(f.Offset), f.Rotation, color.RGBA{}, 48))
+		if got.Sub(want[f.Index]).Len() > 0.001 {
+			t.Errorf("face %d starts at %v from the block's middle, want %v", f.Index, got, want[f.Index])
+		}
+	}
+	if got := at(MakeBlockHollowFrameShape(1, 0, mid, color.RGBA{}, 48)); got.Sub(mgl32.Vec3{0, 0.5, 0}).Len() > 0.001 {
+		t.Errorf("far frame starts at %v from the block's middle", got)
 	}
 }
 

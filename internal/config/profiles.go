@@ -19,9 +19,10 @@ var (
 	ErrProfileNotFound = errors.New("source profile not found")
 )
 
-// WorldProfile stores saved per-world/per-Realm module preferences.
-// Session-only toggles stay separate until explicitly saved.
+// WorldProfile stores the built-in world tools (X-ray, Daylight, Weather, Coordinates, HUD) of one
+// world or Realm. The proxy saves every change and turns them back on at the next join.
 type WorldProfile struct {
+	Xray             bool            `json:"xray,omitempty"`
 	XrayPreset       string          `json:"xray_preset"`
 	XrayOres         map[string]bool `json:"xray_ores,omitempty"`
 	XrayStyle        string          `json:"xray_style,omitempty"`

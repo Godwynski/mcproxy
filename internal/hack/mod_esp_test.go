@@ -1,6 +1,7 @@
 package hack
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/go-gl/mathgl/mgl32"
@@ -54,9 +55,6 @@ func espCheckFrame(t *testing.T, boxes, frames map[uint64]protocol.PrimitiveShap
 	}
 	bl, _ := box.Location.Value()
 	fl, ok := f.Location.Value()
-	if !ok || !espVecNear(fl, bl, 0.001) {
-		t.Fatalf("frame loc=%v, want %v", fl, bl)
-	}
 	ba, baOK := box.AttachedToEntityID.Value()
 	fa, faOK := f.AttachedToEntityID.Value()
 	if baOK != faOK || ba != fa {
@@ -71,7 +69,20 @@ func espCheckFrame(t *testing.T, boxes, frames map[uint64]protocol.PrimitiveShap
 	if !ok {
 		t.Fatalf("frame extra data %T, want *TextShape", f.ExtraShapeData)
 	}
-	wantText, wantScale := espWallFrameFor(bound, item)
+	wantText, wantScale, _ := espWallFrameFor(bound, item)
+	// Measured in the game: lines are 0.2525 blocks apart per unit of scale, and the frame's middle shows up
+	// 0.2525 (3 lines) or 0.36 (5 lines) below its location.
+	height := float32(strings.Count(ts.Text, "\n")) * wantScale * 0.2525
+	drop := float32(0.2525)
+	if strings.Count(ts.Text, "\n") == 4 {
+		drop = 0.36
+	}
+	if !ok || !espVecNear(fl.Sub(mgl32.Vec3{0, drop * wantScale, 0}), bl, 0.01) {
+		t.Fatalf("frame starts at %v, which does not center it on %v", fl, bl)
+	}
+	if !item && (height < bound.Y()*0.95 || height > bound.Y()*1.05) {
+		t.Fatalf("frame is %v blocks high around a mob of %v", height, bound.Y())
+	}
 	if ts.Text != wantText {
 		t.Fatalf("frame text %q, want %q", ts.Text, wantText)
 	}

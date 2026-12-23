@@ -15,6 +15,8 @@ type OpenContainer struct {
 	FullContainer protocol.FullContainerName
 	// Content holds each slot's ItemInstance, preserving StackNetworkID for ItemStackRequest.
 	Content []protocol.ItemInstance
+	// Block names the block that was opened, "" when it is an entity or not loaded.
+	Block string
 	// ContentLoaded becomes true once the server sends InventoryContent or InventorySlot for this window.
 	ContentLoaded bool
 }
@@ -35,11 +37,17 @@ func (c *OpenContainer) IsLootable() bool {
 }
 
 // StackContainer returns the FullContainerName to use as the source in ItemStackRequest.
-// Prefers the FullContainerName from InventoryContent when present, falling back to
-// ContainerLevelEntity (used by chests and ender chests).
+// Prefers the FullContainerName from InventoryContent when present. Servers mostly leave it out, and refuse
+// requests that name a shulker box or barrel as ContainerLevelEntity, the one for chests.
 func (c *OpenContainer) StackContainer() protocol.FullContainerName {
 	if c != nil && c.FullContainer.ContainerID != 0 {
 		return c.FullContainer
+	}
+	switch {
+	case c != nil && isShulkerBox(c.Block):
+		return protocol.FullContainerName{ContainerID: protocol.ContainerShulkerBox}
+	case c != nil && c.Block == "minecraft:barrel":
+		return protocol.FullContainerName{ContainerID: protocol.ContainerBarrel}
 	}
 	return protocol.FullContainerName{ContainerID: protocol.ContainerLevelEntity}
 }
@@ -55,6 +63,9 @@ func (w *World) observeContainerServer(pk packet.Packet) {
 			Type:           p.ContainerType,
 			Pos:            p.ContainerPosition,
 			EntityUniqueID: p.ContainerEntityUniqueID,
+		}
+		if p.ContainerType == protocol.ContainerTypeContainer {
+			w.Container.Block, _ = w.Block(p.ContainerPosition[0], p.ContainerPosition[1], p.ContainerPosition[2])
 		}
 	case *packet.ContainerClose:
 		if w.Container != nil && p.WindowID == w.Container.WindowID {

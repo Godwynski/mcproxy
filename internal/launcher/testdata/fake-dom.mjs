@@ -22,6 +22,7 @@ export function makeDom() {
     append(...nodes) { for (const n of nodes) { n.parent = this; this.children.push(n); } }
     replaceChildren(...nodes) { for (const c of this.children) if (!nodes.includes(c)) c.parent = null; this.children = []; this.append(...nodes); }
     replaceWith(n) { const at = this.parent.children.indexOf(this); n.parent = this.parent; this.parent.children[at] = n; this.parent = null; }
+    remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); this.parent = null; }
     contains(n) { for (let x = n; x; x = x.parent) if (x === this) return true; return false; }
     matches(sel) { return sel === ":hover" && this.hovered; }
     all() { return this.children.flatMap((c) => (c.all ? [c, ...c.all()] : [])); }

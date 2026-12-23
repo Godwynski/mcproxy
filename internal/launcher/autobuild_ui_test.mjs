@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import "./web/core.js";
 import "./web/autobuild-core.js";
 
 test("AutoBuild keeps the authored anchor, section, and supply coordinates", () => {
@@ -135,10 +136,6 @@ test("AutoBuild preview state allows live placement adjustment and direct Start"
   assert.equal(previewing.apply, false);
   assert.equal(previewing.nudge, false);
   assert.equal(previewing.stop, false);
-  assert.equal(previewing.emergency, false);
-  assert.equal(previewing.pause, true);
-  assert.equal(previewing.takeover, true);
-  assert.equal(previewing.resume, true);
 
   const building = buildActionStates({ state: "running", connected: true, alive: true, hasLibrary: true, buildExists: true, busy: false });
   assert.equal(building.start, true);
@@ -146,16 +143,16 @@ test("AutoBuild preview state allows live placement adjustment and direct Start"
   assert.equal(building.peek_solid, true);
   assert.equal(building.apply, true);
   assert.equal(building.nudge, true);
-  assert.equal(building.pause, false);
   assert.equal(building.stop, false);
-  assert.equal(building.takeover, false);
-  assert.equal(building.emergency, false);
+  assert.equal(buildActionStates({ state: "running", connected: true, buildExists: true, busy: true }).stop, false, "Stop never waits for another request");
   assert.equal(previewing.peek_solid, false);
   assert.equal(beforeApply.peek_solid, false);
 });
 
 test("placeAheadOfPlayer computes Bedrock yaw-relative anchor coordinates", () => {
-  assert.deepEqual(placeAheadOfPlayer({ x: 10.2, y: 72.9, z: -5.1, yaw: 0, dimension: 0 }, 5), { x: 10, y: 72, z: -1, dimension: 0 });
+  assert.deepEqual(placeAheadOfPlayer({ x: 10.2, y: 72.5, z: -5.1, yaw: 0, dimension: 0 }, 5), { x: 10, y: 72, z: -1, dimension: 0 });
+  // On a village path the feet are at 71.9375, but the block to build on is still at 72.
+  assert.deepEqual(placeAheadOfPlayer({ x: 10.2, y: 71.9375, z: -5.1, yaw: 0, dimension: 0 }, 5), { x: 10, y: 72, z: -1, dimension: 0 });
   assert.deepEqual(placeAheadOfPlayer({ x: 10, y: 72, z: 0, yaw: 90, dimension: 0 }, 5), { x: 5, y: 72, z: 0, dimension: 0 });
   assert.deepEqual(placeAheadOfPlayer({ x: 10, y: 72, z: 0, yaw: 180, dimension: 1 }, 5), { x: 10, y: 72, z: -5, dimension: 1 });
   assert.deepEqual(placeAheadOfPlayer({ x: 10, y: 72, z: 0, yaw: 270, dimension: 2 }, 5), { x: 15, y: 72, z: 0, dimension: 2 });
@@ -179,6 +176,60 @@ test("stackLabel shows stacks plus remainder using the item's own stack size", (
   assert.equal(stackLabel(5, 1), "5");
   assert.equal(stackLabel(-3), "0");
   assert.equal(stackLabel(100, undefined), "1×64+36");
+});
+
+test("the job bar only holds what can be done in this state", () => {
+  const bar = (state) => ["preview", "peek_solid", "start", "stop"].filter((a) => !buildActionHidden(a, state));
+  assert.deepEqual(bar("idle"), ["preview", "peek_solid", "start"]);
+  assert.deepEqual(bar("preview"), ["preview", "peek_solid", "start", "stop"]);
+  assert.deepEqual(bar("running"), ["stop"]);
+  assert.deepEqual(bar("paused"), ["preview", "peek_solid", "start"]);
+  assert.equal(buildActionHidden("verify", "running"), false);
+});
+
+test("the start button says whether it continues the job", () => {
+  assert.equal(startLabel("idle", false), "Start build");
+  assert.equal(startLabel("paused", false), "Resume build");
+  assert.equal(startLabel("paused", true), "Start build"); // new settings: not the same job
+  assert.equal(startLabel("complete", false), "Start build");
+});
+
+test("whyBlocked names the first thing to do about a disabled control", () => {
+  const ready = { connected: true, alive: true, hasLibrary: true, activeBuild: false };
+  assert.match(whyBlocked({}), /^Join a world/);
+  assert.match(whyBlocked({ ...ready, alive: false }), /alive/);
+  assert.match(whyBlocked({ ...ready, hasLibrary: false }), /structure/);
+  assert.match(whyBlocked({ ...ready, activeBuild: true }, "Pick a layer."), /^Stop the build/);
+  assert.equal(whyBlocked(ready, "Pick a layer."), "Pick a layer.");
+  assert.equal(whyBlocked(ready), "One moment.", "only a running request is left");
+});
+
+test("jobShown hides another structure's numbers unless that job is still at work", () => {
+  const job = (state) => ({ state, config: { structure_id: "a" } });
+  assert.equal(jobShown(job("paused"), "a"), true);
+  assert.equal(jobShown(job("complete"), ""), true, "nothing else picked");
+  for (const state of ["idle", "ready", "paused", "stopped", "complete"]) assert.equal(jobShown(job(state), "b"), false, state);
+  for (const state of ["running", "cleanup", "preview"]) assert.equal(jobShown(job(state), "b"), true, state);
+  assert.equal(jobShown({ ...job("stopped"), scaffolds: 3 }, "b"), true, "Remove scaffolding must stay in reach");
+  assert.equal(jobShown(undefined, "b"), false);
+  assert.equal(jobShown({ state: "idle", config: {} }, ""), false);
+});
+
+test("idleText tells a stopped build to resume, not to start over", () => {
+  assert.match(idleText("paused", false), /^Resume build/);
+  assert.match(idleText("stopped", false), /^Resume build/);
+  assert.match(idleText("paused", true), /^Start build/, "new settings start a new job");
+  assert.match(idleText("complete", false), /in place/);
+  assert.match(idleText("idle", false), /^Set the anchor/);
+});
+
+test("gatherSummary counts in words and only calls things missing when the inventory is known", () => {
+  const rows = (needed, missing) => [{ item_name: "minecraft:stone", needed, missing, stack_size: 64 }];
+  assert.equal(gatherSummary(materialPlan(rows(18, 18), [], false), false), "1 stack needed");
+  assert.equal(gatherSummary(materialPlan(rows(130, 70), [], true), true), "0 / 1 ready, 2 stacks to get");
+  assert.equal(gatherSummary(materialPlan(rows(18, 0), [], true), true), "All gathered");
+  assert.equal(gatherSummary(materialPlan(rows(64 * 28, 64 * 28), [], true), true), "0 / 1 ready, 28 stacks to get (about 2 shulkers)");
+  assert.equal(gatherSummary(materialPlan([]), true), "");
 });
 
 test("materialPlan counts ready rows, stacks and shulkers, and lists only what is left", () => {
@@ -209,7 +260,7 @@ test("materialPlan treats live rows covered by the inventory as ready and counts
   const done = materialPlan(rows, ["minecraft:stone"], true);
   assert.equal(done.slots, 0);
   assert.equal(done.text, "Everything is gathered.");
-  assert.deepEqual(materialPlan(undefined), { items: [], ready: 0, total: 0, slots: 0, shulkers: 0, text: "Everything is gathered." });
+  assert.deepEqual(materialPlan(undefined), { items: [], ready: 0, total: 0, slots: 0, shulkers: 0, support: "", text: "Everything is gathered." });
 });
 
 test("unsupportedNote explains the importer's skip counts in plain words", () => {
@@ -218,15 +269,71 @@ test("unsupportedNote explains the importer's skip counts in plain words", () =>
   assert.equal(unsupportedNote("entities", 1), "1 entity (mobs, item frames, armor stands) won't be placed");
   assert.equal(unsupportedNote("entities", 3), "3 entities (mobs, item frames, armor stands) won't be placed");
   assert.equal(unsupportedNote("minecraft:end_portal", 2, (n) => n.replace("minecraft:", "")), "end_portal × 2: AutoBuild can't place this block");
+  assert.equal(unsupportedNote("minecraft:lava", 2, () => "Lava"), "Lava × 2: turn on Fill with water and lava, under Terrain and materials");
+  assert.equal(unsupportedNote("water in the Nether", 4), "Water × 4: it dries up in the Nether");
+  assert.equal(unsupportedNote("flowing liquid", 1), "1 block of flowing water or lava will flow there again from the source");
+  assert.equal(unsupportedNote("waterlogged", 1), "1 block built dry instead of waterlogged: turn on Fill with water and lava, under Terrain and materials");
+  assert.equal(unsupportedNote("waterlogged door", 2), "2 waterlogged doors or beds are built dry");
+  assert.equal(dryNote(1), "1 block stands dry that should be waterlogged: the water would run out there, or the block was there first");
+  assert.match(dryNote(3), /^3 blocks stand dry that should be waterlogged/);
   assert.equal(unsupportedNote("minecraft:barrier", "x"), "minecraft:barrier × 0: AutoBuild can't place this block");
 });
 
+test("the list of left-out blocks follows the form, not the job saved before", () => {
+  const job = { unsupported: { "minecraft:water": 67, "minecraft:barrier": 1 } };
+  assert.deepEqual([...leftOut({ unsupported: { "minecraft:barrier": 1 } }, job)].map(([n]) => n), ["minecraft:barrier"]);
+  assert.equal(leftOut({}, job).length, 0); // the preview leaves nothing out
+  assert.equal(leftOut(null, job).length, 2); // no preview yet
+  assert.equal(leftOut(null, null).length, 0);
+});
+
+test("the Temporary support note says what it does in each mode", () => {
+  assert.equal(supportNote("manual", "minecraft:dirt"), "", "Guide me places nothing");
+  assert.match(supportNote("automatic", ""), /too high to reach/);
+  assert.match(supportNote("full", "minecraft:dirt"), /lift you to high parts, and are taken away/);
+  assert.doesNotMatch(supportNote("semi", ""), /too high/, "only Full auto climbs");
+  assert.doesNotMatch(supportNote("semi", "minecraft:dirt"), /lift you/);
+});
+
 test("during a build only live options stay editable; everything is editable otherwise", () => {
-  for (const name of ["air_place", "auto_select", "realm_safe", "avoid_mobs", "allow_night", "reach", "blocks_per_tick", "line_of_sight", "mode"]) {
+  for (const name of ["air_place", "auto_select", "realm_safe", "avoid_mobs", "allow_night", "reach", "blocks_per_tick", "line_of_sight", "scaffold", "max_scaffold", "mode"]) {
     assert.equal(settingLocked(name, true), false, name);
   }
   for (const name of ["anchor_x", "rotation", "material", "storage", "hologram", "replace"]) {
     assert.equal(settingLocked(name, true), true, name);
     assert.equal(settingLocked(name, false), false, name);
   }
+});
+
+test("blocks in carried shulker boxes are not listed as still to get", () => {
+  const rows = [
+    { item_name: "minecraft:stone", needed: 200, have: 64, missing: 136, boxed: 136, stack_size: 64 },
+    { item_name: "minecraft:glass", needed: 100, have: 0, missing: 100, boxed: 64, stack_size: 64 },
+  ];
+  const plan = materialPlan(rows, [], true);
+  assert.deepEqual(plan.items.map((row) => [row.item_name, row.toGet, row.ready]), [["minecraft:glass", 36, false], ["minecraft:stone", 0, true]]);
+  assert.equal(plan.slots, 1);
+  assert.equal(plan.text, "[ ] glass: 36");
+  assert.equal(materialPlan(rows, [], false).slots, 6, "a preview does not know the inventory");
+});
+
+test("the materials list names the support blocks on top of the build's own", () => {
+  const rows = [{ item_name: "minecraft:glass", needed: 3, stack_size: 64 }];
+  const plan = materialPlan(rows, [], false, "Tower", { block: "minecraft:cobblestone", max: 32 });
+  assert.equal(plan.support, "Extra, for temporary supports: up to 32 cobblestone. You get them back.");
+  assert.equal(plan.text, "Materials for Tower\n[ ] glass: 3\n" + plan.support);
+  assert.equal(plan.total, 1, "supports are no row of the build");
+  assert.match(materialPlan(rows, [], true, "", { block: "minecraft:dirt", max: 8, have: 0 }).support, /up to 8 dirt \(you have 0\)/);
+  for (const none of [null, { block: "", max: 32 }, { block: "minecraft:dirt", max: 0 }]) assert.equal(materialPlan(rows, [], false, "", none).support, "");
+  assert.equal(materialPlan([], [], false, "", { block: "minecraft:dirt", max: 8 }).support, "", "nothing chosen, nothing extra");
+});
+
+test("supplyNote says where the blocks come from, only in modes that fetch", () => {
+  for (const mode of ["manual", "semi"]) assert.equal(supplyNote(mode, "storage", 3), "");
+  assert.match(supplyNote("automatic", "inventory"), /shulker boxes in it: it puts one down.*picks it up again\.$/);
+  assert.match(supplyNote("automatic", "storage", 0), /Use chests near me/);
+  assert.match(supplyNote("automatic", "storage", 1), /walks to the chest below/);
+  assert.match(supplyNote("full", "full", 5), /the 5 chests below\. Shulker boxes in a chest are used too and put back\.$/);
+  assert.match(supplyNote("automatic", "full", 5), /need the Autonomous mode/);
+  assert.doesNotMatch(supplyNote("full", "full", 0), /No chests/, "chests are optional there");
 });

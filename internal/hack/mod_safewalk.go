@@ -98,7 +98,7 @@ func (m *SafeWalk) OnClientPacket(_ Ctx, w *World, pk packet.Packet) (packet.Pac
 	nextX := feet.X() + dx + (dx/dist)*0.3
 	nextZ := feet.Z() + dz + (dz/dist)*0.3
 	bx := int32(math.Floor(float64(nextX)))
-	by := int32(math.Floor(float64(feet.Y())))
+	by := posFromVec3(feet).Y
 	bz := int32(math.Floor(float64(nextZ)))
 
 	b1, ok1 := w.Block(bx, by-1, bz)

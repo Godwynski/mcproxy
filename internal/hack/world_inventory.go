@@ -399,5 +399,10 @@ func (w *World) moveToHotbarWith(ctx Ctx, src int, who string, opts hotbarMoveOp
 
 // itemLabelOf is an item's plain name for chat ("firework rocket").
 func itemLabelOf(w *World, it protocol.ItemInstance) string {
-	return strings.ReplaceAll(strings.TrimPrefix(w.ItemName(it), "minecraft:"), "_", " ")
+	return plainName(w.ItemName(it))
+}
+
+// plainName turns minecraft:stone_bricks into "stone bricks".
+func plainName(name string) string {
+	return strings.ReplaceAll(strings.TrimPrefix(name, "minecraft:"), "_", " ")
 }

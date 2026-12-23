@@ -261,26 +261,9 @@ func (m *DiamondMiner) canMakeRoom(w *World) bool {
 	return ok
 }
 
-// minerStackable reports whether an item name can be merged up to a 64-stack.
+// minerStackable reports whether an item name can be merged up to a 64-stack. Filled maps differ by number.
 func minerStackable(name string) bool {
-	if name == "" {
-		return false
-	}
-	n := strings.TrimPrefix(name, "minecraft:")
-	for _, s := range []string{"_pickaxe", "_axe", "_sword", "_shovel", "_hoe", "_helmet", "_chestplate",
-		"_leggings", "_boots", "_spear", "_bed", "shulker_box", "_bucket", "_stew", "_soup", "_boat", "minecart"} {
-		if strings.HasSuffix(n, s) || strings.Contains(n, s) {
-			return false
-		}
-	}
-	switch n {
-	case "bow", "crossbow", "shield", "trident", "mace", "totem_of_undying", "fishing_rod", "flint_and_steel",
-		"shears", "elytra", "bucket", "water_bucket", "lava_bucket", "milk_bucket", "filled_map", "bed",
-		"snowball", "egg", "ender_pearl", "honey_bottle", "potion", "splash_potion", "lingering_potion",
-		"writable_book", "written_book", "enchanted_book", "saddle", "cake", "banner":
-		return false
-	}
-	return true
+	return itemMaxStack(name) == 64 && !strings.HasSuffix(name, "filled_map")
 }
 
 // minerConsolidatePair finds two partial stacks of the same stackable item where moving src into dst
@@ -401,7 +384,7 @@ func (m *DiamondMiner) giveUp(ctx Ctx, w *World, reason string) bool {
 		m.sup.resume = 0
 		m.lastProgressTick = m.tickCount
 		if ctx != nil {
-			_ = ctx.Say("DiamondMiner: " + reason + ", returning home.")
+			_ = ctx.Say("Diamond Miner: " + reason + ", returning home.")
 		}
 	}
 	return false
@@ -428,7 +411,7 @@ func (m *DiamondMiner) supplies(ctx Ctx, w *World) bool {
 			s.reset(w)
 			s.cooldown = minerInvRetryTicks
 			if ctx != nil {
-				_ = ctx.Say("DiamondMiner: eating did not start, trying again later")
+				_ = ctx.Say("Diamond Miner: eating did not start, trying again later")
 			}
 			return false
 		}
@@ -449,7 +432,7 @@ func (m *DiamondMiner) supplies(ctx Ctx, w *World) bool {
 	critical := health <= float32(m.minHealth.Value)
 	if critical && m.haltOnLowHealth != nil && m.haltOnLowHealth.Value {
 		m.sv.recoveryReason = "low-health"
-		m.halt(ctx, w, fmt.Sprintf("low health (%.1f <= %d)", health, m.minHealth.Value))
+		m.halt(ctx, w, fmt.Sprintf("low health: %.0f of 20, and Min Health is %d", health, m.minHealth.Value))
 		return true
 	}
 	canMove := s.fails < minerInvMaxFails
@@ -693,14 +676,14 @@ func (m *DiamondMiner) noteStackFail(ctx Ctx, id int32, why string) {
 	s.cooldown = minerInvRetryTicks
 	if s.fails >= minerInvMaxFails && !s.saidFail && ctx != nil {
 		s.saidFail = true
-		_ = ctx.Say("DiamondMiner: the server keeps rejecting inventory moves; move picks/food to the hotbar yourself")
+		_ = ctx.Say("Diamond Miner: the server keeps rejecting inventory moves; move picks/food to the hotbar yourself")
 	}
 }
 
 // stageToHotbar moves an inventory item (slot 9-35) into the hotbar.
 func (m *DiamondMiner) stageToHotbar(ctx Ctx, w *World, src int) bool {
 	s := &m.sup
-	_, _, err := w.moveToHotbarWith(ctx, src, "DiamondMiner", hotbarMoveOpts{
+	_, _, err := w.moveToHotbarWith(ctx, src, "Diamond Miner", hotbarMoveOpts{
 		pickDest: minerHotbarDest,
 		quiet:    true,
 		onSend: func(id int32) {
@@ -771,4 +754,45 @@ func (m *DiamondMiner) stagePick(ctx Ctx, w *World) bool {
 		return false
 	}
 	return m.stageToHotbar(ctx, w, slot)
+}
+
+const minerNoOrePick = "no iron-or-better pickaxe with durability left (diamond ore drops nothing otherwise)"
+
+// lowSupplies is the food or armour that ends a run, or "".
+func (m *DiamondMiner) lowSupplies(w *World) string {
+	if m.foodReserve != nil && m.foodReserve.Value > 0 {
+		if n := minerFoodCount(w); n <= m.foodReserve.Value {
+			return fmt.Sprintf("low food: %d left, and Keep food is %d", n, m.foodReserve.Value)
+		}
+	}
+	if name, rem, low := minerLowArmour(w, m.pickMinDurability()); low {
+		return fmt.Sprintf("low armour durability (%s: %d left)", strings.TrimPrefix(name, "minecraft:"), rem)
+	}
+	return ""
+}
+
+// cannotStart is what would end a run at its first tick, or "". Said before the start, it does not look like a
+// run that broke off, and Quit On Stop does not disconnect the player for it.
+func (m *DiamondMiner) cannotStart(w *World, area bool) string {
+	if w == nil {
+		return ""
+	}
+	if w.Self.Dead {
+		return "you are dead"
+	}
+	if low := m.lowSupplies(w); low != "" {
+		return low
+	}
+	pick := func(forOre bool) bool {
+		_, hotbar := minerPickForWith(w, forOre, false, false, m.pickMinDurability())
+		_, stowed := minerPickIn(w, 9, 36, forOre, false, m.pickMinDurability())
+		return hotbar || stowed
+	}
+	switch {
+	case !pick(false):
+		return "no usable pickaxe"
+	case !area && !pick(true):
+		return minerNoOrePick
+	}
+	return ""
 }

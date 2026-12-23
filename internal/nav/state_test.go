@@ -355,8 +355,14 @@ func TestFormatHUD(t *testing.T) {
 
 	t.Run("unavailable_latency", func(t *testing.T) {
 		hud := tr.FormatHUD(nil, 0, false)
-		if !strings.Contains(hud, "n/a") {
-			t.Errorf("HUD %q expected n/a for unavailable latency", hud)
+		if want := "XYZ: -121, 64, 305 | N | OW | 0.0 b/s"; hud != want {
+			t.Errorf("HUD = %q, want %q (no ping part while it is unknown)", hud, want)
+		}
+	})
+
+	t.Run("no_position_yet", func(t *testing.T) {
+		if hud := NewTracker().FormatHUD(nil, 42*time.Millisecond, true); hud != "XYZ: -- | OW | 42ms" {
+			t.Errorf("HUD = %q", hud)
 		}
 	})
 

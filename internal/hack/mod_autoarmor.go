@@ -9,22 +9,35 @@ import (
 
 var autoarmorSuffixes = [4]string{"_helmet", "_chestplate", "_leggings", "_boots"}
 
-var autoarmorMaterials = map[string]int{
-	"leather": 1, "golden": 2, "chainmail": 3, "iron": 4, "diamond": 5, "netherite": 6,
+// autoarmorMaterials holds the armor points of a helmet, chestplate, leggings and boots, then the
+// order of the materials (toughness, durability) that decides between equal points.
+var autoarmorMaterials = map[string][5]int{
+	"leather": {1, 3, 2, 1, 1}, "golden": {2, 5, 3, 1, 2}, "copper": {2, 4, 3, 1, 3}, "chainmail": {2, 5, 4, 1, 4},
+	"iron": {2, 6, 5, 2, 5}, "diamond": {3, 8, 6, 3, 6}, "netherite": {3, 8, 6, 3, 7},
 }
 
-// autoarmorScore returns the material score of name for the armor slot (0 = helmet..3 = boots),
-// or 0 when the item does not fit that slot. A turtle helmet counts as iron.
+// autoarmorScore rates name for the armor slot (0 = helmet..3 = boots), or 0 when the item does
+// not fit that slot. A turtle helmet counts as iron.
 func autoarmorScore(name string, slot int) int {
 	name = strings.TrimPrefix(name, "minecraft:")
 	if slot == 0 && name == "turtle_helmet" {
-		return 4
+		name = "iron_helmet"
 	}
 	mat, ok := strings.CutSuffix(name, autoarmorSuffixes[slot])
 	if !ok {
 		return 0
 	}
-	return autoarmorMaterials[mat]
+	stats := autoarmorMaterials[mat]
+	return stats[slot]*10 + stats[4]
+}
+
+// autoarmorPieceScore adds Protection, one level of which blocks as much damage as one armor point.
+func autoarmorPieceScore(w *World, it protocol.ItemInstance, slot int) int {
+	score := autoarmorScore(w.ItemName(it), slot)
+	if score > 0 {
+		score += int(itemEnchants(it)[enchantProtection]) * 10
+	}
+	return score
 }
 
 type autoarmorSwap struct {
@@ -87,12 +100,18 @@ func (m *AutoArmor) OnTick(ctx Ctx, w *World) error {
 		if slot == 1 && (m.keepElytra.Value || w.Self.Gliding) && strings.TrimPrefix(curName, "minecraft:") == "elytra" {
 			continue
 		}
-		best, bestScore := -1, autoarmorScore(curName, slot)
+		if itemEnchants(w.Armour[slot])[enchantBinding] > 0 {
+			continue // cursed: the server never lets it come off
+		}
+		best, bestScore := -1, autoarmorPieceScore(w, w.Armour[slot], slot)
 		for i, it := range w.Inventory {
 			if i >= 36 {
 				break
 			}
-			if s := autoarmorScore(w.ItemName(it), slot); s > bestScore {
+			if itemEnchants(it)[enchantBinding] > 0 {
+				continue
+			}
+			if s := autoarmorPieceScore(w, it, slot); s > bestScore {
 				best, bestScore = i, s
 			}
 		}
@@ -138,6 +157,7 @@ func (m *AutoArmor) swap(ctx Ctx, w *World, slot, invSlot int) error {
 		if ok {
 			w.applyStackSlots(ctx, r)
 		} else {
+			m.ticks = refusedRetryTicks
 			m.rollback(ctx, w, sw)
 		}
 	}

@@ -88,7 +88,7 @@ func TestMinerStatusShowsTheLastSelfTest(t *testing.T) {
 		env.step()
 	}
 	runCmd(t, env, ".miner status")
-	if last := env.ctx.said[len(env.ctx.said)-1]; !strings.Contains(last, "selftest=PASS") {
-		t.Fatalf("status %q, want selftest=PASS", last)
+	if last := env.ctx.said[len(env.ctx.said)-1]; !strings.Contains(last, "self-test PASS") {
+		t.Fatalf("status %q, want self-test PASS", last)
 	}
 }

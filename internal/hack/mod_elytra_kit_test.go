@@ -40,9 +40,9 @@ func TestElytraPutsTheChestplateBackAfterLanding(t *testing.T) {
 	r.m.swapChest.Value = true
 	r.w.Armour[1] = item(idElChestplate, 1)
 	r.w.Inventory[5] = item(idElElytra, 1)
-	r.cmd("up") // dresses for the flight
+	r.cmd() // dresses for the flight
 	if !elytraWorn(r.w) {
-		t.Fatal(".efly up should put the elytra on first")
+		t.Fatal(".efly should put the elytra on first")
 	}
 	r.m.kit.busy = 0 // the server accepted
 	r.cmd("stop")

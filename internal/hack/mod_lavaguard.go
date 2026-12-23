@@ -275,13 +275,7 @@ func (m *LavaGuard) markLavaDanger(ctx Ctx, w *World, spots []lavaguardSpot, dir
 	if blocked {
 		msg = fmt.Sprintf("§c⚠ BLOCKED — LAVA %s! §7(Sneak to override)", dir)
 	}
-	_ = ctx.SendToClient(&packet.SetTitle{
-		ActionType:      packet.TitleActionSetActionBar,
-		Text:            msg,
-		FadeInDuration:  0,
-		RemainDuration:  30,
-		FadeOutDuration: 10,
-	})
+	_ = w.ShowActionbar(ctx, ActionbarDanger, msg, 30, 10)
 	_ = ctx.SendToClient(&packet.PlaySound{
 		SoundName:                "note.bass",
 		Position:                 w.Self.Pos,
@@ -358,13 +352,7 @@ func (m *LavaGuard) checkProximity(ctx Ctx, w *World) {
 	m.lastProxTick = m.tick
 	m.hasProxWarned = true
 
-	_ = ctx.SendToClient(&packet.SetTitle{
-		ActionType:      packet.TitleActionSetActionBar,
-		Text:            fmt.Sprintf("§6⚠ LAVA %dm %s!", foundDist, foundDir),
-		FadeInDuration:  0,
-		RemainDuration:  30,
-		FadeOutDuration: 10,
-	})
+	_ = w.ShowActionbar(ctx, ActionbarWarn, fmt.Sprintf("§6⚠ LAVA %dm %s!", foundDist, foundDir), 30, 10)
 }
 
 func (m *LavaGuard) syncHighlights(ctx Ctx, w *World) error {

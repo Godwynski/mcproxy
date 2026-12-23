@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -85,7 +86,7 @@ func DefaultBuilderConfig() BuilderConfig {
 	return BuilderConfig{Mirror: "none", Mode: "semi", Material: "inventory", Algorithm: "adaptive", Interval: 1,
 		MaxAttempts: 4, MinHealth: 8, MinHunger: 8, AvoidMobs: true, AllowNight: true, Hologram: true, AutoRecover: true,
 		MaxTravel: 24, MinTool: 16, Crafting: true, Labels: true, AutoSelect: true, RealmSafe: true, AirPlace: true,
-		Reach: builderDefaultReach, BlocksPerTick: builderDefaultBatch}
+		Reach: builderDefaultReach, BlocksPerTick: builderDefaultBatch, MaxScaffold: 32}
 }
 
 func (c BuilderConfig) reach() float64 {
@@ -149,6 +150,9 @@ func (c BuilderConfig) selected(b mcstructure.PlacedBlock) bool {
 	return (c.Layer == nil || b.Layer == *c.Layer) && (c.Region == nil || c.Region.Contains(b.Local))
 }
 
+// builderMaxStorage is how many containers a job may take blocks from.
+const builderMaxStorage = 64
+
 func (c BuilderConfig) automatic() bool {
 	return c.Mode == "automatic" || c.Mode == "full"
 }
@@ -178,7 +182,7 @@ func (c BuilderConfig) validate() error {
 	if c.Interval < 1 || c.Interval > 20 || c.MaxAttempts < 1 || c.MaxAttempts > 20 ||
 		c.MinHealth < 1 || c.MinHealth > 20 || c.MinHunger < 1 || c.MinHunger > 20 ||
 		c.MaxTravel < 1 || c.MaxTravel > 48 || c.MinTool < 1 || c.MinTool > 1000 ||
-		c.StepPause < 0 || c.StepPause > 20 || len(c.Storage) > 16 || c.MaxScaffold < 0 || c.MaxScaffold > 128 ||
+		c.StepPause < 0 || c.StepPause > 20 || len(c.Storage) > builderMaxStorage || c.MaxScaffold < 0 || c.MaxScaffold > 128 ||
 		c.Reach != 0 && (c.Reach < 2 || c.Reach > builderMaxReach) || c.BlocksPerTick < 0 || c.BlocksPerTick > builderMaxBatch {
 		return errors.New("one or more job settings are outside their allowed range")
 	}
@@ -203,7 +207,7 @@ func (c BuilderConfig) validate() error {
 	if c.Workbench != nil && !validBuilderWorldPos(*c.Workbench) {
 		return errors.New("invalid crafting table coordinates")
 	}
-	if c.MaxScaffold > 0 && !slices.Contains([]string{"minecraft:dirt", "minecraft:cobblestone", "minecraft:netherrack"}, c.Scaffold) {
+	if c.Scaffold != "" && !slices.Contains([]string{"minecraft:dirt", "minecraft:cobblestone", "minecraft:netherrack"}, c.Scaffold) {
 		return errors.New("choose dirt, cobblestone, or netherrack for temporary supports")
 	}
 	if len(c.Foods) > 24 || len(c.Deposit) > 24 || len(c.Substitutions) > 64 {
@@ -246,6 +250,7 @@ type builderJob struct {
 	Smelting             *builderSmeltBatch   `json:"smelting,omitempty"`
 	TerrainSkippedLayers []int32              `json:"terrain_skipped_layers,omitempty"`
 	Loans                []builderStorageLoan `json:"loans,omitempty"`
+	Box                  *builderBox          `json:"box,omitempty"` // the player's shulker box on the ground
 	Returned             int                  `json:"returned"`
 	CompletedAt          *time.Time           `json:"completed_at,omitempty"`
 }
@@ -283,6 +288,7 @@ type BuilderStatus struct {
 	AttemptsExhausted int                           `json:"attempts_exhausted"`
 	Ready             int                           `json:"ready"`
 	Unsupported       map[string]int                `json:"unsupported,omitempty"`
+	Dry               int                           `json:"dry,omitempty"` // waterlogged blocks that stand without their water
 	Accuracy          float64                       `json:"accuracy"`
 	Rate              float64                       `json:"rate"`
 	ETA               int                           `json:"eta_seconds,omitempty"`
@@ -290,8 +296,8 @@ type BuilderStatus struct {
 	Issues            []BuilderIssue                `json:"issues"`
 	Events            []string                      `json:"events"`
 	Player            LiveState                     `json:"player"`
-	HasWalker         bool                          `json:"has_walker"`
 	Scaffolds         int                           `json:"scaffolds"`
+	SupportHave       int                           `json:"support_have"` // support blocks carried
 	Smelting          int                           `json:"smelting"`
 	Returned          int                           `json:"returned"`
 	Peeking           bool                          `json:"peeking,omitempty"`
@@ -330,8 +336,8 @@ func (m *Manager) BindBuilderJob(library mcstructure.Library, path string) error
 	if job.State == "running" && job.Config.AutoResume {
 		b.activateJob(m.world)
 		b.addJobEvent("Recovered saved job. Checking the current world.")
-	} else if job.State == "running" || job.State == "preview" || job.State == "cleanup" {
-		job.State = "paused"
+	} else if job.State == "running" || job.State == "preview" || job.State == "cleanup" || job.State == "emergency" {
+		job.State = "paused" // "emergency" was a separate stop in older versions
 		b.activity = "Recovered saved job. Resume when ready."
 	}
 	return nil
@@ -356,12 +362,7 @@ func (b *AutoBuilder) prepareJob(config BuilderConfig) (*mcstructure.Blueprint, 
 		return nil, nil, err
 	}
 	if config.AllowWater {
-		structure.Blocks = append(structure.Blocks, structure.Water...)
-		structure.Skipped -= len(structure.Water)
-		structure.SkippedByName["minecraft:water"] -= len(structure.Water)
-		if structure.SkippedByName["minecraft:water"] == 0 {
-			delete(structure.SkippedByName, "minecraft:water")
-		}
+		structure.FillFluids(config.Dimension == packet.DimensionNether)
 	}
 	origin, err := config.PlacementOrigin(structure)
 	if err != nil {
@@ -458,10 +459,13 @@ func (b *AutoBuilder) controlJob(ctx Ctx, w *World, command BuilderCommand) erro
 			return errors.New("job configuration is required")
 		}
 		if b.job != nil && b.job.State == "running" {
-			return errors.New("pause construction before applying settings")
+			return errors.New("stop the build before applying settings")
+		}
+		if b.job != nil {
+			b.checkSupports(w)
 		}
 		if b.job != nil && len(b.job.Scaffolds) > 0 {
-			return errors.New("remove the job’s temporary scaffolding before reconfiguring")
+			return errors.New("support blocks of the last build still stand: press Remove scaffolding first")
 		}
 		if b.job != nil && b.job.Smelting != nil {
 			return errors.New("collect the active furnace batch before applying a different job")
@@ -479,13 +483,16 @@ func (b *AutoBuilder) controlJob(ctx Ctx, w *World, command BuilderCommand) erro
 			cfg.Hologram = true
 		}
 		job := &builderJob{Config: cfg, State: state}
+		if b.job != nil {
+			job.Box = b.job.Box
+		}
 		if err := b.persistJob(job); err != nil {
 			return err
 		}
 		b.stopBuilderRuntime(ctx, w)
 		_ = b.clearPeek(ctx)
 		_ = b.clearHologram(ctx)
-		_ = b.clearHUD(ctx)
+		b.clearHUD(w)
 		b.setEnabled(false)
 		b.installJob(job, bp, structure)
 		b.terrainReport = b.checkTerrain(w)
@@ -506,7 +513,7 @@ func (b *AutoBuilder) controlJob(ctx Ctx, w *World, command BuilderCommand) erro
 	next := *b.job
 	next.Placed = b.placedCount
 	switch command.Action {
-	case "start", "resume", "restart", "repair":
+	case "start", "resume", "restart":
 		if !builderSurvival(w) || w.Self.Dead {
 			return errors.New("a living Survival player is required")
 		}
@@ -514,12 +521,14 @@ func (b *AutoBuilder) controlJob(ctx Ctx, w *World, command BuilderCommand) erro
 			return errors.New("join the job’s dimension with a readable block cache")
 		}
 		if b.job.State == "running" && command.Action == "restart" {
-			return errors.New("pause construction before restarting")
+			return errors.New("stop the build before restarting")
 		}
 		if b.job.State == "running" && (command.Action == "start" || command.Action == "resume") {
 			return nil
 		}
 		_ = b.clearPeek(ctx)
+		b.checkSupports(w)
+		next.Scaffolds, next.Box = b.job.Scaffolds, b.job.Box
 		next.State = "running"
 		if command.Action == "restart" {
 			next.Skipped, next.Ticks, next.Placed = nil, 0, 0
@@ -544,6 +553,7 @@ func (b *AutoBuilder) controlJob(ctx Ctx, w *World, command BuilderCommand) erro
 		next.Config.AirPlace, next.Config.AutoSelect, next.Config.RealmSafe = c.AirPlace, c.AutoSelect, c.RealmSafe
 		next.Config.AvoidMobs, next.Config.AllowNight = c.AvoidMobs, c.AllowNight
 		next.Config.Reach, next.Config.BlocksPerTick, next.Config.LineOfSight = c.Reach, c.BlocksPerTick, c.LineOfSight
+		next.Config.Scaffold, next.Config.MaxScaffold = c.Scaffold, c.MaxScaffold
 		if err := next.Config.validate(); err != nil {
 			return err
 		}
@@ -575,7 +585,7 @@ func (b *AutoBuilder) controlJob(ctx Ctx, w *World, command BuilderCommand) erro
 		b.hasEval = false
 	case "peek_solid":
 		if b.job.State == "running" || b.job.State == "cleanup" {
-			return errors.New("pause construction before toggling solid peek")
+			return errors.New("stop the build before the solid peek")
 		}
 		if b.peeking {
 			if err := b.clearPeek(ctx); err != nil {
@@ -604,18 +614,16 @@ func (b *AutoBuilder) controlJob(ctx Ctx, w *World, command BuilderCommand) erro
 			return errors.New("pause the job and wait for any active inventory response to release the furnace")
 		}
 		next.Smelting = nil
-	case "pause", "stop", "takeover", "emergency":
-		next.State = map[string]string{"pause": "paused", "stop": "stopped", "takeover": "paused", "emergency": "emergency"}[command.Action]
+	case "pause", "stop":
+		next.State = map[string]string{"pause": "paused", "stop": "stopped"}[command.Action]
 		b.job.State = next.State
 		_ = b.OnDisable(ctx, w)
 		b.setEnabled(false)
-	case "verify", "recalculate":
-		if command.Action == "recalculate" {
-			clear(b.attempts)
-			clear(b.places.skipUntil)
-			clear(b.excavation.tries)
-			clear(b.craftRejected)
+		if box := next.Box; box != nil {
+			b.addJobEvent(fmt.Sprintf("Your shulker box is still at %d %d %d. Take it with you, or press Start to go on.", box.Pos.X, box.Pos.Y, box.Pos.Z))
 		}
+	case "verify":
+		b.forgetFailures()
 		b.terrainReport = b.checkTerrain(w)
 		b.addJobEvent("Rechecked the structure against loaded world blocks")
 		return nil
@@ -673,8 +681,8 @@ func (b *AutoBuilder) controlJob(ctx Ctx, w *World, command BuilderCommand) erro
 		b.addJobEvent("Switched to " + next.Config.Mode + " mode")
 		return nil
 	}
-	if command.Action == "restart" || command.Action == "repair" {
-		clear(b.attempts)
+	if command.Action == "start" || command.Action == "resume" || command.Action == "restart" {
+		b.forgetFailures()
 		b.skipCells = make(map[mcstructure.Pos]bool, len(next.Skipped))
 		for _, pos := range next.Skipped {
 			b.skipCells[pos] = true
@@ -737,15 +745,234 @@ func (b *AutoBuilder) collectSkips(c BuilderCommand) ([]mcstructure.Pos, error) 
 }
 
 func (b *AutoBuilder) addJobEvent(event string) {
+	b.activity = event
+	if n := len(b.events); n > 0 && b.events[n-1] == event {
+		return
+	}
 	if len(b.events) == 32 {
 		b.events = b.events[1:]
 	}
 	b.events = append(b.events, event)
-	b.activity = event
 }
 
 func (b *AutoBuilder) scoped(cell mcstructure.PlacedBlock) bool {
 	return b.job == nil || b.job.Config.selected(cell)
+}
+
+// forgetFailures gives the blocks the build gave up on another try.
+func (b *AutoBuilder) forgetFailures() {
+	clear(b.attempts)
+	clear(b.places.skipUntil)
+	clear(b.excavation.tries)
+	clear(b.craftRejected)
+}
+
+// builderWaiting marks a build with nothing to place right now; BuilderStatus says why.
+const builderWaiting = "waiting"
+
+// builderLookTicks is how long Full auto may find nothing to do before the status names a reason: every
+// kind of walk gets its turn (builderPlanWait) in that time.
+const builderLookTicks = 3 * builderPlanWait
+
+// waitReason names the nearest block that the player carries and that is not placed yet, and what it needs.
+func (b *AutoBuilder) waitReason(w *World, materials []mcstructure.MaterialSummary) string {
+	if tool, at := b.missingTool(w); tool != "" {
+		what := "farmland"
+		if strings.HasSuffix(tool, "candle") {
+			return fmt.Sprintf("Get a %s for the cake at %d %d %d.", plainName(tool), at.X, at.Y, at.Z)
+		}
+		if tool == "shovel" {
+			what = "path"
+		}
+		return fmt.Sprintf("Get a %s to turn the dirt at %d %d %d into %s.", tool, at.X, at.Y, at.Z, what)
+	}
+	missing, carried := "", map[string]bool{}
+	for _, row := range materials {
+		if row.Missing > 0 && row.Boxed > 0 && row.Have == 0 {
+			switch {
+			case b.job == nil || !b.job.Config.automatic():
+				return "Take " + plainName(row.ItemName) + " out of your shulker box."
+			case len(b.nextLoad(w, freeSlots(w))) == 0:
+				return "Your inventory is full. Make room for " + plainName(row.ItemName) + " from your shulker box."
+			}
+		}
+		if row.Have > 0 {
+			carried[row.ItemName] = true
+		} else if missing == "" {
+			missing = row.ItemName
+		}
+	}
+	if missing != "" && b.storage.refused >= builderMaxRefusals {
+		return "The server refuses to move blocks out of " + b.containerName(b.storage.pos) + "."
+	}
+	if at, ok := b.seenIn(missing); ok && len(b.nextLoad(w, freeSlots(w)-1)) == 0 {
+		return "Your inventory is full. Make room for " + plainName(missing) + " from " + b.containerName(at) + "."
+	}
+	if len(carried) == 0 && missing != "" {
+		return "Out of blocks. Get " + plainName(missing) + " to go on."
+	}
+	// The nearest block that could go on now, else one that hangs free, else one in unloaded chunks.
+	var next, hanging, hidden mcstructure.PlacedBlock
+	flowing, blocked := false, 0
+	var refused, behind mcstructure.PlacedBlock
+	eye, dist, hangDist, hiddenDist := w.Self.Pos, math.Inf(1), math.Inf(1), math.Inf(1)
+	for _, block := range b.blueprint.Blocks {
+		d := blockCenterDist(eye, [3]int32{block.Pos.X, block.Pos.Y, block.Pos.Z})
+		if !b.scoped(block) || b.skipCells[block.Pos] {
+			continue
+		}
+		state, _, _ := b.classifyWorldCell(w, block)
+		if state == cellWrong {
+			if blocked++; blocked == 1 || d < blockCenterDist(eye, [3]int32{behind.Pos.X, behind.Pos.Y, behind.Pos.Z}) {
+				behind = block
+			}
+		}
+		if d >= dist {
+			continue
+		}
+		if b.fillsItself(w, block.Pos) {
+			flowing = true
+			continue
+		}
+		if block = b.now(w, block); !carried[block.ItemName] {
+			continue
+		}
+		switch {
+		case b.attempts[block.Pos] >= b.maxAttempts.Value:
+			if state == cellEmpty {
+				refused = block
+			}
+		case state == cellUnloaded && d < hiddenDist:
+			hidden, hiddenDist = block, d
+		case state == cellNeedsMore, state == cellEmpty && !b.needsSupport(w, block) && !b.waitsForPool(w, block):
+			next, dist = block, d
+		case state == cellEmpty && d < hangDist:
+			hanging, hangDist = block, d
+		}
+	}
+	switch {
+	case !math.IsInf(dist, 1):
+	case !math.IsInf(hangDist, 1):
+		next, dist = hanging, hangDist
+	case !math.IsInf(hiddenDist, 1):
+		return fmt.Sprintf("The rest of the build is too far away to see. Go to %d %d %d.", hidden.Pos.X, hidden.Pos.Y, hidden.Pos.Z)
+	case refused.Name != "":
+		return fmt.Sprintf("The server refused %s at %d %d %d %d times. Press Verify to try it again.", plainName(refused.ItemName), refused.Pos.X, refused.Pos.Y, refused.Pos.Z, b.maxAttempts.Value)
+	case flowing:
+		return "The water is flowing into the rest of the pool."
+	case blocked > 0 && !b.repairing:
+		_, _, name := b.blockInfoAt(w, behind.Pos)
+		text := fmt.Sprintf("Something else stands where the build goes: %s at %d %d %d", plainName(name), behind.Pos.X, behind.Pos.Y, behind.Pos.Z)
+		if blocked > 1 {
+			text += fmt.Sprintf(" and %d more", blocked-1)
+		}
+		return text + ". Break it, or allow breaking conflicting blocks."
+	case missing != "":
+		return "Get " + plainName(missing) + " to go on."
+	default:
+		return "Checking the build."
+	}
+	for range 8 { // down to the first block that nothing else has to come before
+		base, ok := b.missingBase(w, next, carried)
+		if !ok {
+			break
+		}
+		if !carried[base.ItemName] {
+			return fmt.Sprintf("Get %s to go on. The %s at %d %d %d goes on it.", plainName(base.ItemName), plainName(next.ItemName), next.Pos.X, next.Pos.Y, next.Pos.Z)
+		}
+		next, dist = base, blockCenterDist(eye, [3]int32{base.Pos.X, base.Pos.Y, base.Pos.Z})
+	}
+	return fmt.Sprintf("Next is %s at %d %d %d: %s.", plainName(next.ItemName), next.Pos.X, next.Pos.Y, next.Pos.Z, b.waitNeed(w, next, dist <= b.reach.Value))
+}
+
+// missingBase returns the block of the build that has to stand before next can be placed on it, a carried one
+// if there is one.
+func (b *AutoBuilder) missingBase(w *World, next mcstructure.PlacedBlock, carried map[string]bool) (base mcstructure.PlacedBlock, found bool) {
+	_, placeable := mcstructure.PlanPlacement(next, func(pos mcstructure.Pos) (bool, string) { return b.supportAt(w, pos) }, false)
+	_, inAir := mcstructure.PlanAirPlacement(next, nil)
+	if placeable || inAir && b.airPlace.Value {
+		return base, false
+	}
+	mcstructure.PlanPlacementWhere(next, func(mcstructure.Pos) (bool, string) { return true, "minecraft:stone" }, false, func(plan mcstructure.PlacementPlan) bool {
+		if i, ok := b.blueprint.ByPos[plan.Support]; ok {
+			block := b.blueprint.Blocks[i]
+			state, _, _ := b.classifyWorldCell(w, block)
+			if state == cellEmpty && !b.skipCells[block.Pos] && (!found || !carried[base.ItemName] && carried[block.ItemName]) {
+				base, found = block, true
+			}
+		}
+		return false
+	})
+	return base, found
+}
+
+func (b *AutoBuilder) waitNeed(w *World, next mcstructure.PlacedBlock, near bool) string {
+	auto, support := b.job != nil && b.job.Config.automatic(), ""
+	if b.job != nil {
+		support = b.job.Config.Scaffold
+	}
+	below := beside(next.Pos, mcstructure.Pos{Y: -1})
+	switch fluid := mcstructure.Fluid(next.Name); {
+	case fluid != "" && b.waitsForPool(w, next) && b.plannedFluid(w, below) == fluid && b.sourceAt(w, below) != fluid:
+		return "the pool under it fills up first"
+	case fluid != "" && !b.pool(w, next.Pos).held:
+		return "it would flow out. Close its pool on every side and under it"
+	case fluid != "" && b.pool(w, next.Pos).falls && !b.settled(w, next.Layer):
+		return "it runs down from there, so the blocks around it come first"
+	case fluid != "" && b.inPool(w, w.Self.Feet(), next.Pos):
+		return "you stand where it flows. Step out of the pool"
+	case fluid == "" && b.waitsForPool(w, next) && next.Waterlogged:
+		return "the water that it stands in comes first"
+	case fluid == "" && b.waitsForPool(w, next):
+		return "the water or lava under it comes first"
+	}
+	x, y, z := float32(next.Pos.X)+0.5, float32(next.Pos.Y), float32(next.Pos.Z)+0.5
+	if b.smartOrient.Value && !mcstructure.TurnsRight(next, w.Self.Pos) && (near || auto) {
+		switch {
+		case mcstructure.TurnsRight(next, [3]float32{x, y + 3, z}):
+			return "to face the right way it must be placed from above, so stand next to it and 1 or 2 blocks higher"
+		case mcstructure.TurnsRight(next, [3]float32{x, y - 1, z}):
+			return "to face the right way it must be placed from below, so stand under it"
+		case near:
+			return "to face the right way it must be placed from the side, so step back from it"
+		}
+	}
+	if b.needsSupport(w, next) {
+		if support == "" {
+			return "it hangs free. Pick a Temporary support block, or put a block next to it"
+		}
+		return "it hangs free and there is no room for a support. Put a block next to it"
+	}
+	if near {
+		return "the block it goes on is missing, or you stand in its place"
+	}
+	if auto {
+		if from, wet := b.waterInTheWay(w, next.Pos); wet {
+			return b.waterNeed(w, from)
+		}
+		if b.longWalk(w, next.Pos) {
+			return fmt.Sprintf("it is a longer walk than the Travel limit allows (now %d). Walk closer, or raise it", b.job.Config.MaxTravel)
+		}
+	}
+	if auto && next.Pos.Y > int32(math.Floor(float64(w.Self.Pos.Y()-EyeHeight)))+int32(b.reach.Value) {
+		switch {
+		case support == "":
+			return "it is too high. Pick a Temporary support block so that AutoBuild can climb"
+		case b.supportsUsed():
+			return fmt.Sprintf("it is too high. Raise Maximum supports (now %d) so that AutoBuild can climb", b.job.Config.MaxScaffold)
+		case b.climbLeft(w) == 0:
+			return "it is too high, and there is no " + plainName(support) + " left to climb on"
+		}
+		what := fmt.Sprintf("it is too high, and there is no free ground close enough to climb from. Go up yourself, within %v blocks of it", b.reach.Value)
+		if b.reach.Value < builderMaxReach {
+			what += fmt.Sprintf(", or set Reach to %v", builderMaxReach)
+		}
+		return what
+	}
+	if auto {
+		return "there is no way to walk there. Clear one, or walk closer yourself"
+	}
+	return "walk closer"
 }
 
 func (m *Manager) BuilderStatus() BuilderStatus {
@@ -757,8 +984,7 @@ func (m *Manager) BuilderStatus() BuilderStatus {
 	}
 	w := m.world
 	out := BuilderStatus{State: "idle", Config: DefaultBuilderConfig(), Activity: b.activity, Player: m.liveStateLocked(),
-		Materials: []mcstructure.MaterialSummary{}, Issues: []BuilderIssue{}, Events: slices.Clone(b.events),
-		HasWalker: b.navigator != nil}
+		Materials: []mcstructure.MaterialSummary{}, Issues: []BuilderIssue{}, Events: slices.Clone(b.events)}
 	if b.job != nil {
 		out.State, out.Config = b.job.State, b.job.Config
 		out.Scaffolds = len(b.job.Scaffolds)
@@ -805,8 +1031,23 @@ func (m *Manager) BuilderStatus() BuilderStatus {
 	out.Name, out.Size, out.Origin, out.Layer = b.blueprint.Name, b.blueprint.Size, b.origin, b.activeLayer
 	out.Total, out.Done, out.Remaining, out.Wrong, out.Unloaded, out.Ready = stats.total, stats.done, stats.remaining, stats.wrong, stats.unloaded, stats.readyInReach
 	out.Placed, out.Unsupported, out.Skipped = b.placedCount, maps.Clone(b.blueprint.SkippedByName), len(b.skipCells)
+	out.Dry = b.dry(w)
 	out.Misplaced, out.UnloadedAir = b.terrainReport.extras, b.terrainReport.unloaded
 	out.Materials = b.computeMaterialSummaries(w)
+	boxed := boxedItems(w)
+	for i := range out.Materials {
+		out.Materials[i].Boxed = min(out.Materials[i].Missing, boxed[out.Materials[i].ItemName])
+	}
+	if b.job != nil && b.job.Config.Scaffold != "" {
+		out.SupportHave = builderItemCount(w, b.job.Config.Scaffold) + boxed[b.job.Config.Scaffold]
+	}
+	if out.Activity == builderWaiting {
+		if b.job != nil && b.job.Config.automatic() && b.idleAt < b.idleFrom+builderLookTicks {
+			out.Activity = "Looking for the next spot"
+		} else {
+			out.Activity = b.waitReason(w, out.Materials)
+		}
+	}
 	denominator := out.Total
 	if b.job == nil || (b.job.Config.Layer == nil && b.job.Config.Region == nil) {
 		denominator += b.blueprint.Skipped
@@ -825,7 +1066,7 @@ func (m *Manager) BuilderStatus() BuilderStatus {
 		cell, _, name := b.classifyWorldCell(w, block)
 		kind := ""
 		switch cell {
-		case cellEmpty, cellNeedsSecondSlab:
+		case cellEmpty, cellNeedsMore:
 			kind = "missing"
 		case cellWrong:
 			kind = "collision"

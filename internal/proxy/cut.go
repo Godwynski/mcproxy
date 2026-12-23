@@ -247,6 +247,7 @@ func (s *session) executeCutLocked(trigger string, delay time.Duration, start ti
 	s.cutTriggered = true
 	s.cutMessage = fmt.Sprintf("Cut at +%dms. Rejoin to check.", delay.Milliseconds())
 	elapsed := time.Since(start)
+	s.feed.add(s.cutMessage) // the launcher's log; the game shows it on the disconnect screen
 	if s.log != nil {
 		s.log.Info("deliberate upstream cut",
 			"trigger", trigger,

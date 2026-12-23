@@ -296,29 +296,29 @@ func TestMoveOwnerCoordination(t *testing.T) {
 	if !w.Self.Moving() || w.Self.MovingByOther(moveOwnerPacketMove) || !w.Self.MovingByOther(moveOwnerAutoTunnel) {
 		t.Fatalf("unexpected moveOwner flags for packetmove")
 	}
-	if got := w.Self.MoveConflictName(moveOwnerElytra); got != "PacketMove" {
-		t.Fatalf("MoveConflictName = %q, want PacketMove", got)
+	if got := w.Self.MoveConflictName(moveOwnerElytra); got != "Move" {
+		t.Fatalf("MoveConflictName = %q, want Move", got)
 	}
 
 	at := NewAutoTunnel()
-	if got := at.movementConflict(w); got != "PacketMove" {
-		t.Fatalf("AutoTunnel.movementConflict = %q, want PacketMove", got)
+	if got := at.movementConflict(w); got != "Move" {
+		t.Fatalf("Tunnel.movementConflict = %q, want Move", got)
 	}
 	sf := NewSurface()
-	if got := sf.movementConflict(w); got != "PacketMove" {
-		t.Fatalf("Surface.movementConflict = %q, want PacketMove", got)
+	if got := sf.movementConflict(w); got != "Move" {
+		t.Fatalf("Surface.movementConflict = %q, want Move", got)
 	}
 	pm := NewPacketMove()
 	if pm.minerMoving(w) {
-		t.Fatalf("PacketMove should not conflict with itself")
+		t.Fatalf("Move should not conflict with itself")
 	}
 	el := NewElytra()
-	if got := el.otherMover(w); got != "PacketMove" {
-		t.Fatalf("Elytra.otherMover = %q, want PacketMove", got)
+	if got := el.otherMover(w); got != "Move" {
+		t.Fatalf("Elytra.otherMover = %q, want Move", got)
 	}
 	ab := NewAutoBuilder()
 	if !ab.movementOwned(w) {
-		t.Fatalf("AutoBuilder.movementOwned should report true while PacketMove owns movement")
+		t.Fatalf("AutoBuild.movementOwned should report true while Move owns movement")
 	}
 
 	w.Self.clearModuleClaims()

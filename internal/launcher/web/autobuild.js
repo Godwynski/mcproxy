@@ -6,12 +6,18 @@
   const layer = byId("build-preview-layer");
   const filterSelect = byId("build-filter-preview");
   const fields = Object.fromEntries([...form.elements].filter((node) => node.name).map((node) => [node.name, node]));
-  const states = { idle: "Idle", ready: "Ready", running: "Building", paused: "Paused", preview: "Preview", stopped: "Stopped", emergency: "Emergency stop", complete: "Complete", cleanup: "Removing scaffolding" };
+  const states = { idle: "Idle", ready: "Ready", running: "Building", paused: "Paused", preview: "Preview", stopped: "Stopped", complete: "Complete", cleanup: "Removing scaffolding" };
   const coords = ["x", "y", "z"];
   let view, preview, requestNumber = 0, lastSession, defaultsLoaded = false, changed = false, busy = false;
   let yaw = Math.PI / 4, pitch = Math.PI / 6, zoom = 1, frame, drag;
   let polling = false;
   let lastPlan = null;
+  // Turns a control on or off; while it is off its tooltip says why.
+  const setOff = (button, off, why) => {
+    button.dataset.title0 ??= button.title;
+    button.disabled = off;
+    button.title = off ? why : button.dataset.title0;
+  };
   const gatherKey = (structure) => "build.gathered." + structure;
 
   const displayName = (value) => String(value || "").replace(/^minecraft:/, "").replaceAll("_", " ");
@@ -45,13 +51,13 @@
     if (filterSelect) filterSelect.value = fields.filter_block?.value ?? "";
     if (!config.structure_id) {
       const player = view?.build?.player;
-      set("anchor_y", player ? Math.floor(player.y) : 64);
       if (player) setFromPlayer(player);
+      else set("anchor_y", 64);
     }
   }
 
   function setFromPlayer(player) {
-    for (const axis of coords) set("anchor_" + axis, Math.floor(player[axis]));
+    for (const axis of coords) set("anchor_" + axis, axis === "y" ? standY(player.y) : Math.floor(player[axis]));
     set("dimension", player.dimension);
   }
 
@@ -87,16 +93,23 @@
     }
     const structure = live ? b.config.structure_id : library.value;
     const gathered = structure ? store.get(gatherKey(structure), []) : [];
-    const plan = materialPlan(rows, gathered, live, library.selectedOptions?.[0]?.textContent || displayName(structure));
+    const support = fields.mode.value === "manual" ? null
+      : { block: fields.scaffold.value, max: Number(fields.max_scaffold.value), have: live ? b.support_have ?? 0 : undefined };
+    const plan = materialPlan(rows, gathered, live, library.selectedOptions?.[0]?.textContent || displayName(structure), support);
+    byId("build-support-need").textContent = plan.support;
     lastPlan = plan;
     const hideReady = byId("build-hide-ready").checked;
-    byId("build-gather-summary").textContent = plan.total ? plan.ready + " / " + plan.total + " ready" +
-      (plan.slots ? ", " + plan.slots + " stacks to get (about " + plan.shulkers + " shulker" + (plan.shulkers === 1 ? "" : "s") + ")" : ", all gathered") : "";
-    byId("build-copy-list").disabled = !plan.total;
-    byId("build-clear-gathered").disabled = !gathered.length;
+    byId("build-gather-summary").textContent = gatherSummary(plan, live);
+    setOff(byId("build-copy-list"), !plan.total, "There are no materials to copy.");
+    setOff(byId("build-clear-gathered"), !gathered.length, "Nothing is ticked.");
     const qty = (n, size) => {
       const cell = el("td", "", stackLabel(n, size));
       if (n >= size && size > 1) cell.append(el("small", "muted", n));
+      return cell;
+    };
+    const have = (row) => {
+      const cell = el("td", "", live ? row.have : "—");
+      if (live && row.boxed) cell.append(el("small", "muted", "+" + row.boxed + " in shulkers"));
       return cell;
     };
     byId("build-materials").replaceChildren(...plan.items.filter((row) => !hideReady || !row.ready).map((row) => {
@@ -122,9 +135,9 @@
       box.append(tick);
       const name = el("th", "", displayName(row.item_name));
       name.scope = "row";
-      tr.append(box, name, qty(row.needed, row.size), el("td", "", live ? row.have : "—"),
-        live ? qty(row.missing, row.size) : el("td", "", "—"));
-      if (live && row.missing) tr.lastChild.className = "build-missing";
+      tr.append(box, name, qty(row.needed, row.size), have(row),
+        live ? qty(row.toGet, row.size) : el("td", "", "—"));
+      if (live && row.toGet) tr.lastChild.className = "build-missing";
       return tr;
     }));
   }
@@ -141,16 +154,21 @@
     // Nothing chosen yet: show only the structure picker; the rest appears once there is something to build.
     root.dataset.empty = String(!library.value && !buildExists);
     // Progress, counters and job controls only mean something once a job is configured.
-    root.dataset.job = String(buildExists);
+    const mine = jobShown(b, library.value);
+    root.dataset.job = String(mine);
+    const started = root.dataset.running === "false" && activeBuild;
+    root.dataset.running = String(activeBuild);
+    if (started && window.isJobVisible?.("build")) byId("build-progress-title")?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
     const status = byId("build-session");
-    const sessionText = connected ? (b.has_walker ? "Player connected, MuMu can walk for you" : "Player connected") :
-      "Join a world through the proxy to configure or run a job.";
+    // The note above the job already says when no game is running.
+    const sessionText = connected || !byId("jobs-note")?.hidden ? "" : "Join a world through the proxy to configure or run a job.";
     if (status.textContent !== sessionText) status.textContent = sessionText;
     status.title = view?.reason || "";
     const phase = byId("build-phase");
-    phase.textContent = state === "running" && b?.config.mode === "manual" ? "Guiding" : states[state] || "AutoBuild";
-    phase.dataset.state = state === "running" || state === "complete" ? "ok" : state === "emergency" ? "bad" : "unknown";
-    byId("build-activity").textContent = b?.activity || (changed ? "Start build or Show hologram sends these settings to the game." : "Set the anchor, pick a mode, then Start build.");
+    const tag = mine || !buildExists ? state : "idle";
+    phase.textContent = tag === "running" && b?.config.mode === "manual" ? "Guiding" : states[tag] || "AutoBuild";
+    phase.dataset.state = tag === "running" || tag === "complete" ? "ok" : "unknown";
+    byId("build-activity").textContent = (mine && b.activity) || idleText(tag, changed);
     byId("build-progress-label").textContent = "Verified blocks: " + (b?.done ?? 0) + " of " + (b?.total ?? 0);
     const meter = byId("build-progress-meter");
     meter.max = Math.max(1, b?.total || 0);
@@ -170,9 +188,9 @@
     if (byId("build-player")) metrics(byId("build-player"), [["Position", posLabel(p)], ["Health", outOf20(p?.health)], ["Hunger", outOf20(p?.hunger)]]);
     if (byId("build-events")) listRows(byId("build-events"), (b?.events ?? []).slice(-10).reverse().map((event) => el("li", "", event)), "Activity appears once a job is configured.");
 
-    const unsupported = Object.entries(b?.total ? (b.unsupported || {}) : (preview?.unsupported || {}));
-    const issues = unsupported.map(([name, n]) => el("li", "build-missing", unsupportedNote(name, n, displayName)));
-    for (const issue of (b?.issues || [])) {
+    const issues = leftOut(preview, mine ? b : null).map(([name, n]) => el("li", "build-missing", unsupportedNote(name, n, displayName)));
+    if (mine && b.dry) issues.push(el("li", "build-missing", dryNote(b.dry)));
+    for (const issue of (mine && b.issues || [])) {
       const row = el("li", "build-issue");
       const text = el("span", "", posLabel(issue.pos) + " " + displayName(issue.block));
       text.append(el("small", "muted", issue.kind + (issue.found ? ", found " + displayName(issue.found) : "")));
@@ -187,25 +205,27 @@
       }
       issues.push(row);
     }
-    listRows(byId("build-checks"), issues, b?.total ? "Loaded blocks match the selected build." : "Conflicts and unsupported blocks appear here.");
+    listRows(byId("build-checks"), issues, mine && b.total ? "Loaded blocks match the selected build." : "Conflicts and unsupported blocks appear here.");
     writeMaterials();
 
+    const why = (need) => whyBlocked({ connected, alive, hasLibrary: Boolean(library.value), activeBuild }, need);
     for (const button of root.querySelectorAll("[data-build-action]")) {
       const action = button.dataset.buildAction;
-      if (action in act) {
-        button.disabled = act[action];
-      } else {
-        button.disabled = (busy && action !== "emergency") || !connected || !buildExists;
-      }
+      setOff(button, action in act ? act[action] : busy || !connected || !buildExists, why());
+      button.hidden = buildActionHidden(action, state);
+      if (action === "stop") button.textContent = state === "preview" ? "Hide hologram" : "Stop";
+      if (action === "start") button.textContent = startLabel(state, changed || (buildExists && b.config.structure_id !== library.value));
       if (action === "remove_scaffolds") button.hidden = !b?.scaffolds;
       if (action === "release_furnace") {
         button.hidden = !b?.smelting;
-        button.disabled = activeBuild || busy || !connected;
+        setOff(button, activeBuild || busy || !connected, why());
       }
     }
     for (const button of root.querySelectorAll("[data-build-nudge], #build-rotate-90, #build-flip-mirror")) {
-      button.disabled = act.nudge;
+      setOff(button, act.nudge, library.value ? "Stop the build first." : "Choose a structure first.");
     }
+    // Start build and Show hologram send the settings too; Apply is for changing a job that exists.
+    byId("build-apply").hidden = !buildExists || activeBuild || !changed;
     byId("build-apply").disabled = act.apply;
     byId("build-apply").querySelector(".dirty-dot").hidden = !changed;
     byId("build-orient").textContent = orientLabel(fields.rotation.value, fields.mirror.value);
@@ -213,9 +233,9 @@
     // While building, only live options can change; locked fields would otherwise look applied when they are not.
     for (const [name, node] of Object.entries(fields)) node.disabled = settingLocked(name, activeBuild);
     byId("build-live-note").hidden = !activeBuild;
-    byId("build-here").disabled = !connected || activeBuild || busy;
+    setOff(byId("build-here"), !connected || activeBuild || busy, why());
     const aheadBtn = byId("build-ahead");
-    if (aheadBtn) aheadBtn.disabled = !connected || activeBuild || busy;
+    if (aheadBtn) setOff(aheadBtn, !connected || activeBuild || busy, why());
     const peekBtn = byId("build-peek-solid");
     if (peekBtn) {
       peekBtn.textContent = b?.peeking ? "Exit solid peek" : "Peek solid build";
@@ -226,6 +246,9 @@
       mBtn.setAttribute("aria-pressed", String(mBtn.dataset.buildMode === modeVal));
       mBtn.disabled = busy;
     }
+    const note = supportNote(modeVal, fields.scaffold?.value);
+    byId("build-support").hidden = !note;
+    byId("build-support-note").textContent = note;
     const height = b?.size?.[1] || preview?.size?.[1] || 0;
     const pinnedLayer = b?.config?.layer;
     const layerReadout = byId("build-layer-readout");
@@ -238,9 +261,9 @@
       }
     }
     const canLayer = connected && buildExists && height > 0 && !busy;
-    if (byId("build-layer-prev")) byId("build-layer-prev").disabled = !canLayer || (pinnedLayer !== null && pinnedLayer !== undefined && pinnedLayer <= 0);
-    if (byId("build-layer-next")) byId("build-layer-next").disabled = !canLayer || (pinnedLayer !== null && pinnedLayer !== undefined && pinnedLayer >= height - 1);
-    if (byId("build-layer-auto")) byId("build-layer-auto").disabled = !canLayer || pinnedLayer === null || pinnedLayer === undefined;
+    if (byId("build-layer-prev")) setOff(byId("build-layer-prev"), !canLayer || (pinnedLayer !== null && pinnedLayer !== undefined && pinnedLayer <= 0), canLayer ? "This is the lowest layer." : why());
+    if (byId("build-layer-next")) setOff(byId("build-layer-next"), !canLayer || (pinnedLayer !== null && pinnedLayer !== undefined && pinnedLayer >= height - 1), canLayer ? "This is the top layer." : why());
+    if (byId("build-layer-auto")) setOff(byId("build-layer-auto"), !canLayer || pinnedLayer === null || pinnedLayer === undefined, "All layers are shown already.");
     const onlyHeld = byId("build-only-held");
     if (onlyHeld) {
       const heldOn = (fields.filter_block?.value || "") === "held";
@@ -248,9 +271,14 @@
       onlyHeld.setAttribute("aria-pressed", String(heldOn));
       onlyHeld.disabled = busy || !library.value;
     }
-    byId("build-start-layer").disabled = !alive || !library.value || layer.value === "-1" || activeBuild || busy;
-    byId("build-start-region").disabled = !alive || !library.value || !fields.region_enabled.checked || activeBuild || busy;
-    byId("build-report").disabled = !buildExists;
+    setOff(byId("build-start-layer"), !alive || !library.value || layer.value === "-1" || activeBuild || busy, why("Pick one layer under Preview layer first."));
+    setOff(byId("build-start-region"), !alive || !library.value || !fields.region_enabled.checked || activeBuild || busy, why("Tick Limit to selected region first."));
+    setOff(byId("build-report"), !buildExists, "There is no build to report on yet.");
+    const supply = supplyNote(modeVal, fields.material.value, fields.storage.value.split("\n").filter((line) => line.trim()).length);
+    byId("build-supply").hidden = !supply;
+    byId("build-supply-note").textContent = supply;
+    byId("build-storage-fields").hidden = !["storage", "full"].includes(fields.material.value);
+    setOff(byId("build-find-storage"), !connected || activeBuild || busy, why());
     byId("build-gather-area").hidden = !["gather", "full"].includes(fields.material.value);
     byId("build-furnace-field").hidden = fields.material.value !== "full";
     byId("build-workbench-field").hidden = fields.material.value !== "full";
@@ -306,6 +334,7 @@
       return;
     }
     const query = new URLSearchParams({ id, rotation: fields.rotation.value, mirror: fields.mirror.value, layer: layer.value });
+    if (fields.allow_water.checked) query.set("fluids", fields.dimension.value === "1" ? "nether" : "all");
     if (fields.region_enabled.checked) {
       for (const bound of ["min", "max"]) {
         query.set(bound, coords.map((axis) => fields["region_" + bound + "_" + axis].value).join(","));
@@ -328,7 +357,7 @@
     const valid = Boolean(preview?.cells?.length);
     const empty = byId("build-canvas-empty");
     empty.hidden = valid;
-    empty.textContent = preview ? "This layer has no placeable blocks." : "Import a structure to see its blocks and layers.";
+    empty.textContent = preview ? "This layer has no placeable blocks." : "Choose a structure from the library, or drop a file above.";
     let selected = layer.value;
     const height = preview?.size?.[1] || 0;
     if (layer.options.length !== height + 1) {
@@ -343,16 +372,8 @@
     renderStatus();
   }
 
-  function paintColor(name, shade) {
-    const colors = [
-      [/glass|quartz|snow|white_/, [191, 220, 227]], [/leaf|leaves|grass|moss/, [95, 139, 111]],
-      [/wood|planks|log|fence|door/, [176, 137, 92]], [/sand|birch/, [221, 195, 137]],
-      [/brick|copper|terracotta/, [172, 114, 94]], [/redstone/, [195, 91, 91]],
-      [/water|blue_/, [86, 155, 184]], [/obsidian|blackstone|deepslate/, [114, 124, 146]],
-    ];
-    const rgb = colors.find(([pattern]) => pattern.test(name))?.[1] || [143, 163, 159];
-    return "rgb(" + rgb.map((channel) => Math.round(channel * shade)).join(",") + ")";
-  }
+  const paintColor = (name, shade) =>
+    "rgb(" + (preview?.colors?.[name] || [136, 136, 136]).map((channel) => Math.round(channel * shade)).join(",") + ")";
 
   function scheduleDraw() {
     if (document.hidden) {
@@ -446,7 +467,7 @@
   root.addEventListener("click", (event) => {
     const action = event.target.closest("[data-build-action]")?.dataset.buildAction;
     if (!action) return;
-    if (action === "emergency" && busy) {
+    if (action === "stop" && busy) {
       mutate(action).catch((err) => toast(err.message, { error: true }));
       return;
     }
@@ -455,7 +476,7 @@
         await mutate("configure", { config: readConfig() });
       }
       await mutate(action);
-      if (action === "verify" || action === "recalculate") toast("Checked against loaded world blocks.");
+      if (action === "verify") toast("Checked against loaded world blocks.");
     });
   });
   const startScope = (scope) => perform(async () => {
@@ -475,7 +496,7 @@
       return;
     }
     changed = true;
-    if (["rotation", "mirror", "region_enabled"].includes(event.target.name)) fetchPreview();
+    if (["rotation", "mirror", "region_enabled", "allow_water", "dimension"].includes(event.target.name)) fetchPreview();
     renderStatus();
   });
   async function syncPreviewIfActive() {
@@ -542,11 +563,21 @@
       syncPreviewIfActive();
     }
   });
+  byId("build-find-storage").addEventListener("click", () => perform(async () => {
+    const found = await request("/api/autobuild/storage");
+    if (!found.length) throw new Error("There are no chests, barrels or shulker boxes within 16 blocks of you.");
+    set("storage", found.map(posLabel).join("\n"));
+    if (fields.material.value !== "full") set("material", "storage");
+    changed = true;
+    toast(found.length === 1 ? "1 chest listed." : found.length + " chests listed. Remove the ones AutoBuild must not touch.");
+  }));
   root.addEventListener("click", (event) => {
     const modeBtn = event.target.closest("[data-build-mode]");
     if (!modeBtn) return;
     const nextMode = modeBtn.dataset.buildMode;
     set("mode", nextMode);
+    // Autonomous without its own supplies would be Full auto under another name.
+    if (nextMode === "full" && !fields.material.disabled && ["inventory", "storage"].includes(fields.material.value)) set("material", "full");
     if (view?.build?.state === "running") {
       perform(() => mutate("set_mode", { mode: nextMode }));
     } else {
@@ -599,7 +630,7 @@
   for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) canvas.addEventListener(event, () => { drag = undefined; });
   const zoomBy = (factor) => { zoom = Math.max(0.3, Math.min(4, zoom * factor)); scheduleDraw(); };
   canvas.addEventListener("wheel", (event) => {
-    if (!preview) return;
+    if (!preview || !event.ctrlKey && !event.metaKey) return; // plain scrolling moves the page past the preview
     event.preventDefault();
     zoomBy(event.deltaY < 0 ? 1.12 : 0.89);
   }, { passive: false });
@@ -667,7 +698,7 @@
     renderStatus();
     syncPreviewIfActive();
     window.showJob?.("build");
-    toast("AutoBuild anchor set to " + [x, y, z].map(Math.floor).join(" ") + ". Apply or Show hologram to use it.");
+    toast("AutoBuild anchor set to " + [x, y, z].map(Math.floor).join(" ") + ". Show hologram or Start build uses it.");
   };
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;

@@ -22,6 +22,7 @@ type presetSummarizer interface {
 
 type targetLister interface {
 	ConfiguredTargets() ([]config.TargetConfig, string)
+	CurrentWorld() (id, name string)
 }
 
 func (h *handler) presets(w http.ResponseWriter) (presetController, bool) {
@@ -125,24 +126,26 @@ func failPresetErr(w http.ResponseWriter, err error) {
 
 func (h *handler) listTargets(w http.ResponseWriter, _ *http.Request) {
 	var items []config.TargetConfig
-	var active string
+	var active, id, name string
 	if tl, ok := h.runtime.(targetLister); ok {
 		items, active = tl.ConfiguredTargets()
+		id, name = tl.CurrentWorld()
 	}
 	if items == nil {
 		items = []config.TargetConfig{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"active": active,
-		"items":  items,
+		"active":  active,
+		"items":   items,
+		"current": map[string]string{"id": id, "name": name},
 	})
 }
 
 type configSettingsController interface {
 	Aliases() map[string]string
-	SetAliases(map[string]string)
 	AutoPresets() map[string]string
-	SetAutoPresets(map[string]string)
+	// UpdateConfigSettings saves and applies both; nil leaves one as it is.
+	UpdateConfigSettings(aliases, autoPresets map[string]string) error
 }
 
 func (h *handler) getConfigSettings(w http.ResponseWriter, _ *http.Request) {
@@ -176,8 +179,9 @@ func (h *handler) postConfigSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusServiceUnavailable, "Settings require the running proxy.")
 		return
 	}
+	var aliases, autoPresets map[string]string
 	if input.Aliases != nil {
-		clean := make(map[string]string, len(input.Aliases))
+		aliases = make(map[string]string, len(input.Aliases))
 		for k, v := range input.Aliases {
 			k = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(k), "."))
 			v = strings.TrimSpace(v)
@@ -185,12 +189,11 @@ func (h *handler) postConfigSettings(w http.ResponseWriter, r *http.Request) {
 				fail(w, http.StatusBadRequest, "Each alias needs a name and a .command value.")
 				return
 			}
-			clean[k] = v
+			aliases[k] = v
 		}
-		cc.SetAliases(clean)
 	}
 	if input.AutoPresets != nil {
-		clean := make(map[string]string, len(input.AutoPresets))
+		autoPresets = make(map[string]string, len(input.AutoPresets))
 		for k, v := range input.AutoPresets {
 			k = strings.TrimSpace(k)
 			v = strings.TrimSpace(v)
@@ -201,9 +204,12 @@ func (h *handler) postConfigSettings(w http.ResponseWriter, r *http.Request) {
 				fail(w, http.StatusBadRequest, err.Error())
 				return
 			}
-			clean[k] = v
+			autoPresets[k] = v
 		}
-		cc.SetAutoPresets(clean)
+	}
+	if err := cc.UpdateConfigSettings(aliases, autoPresets); err != nil {
+		fail(w, http.StatusBadRequest, "Not saved: "+err.Error())
+		return
 	}
 	h.getConfigSettings(w, r)
 }

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"mcproxy/internal/xray"
+
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
@@ -54,10 +56,10 @@ func TestChestIndex_FindNearestUpdateAndClear(t *testing.T) {
 		t.Fatalf("unexpected .find result: handled=%v err=%v said=%v", handled, err, ctx.said)
 	}
 	out := ctx.said[0]
-	if !strings.Contains(out, "5 nearest") {
+	if !strings.Contains(out, "in 6 containers, the nearest 5:") {
 		t.Fatalf("expected 5 nearest containers, got:\n%s", out)
 	}
-	if strings.Contains(out, "(60, 64, 0)") || strings.Contains(out, "(1, 64, 0)") {
+	if strings.Contains(out, "60 64 0") || strings.Contains(out, "1 64 0") {
 		t.Fatalf("should exclude 6th chest and other-dimension chest, got:\n%s", out)
 	}
 	if strings.Index(out, "(10, 64, 0)") > strings.Index(out, "(20, 64, 0)") {
@@ -68,10 +70,10 @@ func TestChestIndex_FindNearestUpdateAndClear(t *testing.T) {
 	openAndIndex(m, 8, protocol.BlockPos{10, 64, 0})
 	ctx.said = nil
 	_, _ = m.Command(".find diamond")
-	if strings.Contains(ctx.said[0], "(10, 64, 0)") {
+	if strings.Contains(ctx.said[0], "10 64 0") {
 		t.Fatalf("expected emptied chest to be updated out of results, got:\n%s", ctx.said[0])
 	}
-	if !strings.Contains(ctx.said[0], "(60, 64, 0)") {
+	if !strings.Contains(ctx.said[0], "60 64 0") {
 		t.Fatalf("expected 6th chest to now appear in top 5, got:\n%s", ctx.said[0])
 	}
 
@@ -115,7 +117,7 @@ func TestChestIndex_PersistenceRoundTripAndCap(t *testing.T) {
 	mod2 := NewChestIndex()
 	m2 := NewManager(ctx2, w2, hacksPath, []Module{mod2})
 	_, _ = m2.Command(".find diamond")
-	if len(ctx2.said) != 1 || !strings.Contains(ctx2.said[0], "x12 at (42, 70, -15)") {
+	if len(ctx2.said) != 1 || !strings.Contains(ctx2.said[0], "x12 at 42 70 -15") {
 		t.Fatalf("expected persisted chest to reload in session 2, got %v", ctx2.said)
 	}
 
@@ -224,7 +226,7 @@ func TestChestIndex_FuzzyMatchingResultCountAndDisabled(t *testing.T) {
 	// Total item count and container count in .find output.
 	ctx.said = nil
 	_, _ = m.Command(".find dia pick")
-	if len(ctx.said) != 1 || !strings.Contains(ctx.said[0], "2 total in 1 container(s)") {
+	if len(ctx.said) != 1 || !strings.Contains(ctx.said[0], "in 1 container, nearest first") {
 		t.Fatalf("expected total count in .find output, got %v", ctx.said)
 	}
 }
@@ -266,5 +268,88 @@ func TestChestIndexKeepsChangesWhenSaveFails(t *testing.T) {
 	data, err := os.ReadFile(block)
 	if err != nil || !strings.Contains(string(data), "minecraft:diamond") {
 		t.Fatalf("retry did not write the entry: %v %s", err, data)
+	}
+}
+
+// chestIndexRig is a manager with a running ChestIndex in a world where a diamond is item 30.
+func chestIndexRig(t *testing.T) (*Manager, *World, *ChestIndex) {
+	t.Helper()
+	w := testWorld()
+	w.ItemNames[30] = "minecraft:diamond"
+	mod := NewChestIndex()
+	m := NewManager(&fakeCtx{}, w, "", []Module{mod})
+	if err := m.SetEnabled("chestindex", true); err != nil {
+		t.Fatal(err)
+	}
+	return m, w, mod
+}
+
+// openChest replays what BDS sends when a player opens the chest at pos: the items, the lid of the
+// half that stands for the chest, and the items again.
+func openChest(m *Manager, winID byte, pos, lead protocol.BlockPos, slots, diamonds int) {
+	content := make([]protocol.ItemInstance, slots)
+	content[0] = item(30, uint16(diamonds))
+	m.HandleServer(&packet.ContainerOpen{WindowID: winID, ContainerType: protocol.ContainerTypeContainer, ContainerPosition: pos})
+	m.HandleServer(&packet.InventoryContent{WindowID: uint32(winID), Content: content})
+	m.HandleServer(&packet.BlockEvent{Position: lead, EventType: packet.BlockEventChangeChestState, EventData: 1})
+	m.HandleServer(&packet.InventoryContent{WindowID: uint32(winID), Content: content})
+	m.HandleServer(&packet.BlockEvent{Position: lead, EventType: packet.BlockEventChangeChestState})
+	m.HandleServer(&packet.ContainerClose{WindowID: winID})
+}
+
+func TestChestIndexCountsADoubleChestOnce(t *testing.T) {
+	m, _, mod := chestIndexRig(t)
+	left, right := protocol.BlockPos{212, 71, 210}, protocol.BlockPos{213, 71, 210}
+	openChest(m, 2, left, left, 54, 12)
+	openChest(m, 3, right, left, 54, 12)
+	if got := mod.Search("diamond", nil); len(got) != 1 || got[0].Count != 12 || got[0].X != 212 {
+		t.Fatalf("one double chest with 12 diamonds is indexed as %+v", got)
+	}
+	// Later contents count wherever it was opened from.
+	openChest(m, 4, right, left, 54, 5)
+	if got := mod.Search("diamond", nil); len(got) != 1 || got[0].Count != 5 {
+		t.Fatalf("after taking 7 out: %+v", got)
+	}
+	// The next double chest in the row and the single chest beside it are containers of their own.
+	openChest(m, 5, protocol.BlockPos{214, 71, 210}, protocol.BlockPos{215, 71, 210}, 54, 12)
+	openChest(m, 6, protocol.BlockPos{211, 71, 210}, protocol.BlockPos{212, 71, 210}, 27, 1)
+	if got := mod.Search("diamond", nil); len(got) != 3 {
+		t.Fatalf("want three containers, got %+v", got)
+	}
+	// Someone else opening a chest elsewhere says nothing about ours.
+	openChest(m, 7, protocol.BlockPos{300, 71, 210}, protocol.BlockPos{310, 71, 210}, 54, 2)
+	if got := mod.Search("diamond", nil); len(got) != 4 || got[2].X != 300 && got[1].X != 300 && got[3].X != 300 {
+		t.Fatalf("a chest took the position of a far one: %+v", got)
+	}
+}
+
+func TestChestIndexForgetsBrokenChestsAndMergesEnderChests(t *testing.T) {
+	m, w, mod := chestIndexRig(t)
+	rid := func(name string) uint32 {
+		for id := range xray.ResolveBlockHashes(name) {
+			return id
+		}
+		t.Fatalf("no block %s", name)
+		return 0
+	}
+	a, b := protocol.BlockPos{1, 64, 0}, protocol.BlockPos{5, 64, 0}
+	openChest(m, 1, a, a, 27, 3)
+	openChest(m, 2, b, b, 27, 4)
+	m.HandleServer(&packet.UpdateBlock{Position: a, NewBlockRuntimeID: rid("chest")})
+	m.HandleServer(&packet.UpdateBlock{Position: a, NewBlockRuntimeID: rid("air"), Layer: 1}) // no longer waterlogged
+	if got := mod.Search("diamond", nil); len(got) != 2 {
+		t.Fatalf("a chest that still stands was forgotten: %+v", got)
+	}
+	m.HandleServer(&packet.UpdateBlock{Position: a, NewBlockRuntimeID: rid("air")})
+	m.HandleServer(&packet.UpdateSubChunkBlocks{Blocks: []protocol.BlockChangeEntry{{BlockPos: b, BlockRuntimeID: rid("water")}}})
+	if got := mod.Search("diamond", nil); len(got) != 0 {
+		t.Fatalf("broken chests are still listed: %+v", got)
+	}
+
+	w.BlockAt = func(int32, int32, int32) (string, bool) { return "minecraft:ender_chest", true }
+	openChest(m, 3, a, a, 27, 9)
+	openChest(m, 4, b, b, 27, 9)
+	if got := mod.Search("diamond", nil); len(got) != 1 || got[0].Count != 9 || got[0].X != 5 {
+		t.Fatalf("every ender chest holds the same 9 diamonds, got %+v", got)
 	}
 }

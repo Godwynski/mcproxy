@@ -86,6 +86,39 @@ func TestCutNowAndNoAutoReconnect(t *testing.T) {
 	}
 }
 
+// The launcher's Cut button does what it says, so it must not answer with an error.
+func TestCutFromTheLauncherSucceeds(t *testing.T) {
+	p, client, conns := joinFake(t)
+	_ = within(t, conns, "upstream join")
+	inSession := func() int {
+		p.mu.RLock()
+		defer p.mu.RUnlock()
+		return len(p.sessions)
+	}
+	waitFor := func(n int) {
+		t.Helper()
+		for end := time.Now().Add(timeout); inSession() != n; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%d players in the session, want %d", inSession(), n)
+			}
+		}
+	}
+	waitFor(1)
+	if err := p.RunCommand(".cut now"); err != nil {
+		t.Fatalf("Cut now answered with an error: %v", err)
+	}
+	if lines := p.Feed(0); len(lines) == 0 || lines[len(lines)-1].Text != "Cut at +0ms. Rejoin to check." {
+		t.Fatalf("the launcher's log does not say the connection was cut: %+v", lines)
+	}
+	if _, tr, err := readUntilEnd(client); tr != nil || err == nil {
+		t.Fatalf("the player is still connected or was sent on: transfer=%+v err=%v", tr, err)
+	}
+	waitFor(0)
+	if err := p.RunCommand(".cut now"); !errors.Is(err, ErrNotInGame) {
+		t.Fatalf("cut without a player = %v, want ErrNotInGame", err)
+	}
+}
+
 func TestCutOffDisarms(t *testing.T) {
 	client, srv := join(t, minecraft.GameData{})
 

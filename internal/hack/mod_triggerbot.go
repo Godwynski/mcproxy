@@ -102,7 +102,7 @@ func (m *TriggerBot) triggerbotPick(w *World) *Entity {
 		if !m.who.match(e) || !m.who.allowWorld(w, e, bl) {
 			continue
 		}
-		bmin, bmax := triggerbotEntityBox(e)
+		bmin, bmax := e.box()
 		if dist, hit := triggerbotRayHit(orig, dir, bmin, bmax, maxDist); hit {
 			hits = append(hits, e)
 			if dist < bestDist {
@@ -116,16 +116,6 @@ func (m *TriggerBot) triggerbotPick(w *World) *Entity {
 	}
 	m.who.sortTargets(w, hits)
 	return hits[0]
-}
-
-func triggerbotEntityBox(e *Entity) (bmin, bmax mgl32.Vec3) {
-	feet := e.Pos
-	if e.IsPlayer {
-		feet = feet.Sub(mgl32.Vec3{0, EyeHeight, 0})
-	}
-	bmin = mgl32.Vec3{feet.X() - 0.3, feet.Y(), feet.Z() - 0.3}
-	bmax = mgl32.Vec3{feet.X() + 0.3, feet.Y() + 1.8, feet.Z() + 0.3}
-	return bmin, bmax
 }
 
 func triggerbotRayHit(orig, dir, bmin, bmax mgl32.Vec3, maxDist float32) (float32, bool) {

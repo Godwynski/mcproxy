@@ -24,16 +24,16 @@ The **World Launcher** (`internal/launcher`) is the loopback-only HTTP server an
 - Frame: `strata.js` draws the left depth rail (`STRATA` levels per dimension, `depthFraction`/`heightAt`, tested in `strata_ui_test.mjs`); the bottom deck holds connection, command box, pane picker and Panic.
 - Shell routes: `/`, `/modules`, `/jobs`, `/map`, `/system` (plus legacy aliases `/play`, `/mods`, `/more`, `/autobuild`, `/hacks`, `/control`, `/map.html`, `/social.html`, `/macros.html`, `/settings`).
 - `/api/health` (`internal/launcher/health.go:29-55`) adds `target_name`, `running_jobs` (from `hack.LiveState.Jobs`, plus `cut` from the proxy), `feed_seq` and `chat_seq` (`activityProvider`).
-- Core APIs (`internal/launcher/server.go:205-233`): `/api/realms`, `/api/worlds`, `/api/status`, `/api/health`, `/api/modules`, `/api/logs`, `/api/realm/play`, `/api/world/play`, `/api/minecraft/open`, `/api/bridge/recover`, `/api/hack/toggle`, `/api/hack/set`, `/api/command`, `/api/feed`, `/api/live`, `/api/presets`, `/api/targets`, `/api/config/settings`, `/api/players`, `/api/chat*`, `/api/macros*`, `/api/binds`, `/api/shutdown`.
+- Core APIs (`internal/launcher/server.go:219-247`): `/api/realms`, `/api/worlds`, `/api/status`, `/api/health`, `/api/modules`, `/api/logs`, `/api/realm/play`, `/api/world/play`, `/api/minecraft/open`, `/api/bridge/recover`, `/api/hack/toggle`, `/api/hack/set`, `/api/command`, `/api/feed`, `/api/live`, `/api/presets`, `/api/targets`, `/api/config/settings`, `/api/players`, `/api/chat*`, `/api/macros*`, `/api/binds`, `/api/shutdown`.
 - Sub-routers: `autobuild_api.go` (`/api/autobuild/*`), `world_api.go` (`/api/map*`, `/api/world/waypoints*`), `end_cities.go` (End City seed finder).
-- Strict JSON decoding (`decode` at `internal/launcher/server.go:637-647`): requires `application/json`, `DisallowUnknownFields()`, 64 KiB body cap (`maxJSONBodyBytes`), and rejects trailing JSON values (`io.EOF` check).
+- Strict JSON decoding (`decode` at `internal/launcher/server.go:651-661`): requires `application/json`, `DisallowUnknownFields()`, 64 KiB body cap (`maxJSONBodyBytes`), and rejects trailing JSON values (`io.EOF` check).
 
-Citations: `internal/launcher/server.go:30-73`, `internal/launcher/server.go:187-233`, `internal/launcher/server.go:637-647`, `internal/launcher/health.go:14-54`, `internal/launcher/autobuild_api.go:25-31`, `internal/hack/livestate.go:10-42`.
+Citations: `internal/launcher/server.go:30-73`, `internal/launcher/server.go:201-247`, `internal/launcher/server.go:651-661`, `internal/launcher/health.go:14-54`, `internal/launcher/autobuild_api.go:26-32`, `internal/hack/livestate.go:10-42`.
 
 ## Connected to
 
 - **owns:** `internal/launcher/web/*` SPA, HTTP handlers, `LogBuffer` (`logs.go`), `EndCities` calculator (`end_cities.go`)
-- **owned-by:** `cmd/proxy/main.go:226-274` (requires `listen_transport: "nethernet"`)
+- **owned-by:** `cmd/proxy/main.go:227-275` (requires `listen_transport: "nethernet"`)
 - **joins:** [../relay/proxy.md](../relay/proxy.md), [../relay/target.md](../relay/target.md) (`RealmDirectory`), [../relay/mumu-bridge.md](../relay/mumu-bridge.md) (`MuMu`), [module-catalog.md](module-catalog.md), [../modules/autobuilder.md](../modules/autobuilder.md), [../world-view/worldmap.md](../world-view/worldmap.md), [../world-view/social.md](../world-view/social.md)
 - **looks-like-but-is-not:** `cmd/proxy/control.go` (minimal `-control` `POST /api/command` server used only by scripted non-Realm tests)
 

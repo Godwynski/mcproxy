@@ -27,12 +27,12 @@ const (
 )
 
 var (
-	ErrInvalidTargetID      = errors.New("nav: invalid waypoint target ID")
-	ErrInvalidWaypointName  = errors.New("nav: invalid waypoint name")
-	ErrInvalidCoordinates   = errors.New("nav: invalid waypoint coordinates")
-	ErrWaypointExists       = errors.New("nav: waypoint with that name already exists")
-	ErrWaypointNotFound     = errors.New("nav: waypoint not found")
-	ErrWaypointLimitReached = errors.New("nav: waypoint limit reached for target")
+	ErrInvalidTargetID      = errors.New("this world has no usable id for waypoints")
+	ErrInvalidWaypointName  = errors.New("that is not a usable waypoint name")
+	ErrInvalidCoordinates   = errors.New("those are not usable coordinates")
+	ErrWaypointExists       = errors.New("a waypoint with that name already exists")
+	ErrWaypointNotFound     = errors.New("there is no such waypoint")
+	ErrWaypointLimitReached = errors.New("this world already has the most waypoints it can hold")
 )
 
 // Waypoint is an explicitly saved navigation bookmark scoped to a world/Realm target.
@@ -54,7 +54,6 @@ type WaypointGuidance struct {
 	Bearing       float32
 	Cardinal      string
 	Relative      string
-	Arrow         string
 	RelativeAngle float32
 	ConvertedX    int
 	ConvertedZ    int
@@ -494,19 +493,19 @@ type waypointExportData struct {
 // .json if omitted. The subfolder keeps an export named "waypoints" or "hacks" off the live data files.
 func ResolveDataFile(dataDir, name string) (string, error) {
 	if strings.TrimSpace(dataDir) == "" {
-		return "", errors.New("nav: data directory unavailable")
+		return "", errors.New("the data folder is not available")
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return "", errors.New("nav: filename is required")
+		return "", errors.New("give a file name")
 	}
 	for _, r := range name {
 		if unicode.IsControl(r) {
-			return "", errors.New("nav: invalid filename")
+			return "", errors.New("that is not a usable file name")
 		}
 	}
 	if filepath.IsAbs(name) || strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
-		return "", errors.New("nav: filename must be a plain name inside the data directory")
+		return "", errors.New("give a plain file name, without a folder")
 	}
 	if !strings.HasSuffix(strings.ToLower(name), ".json") {
 		name += ".json"
@@ -517,7 +516,7 @@ func ResolveDataFile(dataDir, name string) (string, error) {
 	}
 	full := filepath.Join(absDir, name)
 	if filepath.Dir(full) != absDir {
-		return "", errors.New("nav: filename escapes data directory")
+		return "", errors.New("give a plain file name, without a folder")
 	}
 	return full, nil
 }
@@ -529,7 +528,7 @@ func (s *WaypointStore) Export(targetID, filePath string) (int, error) {
 		return 0, err
 	}
 	if strings.TrimSpace(filePath) == "" {
-		return 0, errors.New("nav: export path is empty")
+		return 0, errors.New("give a file name")
 	}
 	wps := s.List(cleanTarget)
 	if wps == nil {
@@ -675,7 +674,6 @@ func Guidance(fromX, fromY, fromZ, yaw float32, fromDim int32, wp Waypoint) Wayp
 			Bearing:       normYaw,
 			Cardinal:      CardinalHeading(normYaw),
 			Relative:      "Ahead",
-			Arrow:         "↑",
 			RelativeAngle: 0,
 		}
 	}
@@ -683,7 +681,6 @@ func Guidance(fromX, fromY, fromZ, yaw float32, fromDim int32, wp Waypoint) Wayp
 	bearingDeg := math.Atan2(-dx, dz) * 180.0 / math.Pi
 	bearing := NormalizeYaw(float32(bearingDeg))
 	rel := normalizeSigned180(float64(bearing) - float64(NormalizeYaw(yaw)))
-	relText, arrow := relativeDirection(rel)
 
 	return WaypointGuidance{
 		SameDimension: true,
@@ -691,8 +688,7 @@ func Guidance(fromX, fromY, fromZ, yaw float32, fromDim int32, wp Waypoint) Wayp
 		Horizontal:    float32(horiz),
 		Bearing:       bearing,
 		Cardinal:      CardinalHeading(bearing),
-		Relative:      relText,
-		Arrow:         arrow,
+		Relative:      relativeDirection(rel),
 		RelativeAngle: float32(rel),
 	}
 }
@@ -709,15 +705,15 @@ func normalizeSigned180(deg float64) float64 {
 	return d
 }
 
-func relativeDirection(relDeg float64) (text, arrow string) {
+func relativeDirection(relDeg float64) string {
 	switch {
 	case relDeg >= -45.0 && relDeg <= 45.0:
-		return "Ahead", "↑"
+		return "Ahead"
 	case relDeg > 45.0 && relDeg < 135.0:
-		return "Right", "→"
+		return "Right"
 	case relDeg < -45.0 && relDeg > -135.0:
-		return "Left", "←"
+		return "Left"
 	default:
-		return "Behind", "↓"
+		return "Behind"
 	}
 }

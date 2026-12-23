@@ -49,7 +49,7 @@ Done when every line that applies is true and `.\build.ps1` is green.
 - **Disabled controls** carry a `title` saying why. **Empty states** say what to do next.
 - **Confirmation** is Undo, or a two-step button ("Click again to confirm"). Modals are only the palette and key capture.
 - **Feedback**: toast answers your click; alert is urgent; Activity and Logs are history.
-- **Names** are plain words, with the command as secondary text, e.g. "Remember for this world (`.profile save`)".
+- **Names** are plain words, with the command as secondary text, e.g. "Panic (`.panic`)".
 - Every `<button>` has a `type`. Every new `.js`/`.css` file is loaded by `index.html`.
 - **Polling**: hidden views stay quiet; app-wide counters ride on `/api/health`. The exception is `/api/live`, polled in every view while in game because the depth rail is always visible.
 - **Nothing moves under the pointer**: a poll rebuilds a list of buttons only when its content changed (`rebuild` in `home.js`), and toggling never reorders it. Details open in one docked tray (class `tray`: `#mod-sheet` in `mods.js`, `#place-sheet` and `#spot-sheet` in `places.js`), never inside the list. Otherwise clicks get lost mid-game.

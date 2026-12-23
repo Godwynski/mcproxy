@@ -129,7 +129,7 @@ func TestAutoTunnelDebrisBedrock(t *testing.T) {
 		}
 		lastTry = time.Now()
 		if tries++; tries > 10 {
-			t.Fatalf("AutoTunnel did not start in the fixture at %v: %v", player.eye, said)
+			t.Fatalf("Tunnel did not start in the fixture at %v: %v", player.eye, said)
 		}
 		_ = s.hacks.Set("autotunnel", "quit_on_stop", "on")
 		_ = s.hacks.Set("autotunnel", "avoid_mobs", "off")
@@ -146,7 +146,7 @@ func TestAutoTunnelDebrisBedrock(t *testing.T) {
 		t.Fatalf("fixture never became ready (nether=%v requested=%v at %v)", nether, requested, player.eye)
 	}
 	// Natural terrain around the fixture decides where the run ends; any stop must quit the game.
-	if !strings.Contains(quitMsg, "AutoTunnel stopped") {
+	if !strings.Contains(quitMsg, "Tunnel stopped") {
 		t.Fatalf("expected the unattended quit when the run stopped, got %q; chat: %s", quitMsg, all)
 	}
 	// Natural Nether terrain around the fixture may hold more debris; the two placed ones must be among them.

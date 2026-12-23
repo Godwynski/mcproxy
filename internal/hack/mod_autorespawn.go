@@ -35,7 +35,7 @@ func (m *AutoRespawn) OnDisable(Ctx, *World) error {
 	return nil
 }
 
-func (m *AutoRespawn) OnServerPacket(_ Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
+func (m *AutoRespawn) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
 	p, ok := pk.(*packet.Respawn)
 	if !ok {
 		return pk, false
@@ -50,6 +50,11 @@ func (m *AutoRespawn) OnServerPacket(_ Ctx, w *World, pk packet.Packet) (packet.
 			m.waitTicks = m.delay.Value
 		}
 	case packet.RespawnStateReadyToSpawn:
+		if m.sent {
+			// BDS ignores a respawn click that comes before this answer (live 2026-12-22): you would
+			// look alive while the server still counts you as dead.
+			m.click(ctx, w)
+		}
 		m.pending = false
 		m.sent = false
 	}
@@ -79,11 +84,15 @@ func (m *AutoRespawn) OnTick(ctx Ctx, w *World) error {
 		State:           packet.RespawnStateClientReadyToSpawn,
 		EntityRuntimeID: w.Self.RuntimeID,
 	})
+	m.click(ctx, w) // for servers that skip the "ready" answer
+	m.pending = false
+	m.sent = true
+	return nil
+}
+
+func (m *AutoRespawn) click(ctx Ctx, w *World) {
 	_ = ctx.SendToServer(&packet.PlayerAction{
 		EntityRuntimeID: w.Self.RuntimeID,
 		ActionType:      protocol.PlayerActionRespawn,
 	})
-	m.pending = false
-	m.sent = true
-	return nil
 }

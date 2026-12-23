@@ -176,8 +176,7 @@ func (m *AutoBuilder) landedLate(w *World, pos mcstructure.Pos, rid uint32) {
 	if !ok || m.blueprint == nil {
 		return
 	}
-	i, ok := m.blueprint.ByPos[pos]
-	if !ok || classifyBuilderBlock(m.blueprint.Blocks[i], rid, m.blockName(rid), true) != cellDone {
+	if classifyBuilderBlock(inf.meta.block, rid, m.blockName(rid), true) != cellDone {
 		return
 	}
 	delete(m.lateDrops, pos)
@@ -228,8 +227,8 @@ func (m *AutoBuilder) placeBatch(ctx Ctx, w *World, p *packet.PlayerAuthInput, f
 		use := clickBlockUse(w, sup, c.plan.Face, clicked, slot, item, p.Position)
 		_ = ctx.SendToServer(&packet.InventoryTransaction{TransactionData: &use})
 		m.places.send(c.block.Pos, p.Tick, slot, builderPlaceMeta{
-			block:        c.block,
-			doubleSecond: c.plan.Support == c.block.Pos && c.block.DoublePlace,
+			block: c.block,
+			left:  m.itemsLeft(w, c.block),
 		})
 		m.attempts[c.block.Pos]++
 	}
@@ -258,7 +257,14 @@ func (m *AutoBuilder) reachable(w *World, eye mgl32.Vec3, plan mcstructure.Place
 		return m.canClick(w, eye, plan, reach)
 	}
 	hit := mgl32.Vec3{float32(plan.Support.X) + plan.Clicked[0], float32(plan.Support.Y) + plan.Clicked[1], float32(plan.Support.Z) + plan.Clicked[2]}
-	return float64(hit.Sub(eye).LenSqr()) <= reach*reach
+	return float64(hit.Sub(eye).LenSqr()) <= reach*reach && clickAllowed(eye, plan.Support.X, plan.Support.Y, plan.Support.Z)
+}
+
+// clickAllowed is the server's own range check on a click: BDS measures from the eyes to the clicked
+// block's corner (its coordinates), not to the point clicked. Of 510 clicks all up to 7.198 landed and
+// all from 7.21 on were refused (1.26.70), so at Reach 7 it is the direction that decides.
+func clickAllowed(eye mgl32.Vec3, x, y, z int32) bool {
+	return mgl32.Vec3{float32(x), float32(y), float32(z)}.Sub(eye).Len() <= 7.15
 }
 
 // stockedHotbarSlot is the first hotbar stack for b that the pending uses leave something in, so a
@@ -272,13 +278,13 @@ func (m *AutoBuilder) stockedHotbarSlot(w *World, b mcstructure.PlacedBlock) int
 	}
 	return -1
 }
-// BDS accepted clicks up to 7.6 blocks from where it has the player's eyes (cmd/placebench). While
-// the server recently had the player somewhere else than the client claimed, a cell must also lie
-// within builderServerReach of that estimate (the claim plus the measured offset, for
+
+// See clickAllowed for how far the server lets a click go. While the server recently had the player
+// somewhere else than the client claimed, a cell must also lie within builderServerReach of that estimate (the claim plus the measured offset, for
 // builderDriftTicks after a correction): one refused click makes every later click from that stack
 // carry a wrong count, so a click the server would refuse is worth skipping.
 const (
-	builderServerReach = 6.2 // to a cell's centre; its faces are within 0.9 of it
+	builderServerReach = 6.2 // to a cell's centre, so that clickAllowed holds in every direction
 	builderDriftTicks  = 40
 )
 

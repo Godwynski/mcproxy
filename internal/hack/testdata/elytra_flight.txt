@@ -1,0 +1,332 @@
+# Recorded on BDS 1.26.70, 2026-12-23: dives, climbs, turns and two rockets.
+# I tick pitch yaw open rocket: an input. C tick x y z vx vy vz: what the server made of it (eye position).
+# A tick add|explode: the rocket entity appeared or burnt out, at the last input sent.
+I 0 0.00 -90.00 false false
+I 1 0.00 -90.00 false false
+I 2 0.00 -90.00 false false
+I 3 10.00 -90.00 true false
+I 4 10.00 -90.00 false false
+C 3 705.56940 256.84607 -499.50000 0.06939 -0.71057 0.00000
+I 5 10.00 -90.00 false false
+I 6 10.00 -90.00 false false
+I 7 10.00 -90.00 false false
+I 8 10.00 -90.00 false false
+I 9 10.00 -90.00 false false
+I 10 10.00 -90.00 false false
+C 9 707.11163 253.66966 -499.50000 0.36711 -0.42847 0.00000
+I 11 10.00 -90.00 false false
+I 12 10.00 -90.00 false false
+I 13 10.00 -90.00 false false
+I 14 10.00 -90.00 false false
+I 15 10.00 -90.00 false false
+I 16 10.00 -90.00 false false
+C 15 709.96204 251.62090 -499.50000 0.54040 -0.29298 0.00000
+I 17 10.00 -90.00 false false
+I 18 10.00 -90.00 false false
+I 19 10.00 -90.00 false false
+I 20 10.00 -90.00 false false
+I 21 10.00 -90.00 false false
+I 22 10.00 -90.00 false false
+C 21 713.61615 250.11377 -499.50000 0.65215 -0.22790 0.00000
+I 23 20.00 -60.00 false false
+I 24 20.00 -60.00 false false
+I 25 20.00 -60.00 false false
+I 26 20.00 -60.00 false false
+I 27 20.00 -60.00 false false
+I 28 20.00 -60.00 false false
+C 27 717.64484 248.78015 -498.93988 0.67682 -0.22338 0.17443
+I 29 20.00 -60.00 false false
+I 30 20.00 -60.00 false false
+I 31 20.00 -60.00 false false
+I 32 20.00 -60.00 false false
+I 33 20.00 -60.00 false false
+I 34 20.00 -60.00 false false
+C 33 721.79083 247.43390 -497.42984 0.70351 -0.22494 0.29792
+I 35 20.00 -60.00 false false
+I 36 20.00 -60.00 false false
+I 37 20.00 -60.00 false false
+I 38 20.00 -60.00 false false
+I 39 20.00 -60.00 false false
+I 40 20.00 -60.00 false false
+C 39 726.14868 246.08124 -495.35605 0.74399 -0.22573 0.37536
+I 41 20.00 -60.00 false false
+I 42 20.00 -60.00 false false
+I 43 20.00 -60.00 false false
+I 44 20.00 -60.00 false false
+I 45 20.00 -60.00 false false
+I 46 20.00 -60.00 false false
+C 45 730.77643 244.72531 -492.90555 0.79136 -0.22613 0.42977
+I 47 20.00 -60.00 false false
+I 48 20.00 -60.00 false false
+I 49 20.00 -60.00 false false
+I 50 20.00 -60.00 false false
+I 51 20.00 -60.00 false false
+I 52 20.00 -60.00 false false
+C 51 735.69781 243.36772 -490.17505 0.84095 -0.22634 0.47193
+I 53 20.00 0.00 false false
+I 54 20.00 0.00 false false
+I 55 20.00 0.00 false false
+I 56 20.00 0.00 false false
+I 57 20.00 0.00 false false
+I 58 20.00 0.00 false false
+C 57 739.59070 242.00931 -486.53448 0.47689 -0.22644 0.70825
+I 59 20.00 0.00 false false
+I 60 20.00 0.00 false false
+I 61 20.00 0.00 false false
+I 62 20.00 0.00 false false
+I 63 20.00 0.00 false false
+I 64 20.00 0.00 false false
+C 63 741.53851 240.65044 -481.80948 0.23861 -0.22650 0.83297
+I 65 20.00 0.00 false false
+I 66 20.00 0.00 false false
+I 67 20.00 0.00 false false
+I 68 20.00 0.00 false false
+I 69 20.00 0.00 false false
+I 70 20.00 0.00 false false
+C 69 742.51306 239.29137 -476.52332 0.11938 -0.22652 0.91237
+I 71 20.00 0.00 false false
+I 72 20.00 0.00 false false
+I 73 20.00 0.00 false false
+I 74 20.00 0.00 false false
+I 75 20.00 0.00 false false
+I 76 20.00 0.00 false false
+C 75 743.00073 237.93217 -470.81421 0.05973 -0.22654 0.97838
+I 77 -20.00 90.00 false false
+I 78 -20.00 90.00 false false
+I 79 -20.00 90.00 false false
+I 80 -20.00 90.00 false false
+I 81 -20.00 90.00 false false
+I 82 -20.00 90.00 false false
+C 81 742.06702 237.05408 -466.28186 -0.30522 -0.08809 0.55522
+I 83 -20.00 90.00 false false
+I 84 -20.00 90.00 false false
+I 85 -20.00 90.00 false false
+I 86 -20.00 90.00 false false
+I 87 -20.00 90.00 false false
+I 88 -20.00 90.00 false false
+C 87 739.80017 236.70438 -464.01416 -0.40561 -0.04648 0.27780
+I 89 -20.00 90.00 false false
+I 90 -20.00 90.00 false false
+I 91 -20.00 90.00 false false
+I 92 -20.00 90.00 false false
+I 93 -20.00 90.00 false false
+I 94 -20.00 90.00 false false
+C 93 737.32544 236.44377 -462.87949 -0.41197 -0.04373 0.13899
+I 95 -20.00 90.00 false false
+I 96 -20.00 90.00 false false
+I 97 -20.00 90.00 false false
+I 98 -20.00 90.00 false false
+I 99 -20.00 90.00 false false
+I 100 -20.00 90.00 false false
+C 99 734.89417 236.15918 -462.31174 -0.39969 -0.05056 0.06954
+I 101 -20.00 90.00 false false
+I 102 -20.00 90.00 false false
+I 103 -20.00 90.00 false false
+I 104 -20.00 90.00 false false
+I 105 -20.00 90.00 false false
+I 106 -20.00 90.00 false false
+C 105 732.54071 235.82765 -462.02771 -0.38733 -0.05851 0.03480
+I 107 -20.00 90.00 false true
+I 108 -20.00 90.00 false false
+A 108 add
+I 109 -20.00 90.00 false false
+I 110 -20.00 90.00 false false
+I 111 -20.00 90.00 false false
+I 112 -20.00 90.00 false false
+C 111 725.49255 238.06361 -462.02319 -1.51497 0.57214 0.00054
+I 113 -20.00 90.00 false false
+I 114 -20.00 90.00 false false
+I 115 -20.00 90.00 false false
+I 116 -20.00 90.00 false false
+I 117 -20.00 90.00 false false
+I 118 -20.00 90.00 false false
+C 117 716.23969 241.62263 -462.02274 -1.54678 0.59714 0.00000
+I 119 -20.00 90.00 false false
+I 120 -20.00 90.00 false false
+I 121 -20.00 90.00 false false
+I 122 -20.00 90.00 false false
+I 123 -20.00 90.00 false false
+I 124 -20.00 90.00 false false
+C 123 706.95673 245.20781 -462.02274 -1.54722 0.59760 0.00000
+I 125 -20.00 90.00 false false
+I 126 -20.00 90.00 false false
+I 127 -20.00 90.00 false false
+I 128 -20.00 90.00 false false
+I 129 -20.00 90.00 false false
+I 130 -20.00 90.00 false false
+C 129 697.67328 248.79346 -462.02274 -1.54722 0.59761 0.00000
+I 131 -20.00 90.00 false false
+A 131 explode
+I 132 -20.00 90.00 false false
+I 133 -20.00 90.00 false false
+I 134 -20.00 90.00 false false
+I 135 -20.00 90.00 false false
+I 136 -20.00 90.00 false false
+C 135 689.08472 252.89713 -462.02274 -1.35235 0.73618 0.00000
+I 137 -20.00 90.00 false false
+I 138 -20.00 90.00 false false
+I 139 -20.00 90.00 false false
+I 140 -20.00 90.00 false false
+I 141 -20.00 90.00 false false
+I 142 -20.00 90.00 false false
+C 141 681.57788 257.89713 -462.02274 -1.18202 0.81385 0.00000
+I 143 -20.00 90.00 false false
+I 144 -20.00 90.00 false false
+I 145 -20.00 90.00 false false
+I 146 -20.00 90.00 false false
+I 147 -20.00 90.00 false false
+I 148 -20.00 90.00 false false
+C 147 675.01654 262.90390 -462.02274 -1.03314 0.84325 0.00000
+I 149 -40.00 45.00 false true
+I 150 -40.00 45.00 false false
+A 150 add
+I 151 -40.00 45.00 false false
+I 152 -40.00 45.00 false false
+I 153 -40.00 45.00 false false
+I 154 -40.00 45.00 false false
+C 153 669.52057 268.98639 -458.33441 -0.88221 1.09334 0.86448
+I 155 -40.00 45.00 false false
+I 156 -40.00 45.00 false false
+I 157 -40.00 45.00 false false
+I 158 -40.00 45.00 false false
+I 159 -40.00 45.00 false false
+I 160 -40.00 45.00 false false
+C 159 664.22614 275.60559 -453.05411 -0.88260 1.10517 0.88246
+I 161 -40.00 45.00 false false
+I 162 -40.00 45.00 false false
+I 163 -40.00 45.00 false false
+I 164 -40.00 45.00 false false
+I 165 -40.00 45.00 false false
+I 166 -40.00 45.00 false false
+C 165 658.93036 282.23782 -447.75836 -0.88265 1.10542 0.88265
+I 167 -40.00 45.00 false false
+I 168 -40.00 45.00 false false
+I 169 -40.00 45.00 false false
+I 170 -40.00 45.00 false false
+I 171 -40.00 45.00 false false
+I 172 -40.00 45.00 false false
+C 171 653.66364 288.90503 -442.49146 -0.85361 1.14006 0.85361
+A 172 explode
+I 173 -40.00 45.00 false false
+I 174 -40.00 45.00 false false
+I 175 -40.00 45.00 false false
+I 176 -40.00 45.00 false false
+I 177 -40.00 45.00 false false
+I 178 -40.00 45.00 false false
+C 177 649.10059 296.43201 -437.92838 -0.69834 1.27014 0.69834
+I 179 -40.00 45.00 false false
+I 180 -40.00 45.00 false false
+I 181 -40.00 45.00 false false
+I 182 -40.00 45.00 false false
+I 183 -40.00 45.00 false false
+I 184 -40.00 45.00 false false
+C 183 645.36755 304.17563 -434.19528 -0.57132 1.29247 0.57132
+I 185 -40.00 45.00 false false
+I 186 -40.00 45.00 false false
+I 187 -40.00 45.00 false false
+I 188 -40.00 45.00 false false
+I 189 -40.00 45.00 false false
+I 190 -40.00 45.00 false false
+C 189 642.31354 311.76578 -431.14120 -0.46740 1.23623 0.46740
+I 191 -40.00 45.00 false false
+I 192 -40.00 45.00 false false
+I 193 -40.00 45.00 false false
+I 194 -40.00 45.00 false false
+I 195 -40.00 45.00 false false
+I 196 -40.00 45.00 false false
+C 195 639.81500 319.03598 -428.64267 -0.38238 1.12424 0.38238
+I 197 -40.00 45.00 false false
+I 198 -40.00 45.00 false false
+I 199 -40.00 45.00 false false
+I 200 -40.00 45.00 false false
+I 201 60.00 45.00 false false
+I 202 60.00 45.00 false false
+C 201 637.76349 325.21432 -426.59116 -0.32024 0.91747 0.32024
+I 203 60.00 45.00 false false
+I 204 60.00 45.00 false false
+I 205 60.00 45.00 false false
+I 206 60.00 45.00 false false
+I 207 60.00 45.00 false false
+I 208 60.00 45.00 false false
+C 207 635.90820 329.05243 -424.73587 -0.30150 0.44916 0.30150
+I 209 60.00 45.00 false false
+I 210 60.00 45.00 false false
+I 211 60.00 45.00 false false
+I 212 60.00 45.00 false false
+I 213 60.00 45.00 false false
+I 214 60.00 45.00 false false
+C 213 634.16150 330.27100 -422.98917 -0.28385 0.03431 0.28385
+I 215 60.00 45.00 false false
+I 216 60.00 45.00 false false
+I 217 60.00 45.00 false false
+I 218 60.00 45.00 false false
+I 219 60.00 45.00 false false
+I 220 60.00 45.00 false false
+C 219 632.47382 329.23544 -421.30145 -0.28405 -0.30743 0.28405
+I 221 60.00 45.00 false false
+I 222 60.00 45.00 false false
+I 223 60.00 45.00 false false
+I 224 60.00 45.00 false false
+I 225 60.00 45.00 false false
+I 226 60.00 45.00 false false
+C 225 630.68170 326.44614 -419.50934 -0.31241 -0.56749 0.31241
+I 227 60.00 45.00 false false
+I 228 60.00 45.00 false false
+I 229 60.00 45.00 false false
+I 230 60.00 45.00 false false
+I 231 -60.00 -90.00 false false
+I 232 -60.00 -90.00 false false
+C 231 628.74585 322.37625 -417.52179 -0.26142 -0.71141 0.31312
+I 233 -60.00 -90.00 false false
+I 234 -60.00 -90.00 false false
+I 235 -60.00 -90.00 false false
+I 236 -60.00 -90.00 false false
+I 237 -60.00 -90.00 false false
+I 238 -60.00 -90.00 false false
+C 237 628.34253 318.16714 -416.24286 0.02770 -0.71955 0.15667
+I 239 -60.00 -90.00 false false
+I 240 -60.00 -90.00 false false
+I 241 -60.00 -90.00 false false
+I 242 -60.00 -90.00 false false
+I 243 -60.00 -90.00 false false
+I 244 -60.00 -90.00 false false
+C 243 628.95264 313.58316 -415.60297 0.14484 -0.79307 0.07839
+I 245 -60.00 -90.00 false false
+I 246 -60.00 -90.00 false false
+I 247 -60.00 -90.00 false false
+I 248 -60.00 -90.00 false false
+I 249 -60.00 -90.00 false false
+I 250 -60.00 -90.00 false false
+C 249 630.10358 308.68634 -415.28281 0.22236 -0.82572 0.03922
+I 251 -60.00 -90.00 false false
+I 252 -60.00 -90.00 false false
+I 253 -60.00 -90.00 false false
+I 254 -60.00 -90.00 false false
+I 255 -60.00 -90.00 false false
+I 256 -60.00 -90.00 false false
+C 255 631.65167 303.75143 -415.24115 0.28112 -0.81528 0.01962
+I 257 -60.00 -90.00 false false
+I 258 -60.00 -90.00 false false
+I 259 -60.00 -90.00 false false
+I 260 -60.00 -90.00 false false
+I 261 -60.00 -90.00 false false
+I 262 -60.00 -90.00 false false
+C 261 633.49432 298.98062 -415.22015 0.32349 -0.77818 0.00982
+I 263 -60.00 -90.00 false false
+I 264 -60.00 -90.00 false false
+I 265 -60.00 -90.00 false false
+I 266 -60.00 -90.00 false false
+I 267 -60.00 -90.00 false false
+I 268 -60.00 -90.00 false false
+C 267 635.53857 294.47998 -415.18002 0.35113 -0.72927 0.00491
+I 269 -60.00 -90.00 false false
+I 270 -60.00 -90.00 false false
+I 271 0.00 -90.00 false false
+I 272 0.00 -90.00 false false
+I 273 0.00 -90.00 false false
+I 274 0.00 -90.00 false false
+C 273 638.03168 290.59390 -415.15997 0.52433 -0.52987 0.00246
+I 275 0.00 -90.00 false false
+I 276 0.00 -90.00 false false
+I 277 0.00 -90.00 false false
+I 278 0.00 -90.00 false false

@@ -85,6 +85,11 @@ test("looking into another dimension starts at your portal's other side, else at
   assert.deepEqual(peekCenter(inOverworld, 2), { x: 0, z: -40 });
   assert.deepEqual(peekCenter(world({ player: { has_position: false }, tracking: "b" }), 2), { x: 300, z: 0 });
   assert.deepEqual(peekCenter({}, 1), { x: 0, z: 0 });
+  // Between games the map opens where you last were, in that dimension only.
+  const last = { x: 70, z: -5, dimension: 2 };
+  assert.deepEqual(peekCenter(world({ player: { has_position: false }, tracking: "b" }), 2, last), { x: 70, z: -5 });
+  assert.deepEqual(peekCenter({}, 1, last), { x: 0, z: 0 });
+  assert.deepEqual(peekCenter(inOverworld, 1, { x: 9, z: 9, dimension: 1 }), { x: 100, z: -10 }, "a portal at your feet wins");
 });
 
 test("a map label is kept only where it covers no other", () => {

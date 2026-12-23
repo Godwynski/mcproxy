@@ -164,7 +164,7 @@ func (m *DiamondMiner) plugFailed(ctx Ctx, w *World, why string) {
 		}
 		slog.Info("miner: skipping diamond ore", "ore", ore, "why", why)
 		if ctx != nil {
-			_ = ctx.Say(fmt.Sprintf("DiamondMiner: skipping diamond ore at (%d, %d, %d): %s", ore.X, ore.Y, ore.Z, why))
+			_ = ctx.Say(fmt.Sprintf("Diamond Miner: skipping diamond ore at %d %d %d: %s", ore.X, ore.Y, ore.Z, why))
 		}
 	}
 	m.stopPlan(ctx, w)

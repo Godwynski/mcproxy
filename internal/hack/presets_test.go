@@ -133,7 +133,7 @@ func TestPresetsUnknownModulesAndSettingsReported(t *testing.T) {
 
 func TestPresetNameValidationAndErrors(t *testing.T) {
 	m := NewManager(&fakeCtx{}, testWorld(), "", []Module{newMgrTestMod("alpha", "Alpha", CatCombat)})
-	badNames := []string{"", "has space", "../escape", "a/b", "a.b", strings.Repeat("a", 49)}
+	badNames := []string{"", " ", " lead", "trail ", "two  spaces", "tab\there", "../escape", "a/b", "a.b", strings.Repeat("a", 49)}
 	for _, name := range badNames {
 		if err := m.SavePreset(name); !errors.Is(err, ErrInvalidPresetName) {
 			t.Fatalf("SavePreset(%q) = %v, want ErrInvalidPresetName", name, err)
@@ -191,6 +191,15 @@ func TestPresetChatCommands(t *testing.T) {
 	_ = m.SetEnabled("alpha", false)
 	if got := run(".preset load night"); !strings.Contains(got, `Loaded preset "night"`) || !a.Enabled() {
 		t.Fatalf("load: %q enabled=%v", got, a.Enabled())
+	}
+	if got := run(".preset save my base 2"); !strings.Contains(got, `Saved preset "my base 2"`) {
+		t.Fatalf("a name of several words: %q", got)
+	}
+	if got := run(".preset load  my   base 2"); !strings.Contains(got, `Loaded preset "my base 2"`) {
+		t.Fatalf("load a name of several words: %q", got)
+	}
+	if got := run(".preset delete my base 2"); !strings.Contains(got, `Deleted preset "my base 2"`) {
+		t.Fatalf("delete a name of several words: %q", got)
 	}
 	if got := run(".preset delete night"); !strings.Contains(got, `Deleted preset "night"`) {
 		t.Fatalf("delete: %q", got)

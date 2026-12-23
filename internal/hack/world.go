@@ -1,6 +1,7 @@
 package hack
 
 import (
+	"maps"
 	"math"
 	"sort"
 	"strings"
@@ -10,6 +11,8 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+
+	"mcproxy/internal/social"
 )
 
 // EyeHeight is the distance from a player's feet to their eyes. Bedrock PlayerAuthInput.Position
@@ -35,6 +38,7 @@ type Entity struct {
 	Height    float32 // protocol bounding box height when known (0 = use fallback table)
 	Scale     float32 // protocol visual/hitbox scale when known (0 = 1.0)
 	IsPlayer  bool
+	Owner     int64 // unique ID of who threw, cast or tamed it, 0 when unknown
 }
 
 // EffectState tracks an active status effect on the local player.
@@ -42,6 +46,18 @@ type EffectState struct {
 	Amplifier  int32
 	Duration   int32  // duration in ticks from the last MobEffect packet (<0 = infinite)
 	ExpiryTick uint64 // Self.Tick at which the effect expires (0 = no expiry)
+}
+
+// Label is what to call e in messages: its name, else its type in plain words.
+func (e *Entity) Label() string {
+	if e.Name != "" {
+		return e.Name
+	}
+	t := strings.TrimSuffix(strings.TrimPrefix(e.Type, "minecraft:"), "_v2")
+	if t == "evocation_illager" {
+		return "evoker"
+	}
+	return strings.ReplaceAll(t, "_", " ")
 }
 
 // IsHostile reports whether the entity is a hostile mob type.
@@ -130,6 +146,7 @@ const (
 	moveOwnerSurface
 	moveOwnerPacketMove
 	moveOwnerElytra
+	moveOwnerAutoBuilder
 )
 
 // Self is the local player's state, updated from both directions.
@@ -290,15 +307,17 @@ func (s *Self) MoveConflictName(self moveOwner) string {
 	others := s.activeMoves &^ self
 	switch {
 	case others&moveOwnerMiner != 0:
-		return "DiamondMiner"
+		return "Diamond Miner"
 	case others&moveOwnerAutoTunnel != 0:
-		return "AutoTunnel"
+		return "Tunnel"
 	case others&moveOwnerSurface != 0:
 		return "Surface"
 	case others&moveOwnerPacketMove != 0:
-		return "PacketMove"
+		return "Move"
 	case others&moveOwnerElytra != 0:
 		return "Elytra"
+	case others&moveOwnerAutoBuilder != 0:
+		return "AutoBuild"
 	default:
 		return ""
 	}
@@ -371,6 +390,8 @@ type World struct {
 	// BlockStateAt optionally looks up the real block name and state properties (e.g. "growth",
 	// "age") at (x, y, z). When nil, BlockState falls back to BlockAt with nil states.
 	BlockStateAt func(x, y, z int32) (name string, states map[string]any, ok bool)
+	// WaterloggedAt optionally reports whether the block at (x, y, z) stands in a water source of its own.
+	WaterloggedAt func(x, y, z int32) bool
 	// BlockIDAt returns the block's network runtime ID, sent with block clicks.
 	BlockIDAt func(x, y, z int32) (uint32, bool)
 	// BlockIDsSub returns an immutable layer-0 runtime ID snapshot for a loaded sub-chunk.
@@ -553,17 +574,27 @@ func (w *World) EntityByUnique(id int64) (*Entity, bool) {
 func (w *World) Distance(e *Entity) float32 { return w.Self.Pos.Sub(e.Pos).Len() }
 
 // DistanceToBox returns the distance from the player's eyes to the nearest point of the
-// entity's hitbox (approximated as 0.6 wide, 1.8 tall above e.Pos; players' Pos is their eyes).
+// entity's hitbox.
 func (w *World) DistanceToBox(e *Entity) float32 {
-	feet := e.Pos
-	if e.IsPlayer {
+	lo, hi := e.box()
+	eye := w.Self.Pos
+	return eye.Sub(mgl32.Vec3{clamp32(eye.X(), lo.X(), hi.X()), clamp32(eye.Y(), lo.Y(), hi.Y()), clamp32(eye.Z(), lo.Z(), hi.Z())}).Len()
+}
+
+// box returns the corners of e's hitbox: the size the server sent, or a player's 0.6 by 1.8.
+func (e *Entity) box() (lo, hi mgl32.Vec3) {
+	feet, half, height := e.Pos, float32(0.3), float32(1.8)
+	if e.IsPlayer { // a player's position is their eyes
 		feet = feet.Sub(mgl32.Vec3{0, EyeHeight, 0})
 	}
-	eye := w.Self.Pos
-	cx := clamp32(eye.X(), feet.X()-0.3, feet.X()+0.3)
-	cy := clamp32(eye.Y(), feet.Y(), feet.Y()+1.8)
-	cz := clamp32(eye.Z(), feet.Z()-0.3, feet.Z()+0.3)
-	return eye.Sub(mgl32.Vec3{cx, cy, cz}).Len()
+	if e.Width > 0 && e.Height > 0 {
+		scale := e.Scale
+		if scale <= 0 {
+			scale = 1
+		}
+		half, height = e.Width*scale/2, e.Height*scale
+	}
+	return feet.Sub(mgl32.Vec3{half, 0, half}), feet.Add(mgl32.Vec3{half, height, half})
 }
 
 func clamp32(v, lo, hi float32) float32 {
@@ -673,6 +704,9 @@ func applyEntityMeta(e *Entity, m protocol.EntityMetadata) {
 	if v, ok := m[protocol.EntityDataKeyScale].(float32); ok && v > 0 {
 		e.Scale = v
 	}
+	if v, ok := m[protocol.EntityDataKeyOwner].(int64); ok && v != 0 && v != -1 {
+		e.Owner = v
+	}
 }
 
 // ObserveClient updates state from a client->server packet.
@@ -714,7 +748,7 @@ func (w *World) ObserveClient(pk packet.Packet) {
 	case *packet.Text:
 		if p.TextType == packet.TextTypeChat {
 			if p.SourceName != "" && w.Self.Name == "" {
-				w.Self.Name = p.SourceName
+				w.Self.Name = social.StripFormatting(p.SourceName)
 			}
 			if p.XUID != "" && w.Self.XUID == "" {
 				w.Self.XUID = p.XUID
@@ -913,6 +947,19 @@ func (w *World) ObserveServer(pk packet.Packet) {
 			}
 		case protocol.WindowIDArmour:
 			w.Armour = append(w.Armour[:0], p.Content...)
+		}
+	case *packet.PlayerArmourDamage:
+		// The wear of worn pieces comes as a total here, not as InventorySlot (live 2026-12-23).
+		for _, e := range p.List {
+			if e.ArmourSlot >= 0 && int(e.ArmourSlot) < len(w.Armour) && w.Armour[e.ArmourSlot].Stack.Count > 0 {
+				it := &w.Armour[e.ArmourSlot].Stack
+				nbt := maps.Clone(it.NBTData) // the packet that brought the item still holds this map
+				if nbt == nil {
+					nbt = map[string]any{}
+				}
+				nbt["Damage"] = int32(e.Damage)
+				it.NBTData = nbt
+			}
 		}
 	case *packet.InventoryTransaction:
 		// BDS 1.26 reports pickups (and other server-side slot changes) as legacy transaction actions on

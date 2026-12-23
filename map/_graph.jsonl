@@ -6,9 +6,9 @@
 {"node": "effects/CONTEXT.md", "type": "", "title": "Change-Impact Index", "description": "", "tags": ""}
 {"node": "objects/CONTEXT.md", "type": "", "title": "Objects (Noun Clusters)", "description": "", "tags": ""}
 {"node": "objects/modules/_index.md", "type": "", "title": "Modules", "description": "", "tags": ""}
-{"node": "objects/modules/autobuilder.md", "type": "object", "title": "AutoBuilder & mcstructure (`hack.AutoBuilder`, `internal/mcstructure`, `proxy.AutoBuildView`)", "description": "Survival .mcstructure AutoBuilder module, NBT blueprint parser/library, and session-scoped HTTP control surface", "tags": ""}
+{"node": "objects/modules/autobuilder.md", "type": "object", "title": "AutoBuild & mcstructure (`hack.AutoBuilder`, `internal/mcstructure`, `proxy.AutoBuildView`)", "description": "Survival .mcstructure AutoBuild module, NBT blueprint parser/library, and session-scoped HTTP control surface", "tags": ""}
 {"node": "objects/modules/diamond-miner.md", "type": "object", "title": "Diamond Miner (`hack.DiamondMiner`, `internal/miner`)", "description": "Autonomous diamond/ore mining state machine backed by the internal/miner A* pathfinder and chunk grid", "tags": ""}
-{"node": "objects/modules/hack-manager.md", "type": "object", "title": "Hack Manager (`hack.Manager`, `hack.Module`, `hack.Base`)", "description": "Cheat/survival module registry, 20 Hz tick loop, packet dispatch, ClickGUI forms, and hacks.json presets", "tags": ""}
+{"node": "objects/modules/hack-manager.md", "type": "object", "title": "Hack Manager (`hack.Manager`, `hack.Module`, `hack.Base`)", "description": "Cheat/survival module registry, 20 Hz tick loop, packet dispatch, in-game menus, and hacks.json presets", "tags": ""}
 {"node": "objects/modules/hack-world.md", "type": "object", "title": "Hack World (`hack.World`, `hack.Self`, `hack.Entity`)", "description": "Live packet-tracked mirror of player state, entities, inventory, containers, and cooperative slot/break locks", "tags": ""}
 {"node": "objects/modules/input-automation.md", "type": "object", "title": "Input Automation (`internal/keybind`, `internal/macro`)", "description": "Windows PC hotkeys, in-game double-tap-sneak gesture, and deterministic tick-driven macro engine", "tags": ""}
 {"node": "objects/relay/_index.md", "type": "", "title": "Relay", "description": "", "tags": ""}

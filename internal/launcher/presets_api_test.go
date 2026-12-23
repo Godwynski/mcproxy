@@ -61,6 +61,8 @@ func (r *presetFixtureRuntime) ConfiguredTargets() ([]config.TargetConfig, strin
 	return r.targets, r.active
 }
 
+func (r *presetFixtureRuntime) CurrentWorld() (string, string) { return "realm:7", "Realm Home" }
+
 func TestLauncherPresetsAndTargetsAPI(t *testing.T) {
 	const local = "http://127.0.0.1:8787"
 	rt := &presetFixtureRuntime{
@@ -130,10 +132,12 @@ func TestLauncherPresetsAndTargetsAPI(t *testing.T) {
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	var tgtResp struct {
-		Active string                `json:"active"`
-		Items  []config.TargetConfig `json:"items"`
+		Active  string                `json:"active"`
+		Items   []config.TargetConfig `json:"items"`
+		Current struct{ ID, Name string }
 	}
-	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &tgtResp) != nil || tgtResp.Active != "main" || len(tgtResp.Items) != 2 {
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &tgtResp) != nil || tgtResp.Active != "main" || len(tgtResp.Items) != 2 ||
+		tgtResp.Current.ID != "realm:7" || tgtResp.Current.Name != "Realm Home" {
 		t.Fatalf("GET /api/targets: %d %s", w.Code, w.Body.String())
 	}
 
@@ -219,10 +223,20 @@ type configSettingsRuntime struct {
 	autoPresets map[string]string
 }
 
-func (r *configSettingsRuntime) Aliases() map[string]string        { return r.aliases }
-func (r *configSettingsRuntime) SetAliases(m map[string]string)    { r.aliases = m }
-func (r *configSettingsRuntime) AutoPresets() map[string]string    { return r.autoPresets }
-func (r *configSettingsRuntime) SetAutoPresets(m map[string]string) { r.autoPresets = m }
+func (r *configSettingsRuntime) Aliases() map[string]string     { return r.aliases }
+func (r *configSettingsRuntime) AutoPresets() map[string]string { return r.autoPresets }
+func (r *configSettingsRuntime) UpdateConfigSettings(aliases, autoPresets map[string]string) error {
+	if err := config.SaveSettings("", aliases, autoPresets); err != nil {
+		return err
+	}
+	if aliases != nil {
+		r.aliases = aliases
+	}
+	if autoPresets != nil {
+		r.autoPresets = autoPresets
+	}
+	return nil
+}
 
 func TestConfigSettingsAPIValidatesAndUpdates(t *testing.T) {
 	rt := &configSettingsRuntime{
@@ -241,6 +255,11 @@ func TestConfigSettingsAPIValidatesAndUpdates(t *testing.T) {
 	bad := postJSON(h, "/api/config/settings", "http://127.0.0.1:8787", `{"aliases":{"x":"nodot"}}`)
 	if bad.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid alias, got %d %s", bad.Code, bad.Body.String())
+	}
+	// One bad value must not save the good half.
+	half := postJSON(h, "/api/config/settings", "http://127.0.0.1:8787", `{"aliases":{"d":".daylight"},"auto_presets":{"realm 2":"nether"}}`)
+	if half.Code != http.StatusBadRequest || rt.aliases["d"] != "" || !strings.Contains(half.Body.String(), "Not saved") {
+		t.Fatalf("half-valid settings = %d %s aliases=%v", half.Code, half.Body.String(), rt.aliases)
 	}
 	ok := postJSON(h, "/api/config/settings", "http://127.0.0.1:8787", `{"aliases":{".d":".daylight"},"auto_presets":{"realm:2":"nether"}}`)
 	if ok.Code != http.StatusOK || rt.aliases["d"] != ".daylight" || rt.autoPresets["realm:2"] != "nether" {

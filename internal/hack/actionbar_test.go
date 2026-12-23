@@ -1,6 +1,7 @@
 package hack
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
@@ -37,25 +38,45 @@ func TestActionbarPriorityCoordination(t *testing.T) {
 		t.Fatalf("lower-priority HUD should be suppressed, got %d packets", len(ctx.toClient))
 	}
 
-	// Lower-priority clear is also suppressed.
-	if err := w.ClearActionbar(ctx, ActionbarHUD); err != nil {
-		t.Fatalf("ClearActionbar HUD suppressed: %v", err)
-	}
-	if len(ctx.toClient) != 2 {
-		t.Fatalf("lower-priority clear should be suppressed, got %d packets", len(ctx.toClient))
+	// A lower-priority release changes nothing.
+	w.ReleaseActionbar(ActionbarHUD)
+	if !w.ActionbarBusy(ActionbarHUD) {
+		t.Fatal("a less important line released the warning")
 	}
 
-	// Equal-priority clear succeeds and frees the slot.
-	if err := w.ClearActionbar(ctx, ActionbarWarn); err != nil {
-		t.Fatalf("ClearActionbar Warn: %v", err)
-	}
-	if len(ctx.toClient) != 3 {
-		t.Fatalf("expected clear packet, got %d packets", len(ctx.toClient))
-	}
-	if pk, ok := ctx.toClient[2].(*packet.SetTitle); !ok || pk.ActionType != packet.TitleActionClear {
-		t.Fatalf("expected TitleActionClear, got %#v", ctx.toClient[2])
+	// An equal-priority release frees the slot.
+	w.ReleaseActionbar(ActionbarWarn)
+	if len(ctx.toClient) != 2 {
+		t.Fatalf("releasing the line sent something: it would wipe the server's titles, got %d packets", len(ctx.toClient))
 	}
 	if w.ActionbarBusy(ActionbarHUD) {
 		t.Fatal("expected ActionbarBusy(ActionbarHUD) = false after clear")
+	}
+}
+
+func TestLavaWarningIsNotOverwritten(t *testing.T) {
+	ctx := &fakeCtx{}
+	w := testWorld()
+	NewLavaGuard().markLavaDanger(ctx, w, nil, "ABOVE", true)
+	_ = w.ShowActionbar(ctx, ActionbarTask, "Tower 3/90", 30, 5)
+	titles := sentTo[*packet.SetTitle](ctx.toClient)
+	if len(titles) != 1 || !strings.Contains(titles[0].Text, "LAVA ABOVE") {
+		t.Fatalf("the lava warning was overwritten: %+v", titles)
+	}
+	if !w.ActionbarBusy(ActionbarTask) {
+		t.Error("the coordinates line would overwrite the lava warning")
+	}
+}
+
+func TestTaskLineHidesTheCoordinatesLine(t *testing.T) {
+	ctx := &fakeCtx{}
+	w := testWorld()
+	_ = w.ShowActionbar(ctx, ActionbarTask, "Tower 3/90", 30, 5)
+	if !w.ActionbarBusy(ActionbarHUD) {
+		t.Fatal("the coordinates line and the task line would take turns")
+	}
+	w.ReleaseActionbar(ActionbarTask)
+	if w.ActionbarBusy(ActionbarHUD) {
+		t.Error("the coordinates line stays away after the task ended")
 	}
 }

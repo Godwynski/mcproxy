@@ -33,6 +33,9 @@ func (b *AutoBuilder) recordStorageLoan(w *World, pos mcstructure.Pos, slot, cou
 }
 
 func (b *AutoBuilder) updateLoanStack(old, next protocol.ItemInstance) {
+	if b.lent != nil && old.StackNetworkID == b.lent.id && next.StackNetworkID > 0 {
+		b.lent.id = next.StackNetworkID
+	}
 	if b.job == nil || len(b.job.Loans) == 0 || old.StackNetworkID <= 0 || next.StackNetworkID <= 0 ||
 		old.StackNetworkID == next.StackNetworkID || !builderSameStack(old, next) {
 		return
@@ -173,7 +176,7 @@ func (b *AutoBuilder) startSurplusReturn(w *World, p *packet.PlayerAuthInput) bo
 			return true
 		}
 	}
-	if len(targets) > 0 && b.planMovement(w, p.Position, targets, true) {
+	if len(targets) > 0 && b.planMovement(w, p.Position, targets, walkTouch) {
 		return true
 	}
 	b.activity = "Move near designated storage or make space to finish returning surplus"

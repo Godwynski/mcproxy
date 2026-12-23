@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"strings"
 
-	"mcproxy/internal/miner"
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+	"mcproxy/internal/miner"
 )
 
 // boreLeg describes a single directional segment of a multi-leg target route.
@@ -246,7 +246,7 @@ func (e *boreEngine) tryMendPickaxe(
 				}
 			}
 			e.lastProgressTick = e.tickCount
-			e.statusNote = fmt.Sprintf("mending pick on %s at (%d,%d,%d)", strings.TrimPrefix(name, "minecraft:"), pos.X, pos.Y, pos.Z)
+			e.statusNote = fmt.Sprintf("mending pick on %s at %d %d %d", plainName(name), pos.X, pos.Y, pos.Z)
 			if cfg.WalkMode == "auto" {
 				e.goal = boreMoveGoal{
 					Active:  false,

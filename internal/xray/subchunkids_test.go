@@ -289,6 +289,7 @@ func TestSubChunkIDsDoesNotRevealOldInlineDataAfterRequestEviction(t *testing.T)
 func TestSubChunkIDsNeverExposeDiscardedEditsAsRawTerrain(t *testing.T) {
 	const dim = packet.DimensionOverworld
 	c := NewChunkCache(8)
+	c.maxEdits = 50_000
 	raw := join([]byte{9, 1, 0}, buildPalettedLayer(0, []uint32{stone}, nil))
 	pk := &packet.UpdateSubChunkBlocks{}
 	for sx := int32(0); sx < 13; sx++ {
@@ -315,6 +316,12 @@ func TestSubChunkIDsNeverExposeDiscardedEditsAsRawTerrain(t *testing.T) {
 		}
 		if id, ok := c.BlockAt(sx<<4, 0, 0); ok && id != diamond {
 			t.Fatalf("per-cell fallback reported stale terrain after edit eviction at %d", sx)
+		}
+	}
+	// What is given up is far from the blocks that change now: a build goes on with the ground it stands on.
+	for sx, want := range map[int32]bool{0: false, 11: true, 12: true} {
+		if _, ok := c.BlockAt(sx<<4, 0, 0); ok != want {
+			t.Errorf("sub-chunk %d known: %v, want %v", sx, ok, want)
 		}
 	}
 }

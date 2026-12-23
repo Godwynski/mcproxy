@@ -103,7 +103,7 @@ function createEndCityLayer({ document, storage, load, redraw, focus, opened, cl
 
     let settings;
     try {
-      settings = parseChunkbaseLink(storage().getItem("chunkbase-link:" + meta.target_id));
+      settings = worldSeedMap(storage(), meta);
     } catch {
       reset();
       status.textContent = "Browser storage is unavailable.";
@@ -112,7 +112,7 @@ function createEndCityLayer({ document, storage, load, redraw, focus, opened, cl
     }
     if (!settings || !settings.platform.startsWith("bedrock_26_")) {
       reset();
-      status.textContent = "Set a Chunkbase link for a Bedrock 26.x world to see predictions.";
+      status.textContent = "The seed of this world is not known. Set a Chunkbase link for Bedrock 26.x with the gear above.";
       render();
       return;
     }

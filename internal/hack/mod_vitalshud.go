@@ -46,13 +46,16 @@ func (m *VitalsHUD) OnEnable(Ctx, *World) error {
 	return nil
 }
 
-func (m *VitalsHUD) OnDisable(ctx Ctx, w *World) error {
-	wasActive := m.active
-	m.reset()
-	if wasActive {
-		return w.ClearActionbar(ctx, ActionbarWarn)
-	}
+func (m *VitalsHUD) OnDisable(_ Ctx, w *World) error {
+	m.release(w)
 	return nil
+}
+
+func (m *VitalsHUD) release(w *World) {
+	if m.active {
+		w.ReleaseActionbar(ActionbarWarn)
+	}
+	m.reset()
 }
 
 func (m *VitalsHUD) reset() {
@@ -99,19 +102,13 @@ func (m *VitalsHUD) OnTick(ctx Ctx, w *World) error {
 	}
 
 	if w.Self.Dead {
-		if m.active {
-			m.reset()
-			return w.ClearActionbar(ctx, ActionbarWarn)
-		}
+		m.release(w)
 		return nil
 	}
 
 	text := m.buildWarning(w)
 	if text == "" {
-		if m.active {
-			m.reset()
-			return w.ClearActionbar(ctx, ActionbarWarn)
-		}
+		m.release(w)
 		return nil
 	}
 

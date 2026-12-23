@@ -67,7 +67,7 @@ func (m *Manager) liveStateLocked() LiveState {
 			if dm.Enabled() {
 				s.Miner = dm.statusLine(w)
 				if dm.pup != nil && dm.pup.engaged {
-					s.Moving = "miner " + dm.pup.liveStatus()
+					s.Moving = "Diamond Miner: " + dm.pup.liveStatus()
 				}
 			}
 		}
@@ -85,7 +85,7 @@ func (m *Manager) liveStateLocked() LiveState {
 				s.Tunnel = at.statusLine(w)
 			}
 			if s.Moving == "" && at.pup != nil && at.pup.engaged {
-				s.Moving = "autotunnel " + at.pup.liveStatus()
+				s.Moving = "Tunnel: " + at.pup.liveStatus()
 			}
 		}
 	}
@@ -104,11 +104,10 @@ func (m *Manager) liveStateLocked() LiveState {
 // runningJobsLocked reports which long-running tasks are active right now.
 func (m *Manager) runningJobsLocked(s LiveState) []string {
 	var jobs []string
-	if dm, ok := m.byID["diamondminer"].(*DiamondMiner); ok && dm.Enabled() && dm.state != minerStateHalted {
-		jobs = append(jobs, "miner")
-	}
-	if s.AreaActive {
+	if s.AreaActive { // DiamondMiner does the digging, but it is one job
 		jobs = append(jobs, "area")
+	} else if dm, ok := m.byID["diamondminer"].(*DiamondMiner); ok && dm.Enabled() && dm.state != minerStateHalted {
+		jobs = append(jobs, "miner")
 	}
 	if s.PlacerActive {
 		jobs = append(jobs, "place")

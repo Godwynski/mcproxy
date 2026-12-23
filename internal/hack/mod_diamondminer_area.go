@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"mcproxy/internal/miner"
 
@@ -26,14 +27,19 @@ import (
 //   - nearest   (nearest first): always targets the closest remaining block inside the box.
 //   - bottom    (bottom to top): clears the lowest two layers first to carve a flat floor, then reaches up.
 //   - perimeter (outside in):    clears outer rings around the box border first, stepping inward.
+//
+// side, bottom and perimeter finish the box in steps of minerAreaStepHeight layers from the top: a slice,
+// floor or ring dug all the way down in a taller box leaves blocks floating out of reach.
 
 const (
-	minerAreaMaxVolume     = 100_000
-	minerAreaRescanTicks   = 600  // 30 s: catch gravel that fell in and chunks that loaded since
-	minerAreaReachTries    = 6    // failed reach-break attempts per cell before leaving it to the planner
-	minerAreaFarDist       = 1 << 16
-	minerAreaStartReach    = 4.25 // start reach breaks with 0.25-block margin inside maxBlockReach (4.5)
-	minerAreaConfirmTicks  = 6    // ticks to wait for UpdateBlock before re-queuing an unconfirmed break
+	minerAreaMaxVolume    = 100_000
+	minerAreaRescanTicks  = 600 // 30 s: catch gravel that fell in and chunks that loaded since
+	minerAreaReachTries   = 6   // failed reach-break attempts per cell before leaving it to the planner
+	minerAreaFarDist      = 1 << 16
+	minerAreaStartReach   = 4.25 // start reach breaks with 0.25-block margin inside maxBlockReach (4.5)
+	minerAreaStepHeight   = 4    // layers reachable from the floor below them
+	minerAreaLoadWait     = 200  // ticks to wait for the box's chunks before calling it done
+	minerAreaConfirmTicks = 6    // ticks to wait for UpdateBlock before re-queuing an unconfirmed break
 
 	areaModeTop       = "top"
 	areaModeSide      = "side"
@@ -92,9 +98,11 @@ type minerArea struct {
 	tries          map[miner.Pos]int
 	pending        map[miner.Pos]uint64 // pos -> tick PredictDestroyBlock was sent, awaiting server confirm
 	retryPass      int
+	startTick      uint64
 	lastScan       uint64
 	left, unloaded int
 	fill           areaFillState
+	climb          areaClimb
 }
 
 func (a *minerArea) contains(p miner.Pos) bool {
@@ -173,9 +181,23 @@ func (m *DiamondMiner) currentAreaMode() string {
 func minerAreaBreakable(name string) bool {
 	switch miner.Classify(name) {
 	case miner.Solid, miner.Ore, miner.Falling:
-		return true
+		return blockBreakable(name)
 	}
 	return false
+}
+
+// areaKept counts the blocks Area Mine spares on purpose: storage, furniture and what a base is made of.
+func areaKept(w *World, a *minerArea) (n int) {
+	for x := a.min.X; x <= a.max.X; x++ {
+		for y := a.min.Y; y <= a.max.Y; y++ {
+			for z := a.min.Z; z <= a.max.Z; z++ {
+				if name, ok := w.Block(x, y, z); ok && miner.Classify(name) == miner.Unbreakable && blockBreakable(name) {
+					n++
+				}
+			}
+		}
+	}
+	return n
 }
 
 // areaCount counts the box's breakable and unloaded cells in the current world.
@@ -200,7 +222,15 @@ func areaCount(w *World, a *minerArea, each func(miner.Pos)) (blocks, unloaded i
 	return blocks, unloaded
 }
 
-const minerAreaUsage = "Usage: .miner area select | pos1 [x y z] | pos2 [x y z] | chunk [depth | y1 y2] | down [n] | mode <top|side|nearest|bottom|perimeter> | unsafe [on|off] | start [mode] | stop | clear"
+const (
+	minerUsage = "Miner commands, each after .miner:\n" +
+		"Diamonds: start [force], stop, status, y <level>, sethome, home\n" +
+		"A box you choose: area (say .miner area help)"
+	minerAreaUsage = "Area Mine commands, each after .miner area:\n" +
+		"Choose: pos1 [x y z], pos2 [x y z], select (tap two corners), chunk [depth or y1 y2], down [blocks], clear\n" +
+		"Run: start [mode], stop, status\n" +
+		"How: mode <top|side|nearest|bottom|perimeter>, unsafe [on|off]"
+)
 
 func (m *DiamondMiner) areaCommand(ctx Ctx, w *World, args []string) error {
 	a := &m.area
@@ -208,6 +238,8 @@ func (m *DiamondMiner) areaCommand(ctx Ctx, w *World, args []string) error {
 		return ctx.Say(m.areaStatus(w) + "\n" + minerAreaUsage)
 	}
 	switch strings.ToLower(args[0]) {
+	case "status":
+		return ctx.Say(m.areaStatus(w))
 	case "select":
 		a.selecting = 2
 		return ctx.Say("Area: tap (don't hold) the first corner block.")
@@ -329,6 +361,9 @@ func (m *DiamondMiner) areaCommand(ctx Ctx, w *World, args []string) error {
 		if w != nil && w.Self.Dimension != a.dim {
 			return ctx.Say("Area: you are in a different dimension from the selected area.")
 		}
+		if why := m.cannotStart(w, true); why != "" {
+			return ctx.Say("Area: not started, " + why + ".")
+		}
 		if m.probe != nil {
 			m.abortProbe(ctx, w, "replaced by area")
 		}
@@ -343,6 +378,8 @@ func (m *DiamondMiner) areaCommand(ctx Ctx, w *World, args []string) error {
 		a.tries = map[miner.Pos]int{}
 		a.pending = map[miner.Pos]uint64{}
 		a.retryPass = 0
+		a.startTick = m.tickCount
+		a.climb = areaClimb{}
 		a.fill.reset()
 		m.saveAreaState()
 		if w != nil {
@@ -351,7 +388,7 @@ func (m *DiamondMiner) areaCommand(ctx Ctx, w *World, args []string) error {
 			a.sweepAxis, a.sweepDir = 0, 1
 		}
 		mode := m.currentAreaMode()
-		return ctx.Say(fmt.Sprintf("DiamondMiner: mining area %s (%s).", a.size(), areaModeLabel(mode)))
+		return ctx.Say(fmt.Sprintf("Diamond Miner: mining area %s (%s).", a.size(), areaModeLabel(mode)))
 	case "stop":
 		if a.active && m.Enabled() {
 			a.active = false
@@ -388,11 +425,11 @@ func (m *DiamondMiner) areaStatus(w *World) string {
 	mode := areaModeLabel(m.currentAreaMode())
 	line := fmt.Sprintf("Area %s from %d %d %d to %d %d %d (%s)", a.size(), a.min.X, a.min.Y, a.min.Z, a.max.X, a.max.Y, a.max.Z, mode)
 	if a.active && m.Enabled() && m.state != minerStateHalted {
-		return line + fmt.Sprintf(": mining, %d blocks left, %d mined", a.left, m.blocksBroken)
+		return line + fmt.Sprintf(": mining, %s left, %d mined", Count(a.left, "block"), m.blocksBroken)
 	}
 	if w != nil && w.Self.Dimension == a.dim && a.volume() <= minerAreaMaxVolume {
 		blocks, unloaded := areaCount(w, a, nil)
-		line += fmt.Sprintf(": %d blocks to mine", blocks)
+		line += ": " + Count(blocks, "block") + " to mine"
 		if unloaded > 0 {
 			line += fmt.Sprintf(" (+%d cells not loaded)", unloaded)
 		}
@@ -405,7 +442,11 @@ func (m *DiamondMiner) areaLiveSummary(w *World) (string, bool) {
 	a := &m.area
 	mode := areaModeLabel(m.currentAreaMode())
 	if a.active && m.Enabled() && m.state != minerStateHalted && a.set {
-		return fmt.Sprintf("Mining %s · %s · %d left (%d mined)", a.size(), mode, a.left, m.blocksBroken), true
+		line := fmt.Sprintf("Mining %s · %s · %d left (%d mined)", a.size(), mode, a.left, m.blocksBroken)
+		if spent := time.Since(m.startTime); m.blocksBroken >= 30 && a.left > 0 {
+			line += " · about " + roughTime(spent*time.Duration(a.left)/time.Duration(m.blocksBroken)) + " to go"
+		}
+		return line, true
 	}
 	switch {
 	case a.selecting == 2:
@@ -510,67 +551,62 @@ func (m *DiamondMiner) areaCandidates(w *World, feet miner.Pos) []miner.Pos {
 	mode := m.currentAreaMode()
 	a := &m.area
 	for {
+		top, ok := m.ores.MaxY(m.areaTargetFailed)
+		if !ok {
+			return nil
+		}
+		step := (a.max.Y - top) / minerAreaStepHeight
+		later := func(p miner.Pos) bool {
+			return (a.max.Y-p.Y)/minerAreaStepHeight > step || m.areaTargetFailed(p)
+		}
 		var skip func(miner.Pos) bool
 		switch mode {
 		case areaModeNearest:
 			skip = m.areaTargetFailed
 		case areaModeBottom:
-			bot, ok := m.ores.MinY(m.areaTargetFailed)
-			if !ok {
-				return nil
-			}
+			bot, _ := m.ores.MinY(later)
 			skip = func(p miner.Pos) bool {
-				return p.Y > bot+1 || m.areaTargetFailed(p)
+				return p.Y > bot+1 || later(p)
 			}
 		case areaModeSide:
 			var curSlice int32
 			foundSlice := false
-			m.ores.ForEach(m.areaTargetFailed, func(p miner.Pos) {
+			m.ores.ForEach(later, func(p miner.Pos) {
 				s := a.sliceIndex(p)
 				if !foundSlice || s < curSlice {
 					curSlice, foundSlice = s, true
 				}
 			})
-			if !foundSlice {
-				return nil
-			}
 			var sliceTop int32
 			foundTop := false
-			m.ores.ForEach(m.areaTargetFailed, func(p miner.Pos) {
+			m.ores.ForEach(later, func(p miner.Pos) {
 				if a.sliceIndex(p) <= curSlice+1 && (!foundTop || p.Y > sliceTop) {
 					sliceTop, foundTop = p.Y, true
 				}
 			})
 			skip = func(p miner.Pos) bool {
-				return a.sliceIndex(p) > curSlice+1 || p.Y < sliceTop-1 || m.areaTargetFailed(p)
+				return a.sliceIndex(p) > curSlice+1 || p.Y < sliceTop-1 || later(p)
 			}
 		case areaModePerimeter:
 			var curRing int32
 			foundRing := false
-			m.ores.ForEach(m.areaTargetFailed, func(p miner.Pos) {
+			m.ores.ForEach(later, func(p miner.Pos) {
 				r := a.ringDepth(p)
 				if !foundRing || r < curRing {
 					curRing, foundRing = r, true
 				}
 			})
-			if !foundRing {
-				return nil
-			}
 			var ringTop int32
 			foundTop := false
-			m.ores.ForEach(m.areaTargetFailed, func(p miner.Pos) {
+			m.ores.ForEach(later, func(p miner.Pos) {
 				if a.ringDepth(p) <= curRing+1 && (!foundTop || p.Y > ringTop) {
 					ringTop, foundTop = p.Y, true
 				}
 			})
 			skip = func(p miner.Pos) bool {
-				return a.ringDepth(p) > curRing+1 || p.Y < ringTop-1 || m.areaTargetFailed(p)
+				return a.ringDepth(p) > curRing+1 || p.Y < ringTop-1 || later(p)
 			}
 		default: // areaModeTop
-			top, ok := m.ores.MaxY(m.areaTargetFailed)
-			if !ok {
-				return nil
-			}
 			skip = func(p miner.Pos) bool {
 				return p.Y < top-1 || m.areaTargetFailed(p)
 			}
@@ -771,6 +807,9 @@ func (m *DiamondMiner) areaPlan(ctx Ctx, w *World) bool {
 		m.halt(ctx, w, "left the area's dimension")
 		return true
 	}
+	if m.area.climb.on {
+		return true
+	}
 	if m.enqueueAreaReach(w, feet, w.Self.Pos); len(m.shellQueue) > 0 {
 		m.state = minerStateMining
 		return true
@@ -795,6 +834,10 @@ func (m *DiamondMiner) areaPlan(ctx Ctx, w *World) bool {
 	if len(m.area.pending) > 0 {
 		return true // wait for in-flight area breaks to confirm before declaring done
 	}
+	if m.area.unloaded > 0 && m.tickCount-m.area.startTick < minerAreaLoadWait {
+		m.hasScanned = m.tickCount-m.area.lastScan < 20 // just joined or teleported: look again every second
+		return true
+	}
 	if m.tickCount-m.area.lastScan > minerScanIntervalTicks/2 {
 		m.hasScanned = false // confirm with a fresh scan before calling the area done
 		return true
@@ -808,7 +851,21 @@ func (m *DiamondMiner) areaPlan(ctx Ctx, w *World) bool {
 		m.hasScanned = false
 		return true
 	}
-	return false
+	return m.areaStartClimb(ctx, w, feet)
+}
+
+// areaNearestLeft names the closest block the run could not take, so the player can go and look.
+func (m *DiamondMiner) areaNearestLeft(w *World) string {
+	near := m.ores.Nearest(selfFeetPos(w), 1, minerAreaFarDist, nil)
+	if len(near) == 0 {
+		return ""
+	}
+	p, prefix := near[0], ""
+	if m.ores.Len() > 1 {
+		prefix = "nearest: "
+	}
+	name, _ := w.Block(p.X, p.Y, p.Z)
+	return fmt.Sprintf(" (%s%s at %d %d %d)", prefix, plainName(name), p.X, p.Y, p.Z)
 }
 
 func (m *DiamondMiner) finishArea(ctx Ctx, w *World) {
@@ -817,10 +874,14 @@ func (m *DiamondMiner) finishArea(ctx Ctx, w *World) {
 	a.left = left
 	switch {
 	case left == 0 && a.unloaded == 0:
-		m.halt(ctx, w, fmt.Sprintf("area cleared (%d blocks mined)", m.blocksBroken))
+		done := fmt.Sprintf("area cleared (%s mined)", Count(m.blocksBroken, "block"))
+		if kept := areaKept(w, a); kept > 0 {
+			done += fmt.Sprintf("; left standing: %d chests, beds, doors, glass and the like", kept)
+		}
+		m.halt(ctx, w, done)
 	case left == 0:
 		m.halt(ctx, w, fmt.Sprintf("area done as far as loaded: %d cells were not loaded; walk closer and run .miner area start again", a.unloaded))
 	default:
-		m.halt(ctx, w, fmt.Sprintf("area done: %d blocks left that are unsafe or unreachable (next to lava/water, under gravel, or out of reach)", left))
+		m.halt(ctx, w, fmt.Sprintf("area done: %s left%s: next to lava or water, under gravel, or out of reach", Count(left, "block"), m.areaNearestLeft(w)))
 	}
 }

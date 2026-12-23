@@ -218,3 +218,22 @@ func TestChatLogRingBufferBoundsAndDisabledPath(t *testing.T) {
 		t.Fatalf("disabled chatlog buffered %d entries", len(entries))
 	}
 }
+
+func TestChatNamesLoseTheirFormatting(t *testing.T) {
+	resetFriendsForTest(t)
+	AddFriend("Alex")
+	m, w := NewChatLog(), testWorld()
+	m.setEnabled(true)
+	defer m.OnDisable(&fakeCtx{}, w)
+	if _, drop := m.OnServerPacket(&fakeCtx{}, w, &packet.Text{TextType: packet.TextTypeChat, SourceName: "Alex§r", Message: "hi"}); drop {
+		t.Fatal("normal chat was dropped")
+	}
+	got, _ := m.Recent(0)
+	if len(got) != 1 || got[0].Sender != "Alex" || !got[0].Friend {
+		t.Fatalf("chat entry %+v, want Alex as a friend", got)
+	}
+	w.ObserveClient(&packet.Text{TextType: packet.TextTypeChat, SourceName: "Me§r", Message: "yo"})
+	if w.Self.Name != "Me" {
+		t.Fatalf("own name %q, want Me", w.Self.Name)
+	}
+}

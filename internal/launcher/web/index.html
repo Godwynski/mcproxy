@@ -117,19 +117,16 @@
           </section>
 
           <section class="sight" aria-labelledby="sight-h">
-            <div class="block-h"><h3 id="sight-h">X-ray</h3>
-              <button id="xray-settings-btn" class="btn sm" type="button" title="Open X-ray ore toggles and settings in Modules">Ore settings</button></div>
+            <div class="block-h"><h3 id="sight-h">X-ray</h3></div>
             <div class="line">
-              <div class="seg" role="group" aria-label="X-ray mode">
+              <div class="seg" role="group" aria-label="What X-ray shows">
                 <button type="button" data-cmd=".xray off" data-xray="off">Off</button>
-                <button type="button" data-cmd=".xray outline" data-xray="ores">Ores</button>
-                <button type="button" data-cmd=".xray storage" data-xray="storage">Storage</button>
+                <button type="button" data-cmd=".xray all" data-xray="all">All ores</button>
+                <button type="button" data-cmd=".xray overworld" data-xray="overworld" title="Overworld ores">Overworld</button>
+                <button type="button" data-cmd=".xray nether" data-xray="nether" title="Nether ores">Nether</button>
+                <button type="button" data-cmd=".xray storage" data-xray="storage" title="Chests, barrels, shulker boxes and spawners only">Storage</button>
+                <button type="button" id="xray-custom" data-xray="custom" title="Pick the ores one by one in Modules">Pick ores…</button>
               </div>
-              <select id="xray-preset" class="sel" aria-label="X-ray ore preset">
-                <option value="all">All ores</option>
-                <option value="overworld">Overworld ores</option>
-                <option value="nether">Nether ores</option>
-              </select>
               <form id="xray-search-form" class="inline-form">
                 <input id="xray-search" class="txt" type="text" spellcheck="false" placeholder="Find a block, like ancient_debris" aria-label="Find one block by name">
                 <button id="xray-search-clear" class="ib ic-x" type="button" title="Clear block search" aria-label="Clear block search" hidden></button>
@@ -166,11 +163,11 @@
 
             <section class="feed-box" aria-labelledby="feed-h">
               <div class="block-h"><h3 id="feed-h">Activity</h3>
-                <button id="feed-chat" class="btn sm" type="button" aria-pressed="true" title="Show Realm chat in Activity">Chat</button>
+                <button id="feed-chat" class="btn sm" type="button" aria-pressed="true" title="Show the game chat in Activity">Chat</button>
                 <button id="feed-clear" class="btn sm" type="button">Clear</button></div>
               <ol id="feed" class="feed" aria-live="polite"></ol>
               <form id="home-chat-form" class="inline-form">
-                <input id="home-chat-input" class="txt sm" maxlength="256" placeholder="Reply to Realm chat" aria-label="Reply to Realm chat">
+                <input id="home-chat-input" class="txt sm" maxlength="256" placeholder="Say something in the game chat" aria-label="Reply to the game chat">
                 <button id="home-chat-send" class="btn sm primary" type="submit">Send</button>
               </form>
             </section>
@@ -230,17 +227,17 @@
           <p id="jobs-note" class="note" hidden></p>
           <section id="job-miner" class="job-panel" data-job="miner" aria-labelledby="job-miner-h" hidden>
             <header class="job-head"><h2 id="job-miner-h">Diamond Miner</h2><span id="miner-line" class="task-state" role="status"></span></header>
-            <div class="job-go">
+            <div class="job-sec"><span class="lbl"><b>1</b> Options</span>
+              <label class="fl">Move with <select id="miner-move" class="sel sm">
+                <option value="packet">Packets</option><option value="keys">MuMu keys</option><option value="touch">MuMu touch</option>
+              </select></label>
+              <label class="fl" title="Ignore lava, water, gravel, and unknown chunk-edge blocks while diamond mining"><input id="miner-unsafe" type="checkbox"> Ignore hazards</label>
+            </div>
+            <div class="job-sec job-go"><span class="lbl"><b>2</b> Start</span>
               <button class="btn primary big when-idle" type="button" data-cmd=".miner start">Start mining</button>
               <button class="btn danger big when-running" type="button" data-cmd=".miner stop">Stop mining</button>
               <button class="btn" type="button" data-cmd=".miner home">Walk home</button>
               <button class="btn" type="button" data-cmd=".miner sethome">Set home here</button>
-            </div>
-            <div class="job-sec"><span class="lbl">Options</span>
-              <label class="fl">Move with <select id="miner-move" class="sel sm">
-                <option value="packet">Packets</option><option value="keys">Keys</option><option value="touch">Touch</option>
-              </select></label>
-              <label class="fl" title="Ignore lava, water, gravel, and unknown chunk-edge blocks while diamond mining"><input id="miner-unsafe" type="checkbox"> Ignore hazards</label>
             </div>
             <details class="fold job-adv"><summary>All settings</summary>
               <div class="job-settings" data-settings-for="diamondminer"><p class="muted small">Start proxy.exe to load these settings.</p></div>
@@ -261,7 +258,7 @@
               <label class="fl">Order <select id="area-mode" class="sel sm">
                 <option value="top">Top to bottom</option><option value="side">Side to side</option><option value="nearest">Nearest first</option><option value="bottom">Bottom to top</option><option value="perimeter">Outside in</option>
               </select></label>
-              <label class="fl" title="Build a solid floor under the selected area and bridge over cave holes"><input id="area-fill-floor" type="checkbox" checked> Fill floor</label>
+              <label class="fl" title="Lay your stone or dirt over holes, and climb on it to reach what hangs too high"><input id="area-fill-floor" type="checkbox" checked> Fill floor</label>
               <label class="fl" title="Plug lava and water inside or spilling into the selected area"><input id="area-plug-fluids" type="checkbox" checked> Plug lava &amp; water</label>
               <label class="fl" title="Keep your camera free to look around while digging"><input id="area-free-look" type="checkbox" checked> Free look</label>
               <label class="fl" title="Ignore lava, water, gravel, and unknown chunk-edge blocks"><input id="area-unsafe" type="checkbox"> Ignore hazards</label>
@@ -309,53 +306,53 @@
           </section>
           <section id="job-tunnel" class="job-panel" data-job="tunnel" aria-labelledby="job-tunnel-h" hidden>
             <header class="job-head"><h2 id="job-tunnel-h">Tunnel</h2><span id="tunnel-line" class="task-state" role="status"></span></header>
-            <div class="job-sec"><span class="lbl">Mode</span>
+            <div class="job-sec"><span class="lbl"><b>1</b> Mode</span>
               <div class="seg" role="group" aria-label="Tunnel mode">
                 <button type="button" data-tunnel-mode="debris" aria-pressed="true">Ancient Debris</button>
                 <button type="button" data-tunnel-mode="regular" aria-pressed="false">1×2 Tunnel</button>
                 <button type="button" data-tunnel-mode="3x3" aria-pressed="false">3×3 Enclosed</button>
               </div>
             </div>
-            <div class="job-go">
-              <button id="tunnel-debris-start" class="btn primary big when-idle" type="button" data-tmode="debris" title="Nether only. Goes to the nearest safe Ancient Debris in any direction through covered tunnels.">Mine Ancient Debris</button>
-              <button id="tunnel-start" class="btn primary big when-idle" type="button" data-tmode="regular" hidden title="Dig a straight covered 1×2 tunnel in the chosen direction">Dig 1×2 tunnel</button>
-              <button id="tunnel3x3-start" class="btn primary big when-idle" type="button" data-tmode="3x3" hidden title="Dig and enclose a 3×3 Nether tunnel (clears lava and builds surroundings in open space)">Dig 3×3 tunnel</button>
-              <button class="btn big when-idle" type="button" data-cmd=".autotunnel home" title="Walk back to the start of the saved tunnel, digging out only blocks that fell into the way">Walk home</button>
-              <button class="btn danger big when-running" type="button" data-cmd=".autotunnel stop">Stop digging</button>
-            </div>
-            <form id="t3-to-form" class="job-sec" data-tmode="3x3" hidden autocomplete="off"><span class="lbl">Target Coords</span>
-              <label class="fl">X <input id="t3-x" class="num sm" type="number" placeholder="0" required></label>
-              <label class="fl">Y <input id="t3-y" class="num sm" type="number" min="-64" max="320" placeholder="flat" title="Optional target Y for automatic 3×3 stairs; leave blank to stay flat"></label>
-              <label class="fl">Z <input id="t3-z" class="num sm" type="number" placeholder="0" required></label>
-              <button class="btn primary" type="submit">Tunnel to</button>
-              <button id="t3-here" class="btn sm" type="button">Here</button>
-              <button class="btn sm" type="button" data-pick-map="tunnel3x3" title="Open the Map, click a spot, then Use it as the 3×3 Tunnel target">Pick on map</button>
-            </form>
-            <div class="job-sec"><span class="lbl">Direction</span>
-              <label class="fl">Blocks <input id="tunnel-len" class="num sm" type="number" min="1" max="10000" placeholder="any" title="Tunnel length, or how far ahead Ancient Debris may be. Leave empty for no limit."></label>
+            <div class="job-sec"><span class="lbl"><b>2</b> Options</span>
               <label class="fl" data-tmode="regular" hidden title="Straight 1×2 tunnel heading">Heading <select id="tunnel-dir" class="sel sm">
                 <option value="facing">Facing</option><option value="north">North</option><option value="south">South</option><option value="east">East</option><option value="west">West</option>
               </select></label>
               <label class="fl" data-tmode="3x3" hidden title="Cardinal, diagonal, or follow-walk 3×3 tunnel heading">Heading <select id="t3-dir" class="sel sm">
                 <option value="facing">Facing</option><option value="facing8">Facing (8-way)</option><option value="north">North</option><option value="south">South</option><option value="east">East</option><option value="west">West</option><option value="ne">Northeast</option><option value="nw">Northwest</option><option value="se">Southeast</option><option value="sw">Southwest</option><option value="follow">Follow walk (manual)</option>
               </select></label>
+              <label class="fl">Blocks ahead <input id="tunnel-len" class="num sm" type="number" min="1" max="10000" placeholder="any" title="Tunnel length, or how far ahead Ancient Debris may be. Leave empty for no limit."></label>
               <label class="fl" data-tmode="3x3" hidden title="Auto walk steers for you; Walk myself lets you steer and keeps the 3×3 envelope around you">Walk <select id="t3-walk" class="sel sm"><option value="auto">Auto walk</option><option value="manual">Walk myself</option></select></label>
               <label class="fl" data-tmode="3x3" hidden title="Movement speed when auto-walking a 3×3 tunnel">Pace <select id="t3-pace" class="sel sm"><option value="walk">Walk</option><option value="sprint">Sprint</option><option value="sprint_jump">Sprint + Jump</option></select></label>
               <label class="fl" data-tmode="3x3" hidden title="Flat corridor or 3×3 staircase up/down">Slope <select id="t3-slope" class="sel sm"><option value="flat">Flat</option><option value="up">Stairs up</option><option value="down">Stairs down</option></select></label>
             </div>
-            <div class="job-sec" data-tmode="3x3" hidden><span class="lbl">Build &amp; Repair</span>
+            <div class="job-sec" data-tmode="3x3" hidden><span class="lbl sub">Build</span>
               <label class="fl" title="Dig the 3×3 interior ahead"><input id="t3-dig" type="checkbox" checked> Dig</label>
               <label class="fl" title="Build the 3×3 floor in open space"><input id="t3-floor" type="checkbox" checked> Floor</label>
               <label class="fl" title="Build the 3×3 walls in open space"><input id="t3-walls" type="checkbox" checked> Walls</label>
               <label class="fl" title="Build the 3×3 ceiling in open space"><input id="t3-ceiling" type="checkbox" checked> Ceiling</label>
               <label class="fl" title="Clear lava inside or bordering the 3×3 tunnel"><input id="t3-lava" type="checkbox" checked> Clear lava</label>
-              <label class="fl" title="Mine adjacent quartz/gold ore in side walls when holding a damaged Mending pickaxe"><input id="t3-mend" type="checkbox" checked> Auto-mend Pick</label>
+              <label class="fl" title="Mine adjacent quartz/gold ore in side walls when holding a damaged Mending pickaxe"><input id="t3-mend" type="checkbox" checked> Mend the pickaxe</label>
             </div>
-            <div class="job-sec"><span class="lbl">Safety</span>
+            <div class="job-sec"><span class="lbl sub">Safety</span>
               <label class="fl" title="Stop and quit when edible food drops to this count (0 disables)">Keep food <input id="tunnel-food" class="num sm" type="number" min="0" max="64" value="2"></label>
               <label class="fl" title="Leave the game whenever the tunnel stops: pickaxe worn down, food reserve, lava, mobs. For unattended runs."><input id="tunnel-quit" type="checkbox"> Leave the game when it stops</label>
               <button class="btn sm" type="button" data-cmd=".autotunnel drop junk" title="Throw Nether junk out right now. One netherrack stack is kept for blocking lava.">Drop junk now</button>
             </div>
+            <div class="job-sec job-go"><span class="lbl"><b>3</b> Start</span>
+              <button id="tunnel-debris-start" class="btn primary big when-idle" type="button" data-tmode="debris" title="Nether only. Goes to the nearest safe Ancient Debris in any direction through covered tunnels.">Mine Ancient Debris</button>
+              <button id="tunnel-start" class="btn primary big when-idle" type="button" data-tmode="regular" hidden title="Dig a straight covered 1×2 tunnel in the chosen direction">Dig 1×2 tunnel</button>
+              <button id="tunnel3x3-start" class="btn primary big when-idle" type="button" data-tmode="3x3" hidden title="Dig and enclose a 3×3 Nether tunnel (clears lava and builds surroundings in open space)">Dig 3×3 tunnel</button>
+              <button class="btn big when-idle" type="button" data-cmd=".autotunnel home" title="Walk back to the start of the saved tunnel, digging out only blocks that fell into the way">Walk home</button>
+              <button class="btn danger big when-running" type="button" data-cmd=".autotunnel stop">Stop digging</button>
+            </div>
+            <form id="t3-to-form" class="job-sec" data-tmode="3x3" hidden autocomplete="off"><span class="lbl sub">Or to a spot</span>
+              <label class="fl">X <input id="t3-x" class="num sm" type="number" placeholder="0" required></label>
+              <label class="fl">Y <input id="t3-y" class="num sm" type="number" min="-64" max="320" placeholder="flat" title="Optional target Y for automatic 3×3 stairs; leave blank to stay flat"></label>
+              <label class="fl">Z <input id="t3-z" class="num sm" type="number" placeholder="0" required></label>
+              <button id="t3-here" class="btn sm" type="button">Here</button>
+              <button class="btn sm" type="button" data-pick-map="tunnel3x3" title="Open the Map, click a spot, then Use it as the 3×3 Tunnel target">Pick on map</button>
+              <button class="btn sm when-idle" type="submit">Tunnel there</button>
+            </form>
             <details class="fold job-adv"><summary>More settings</summary>
               <div class="job-settings" data-settings-for="autotunnel"><p class="muted small">Start proxy.exe to load these settings.</p></div>
             </details>
@@ -363,10 +360,10 @@
           </section>
           <section id="job-surface" class="job-panel" data-job="surface" aria-labelledby="job-surface-h" hidden>
             <header class="job-head"><h2 id="job-surface-h">Surface</h2><span id="surface-line" class="task-state" role="status"></span></header>
-            <div class="job-sec"><span class="lbl">Height</span>
+            <div class="job-sec"><span class="lbl"><b>1</b> Height</span>
               <label class="fl">Stop at Y <input id="surface-y" class="num sm" type="number" min="-64" max="320" placeholder="sky" title="Leave empty to dig until open sky"></label>
             </div>
-            <div class="job-go">
+            <div class="job-sec job-go"><span class="lbl"><b>2</b> Start</span>
               <button id="surface-start" class="btn primary big when-idle" type="button">Dig up</button>
               <button class="btn danger big when-running" type="button" data-cmd=".surface stop">Stop digging</button>
             </div>
@@ -378,7 +375,6 @@
     <section id="job-build" class="job-panel build-view" data-job="build" aria-labelledby="build-title" hidden>
       <header class="build-header">
         <div><h2 id="build-title">AutoBuild</h2><p id="build-session" class="muted" role="status">Connecting to the proxy…</p></div>
-        <button class="btn danger build-emergency" type="button" data-build-action="emergency" disabled>Emergency stop</button>
       </header>
       <nav id="build-steps" class="build-steps" aria-label="AutoBuild steps"></nav>
       <div class="build-workbench">
@@ -392,13 +388,13 @@
             </div>
             <div class="build-canvas-wrap">
               <canvas id="build-canvas" aria-label="Interactive structure preview" aria-describedby="build-canvas-help" tabindex="0"></canvas>
-              <p id="build-canvas-empty" class="muted">Import a structure to see its blocks and layers.</p>
+              <p id="build-canvas-empty" class="muted">Choose a structure from the library, or drop a file above.</p>
             </div>
             <div class="build-preview-tools">
               <label>Preview layer <select id="build-preview-layer"><option value="-1">All layers</option></select></label>
               <label>Highlight block <select id="build-filter-preview"><option value="">All blocks</option><option value="held">Held block</option></select></label>
               <button class="btn sm" type="button" id="build-reset-view">Reset view</button>
-              <span class="muted" id="build-canvas-help">Drag or use arrow keys to rotate. Scroll or use + and − to zoom.</span>
+              <span class="muted" id="build-canvas-help">Drag or use arrow keys to rotate. Ctrl+scroll or + and − to zoom.</span>
             </div>
             <p id="build-dimensions" class="build-caption muted"></p>
           </section>
@@ -408,10 +404,7 @@
               <button class="btn" type="button" data-build-action="preview">Show hologram</button>
               <button class="btn" type="button" data-build-action="peek_solid" id="build-peek-solid">Peek solid build</button>
               <button class="btn primary" type="button" data-build-action="start">Start build</button>
-              <button class="btn build-job-only" type="button" data-build-action="pause">Pause</button>
-              <button class="btn build-job-only" type="button" data-build-action="resume">Resume</button>
-              <button class="btn build-job-only" type="button" data-build-action="stop">Stop</button>
-              <button class="btn build-job-only" type="button" data-build-action="takeover">Take over</button>
+              <button class="btn danger build-job-only" type="button" data-build-action="stop">Stop</button>
             </div>
             <div class="build-layer-bar">
               <span class="muted small build-job-only">Layer focus</span>
@@ -421,15 +414,13 @@
               <button class="btn sm build-job-only" type="button" id="build-layer-auto" title="Show all layers bottom-up">Auto</button>
               <button class="btn sm" type="button" id="build-only-held" title="Highlight only the block currently in your hand">Only held block</button>
             </div>
-            <p id="build-activity" class="muted">Configure placement before starting.</p>
+            <p id="build-activity">Configure placement before starting.</p>
             <label class="build-job-only" for="build-progress-meter" id="build-progress-label">Verified blocks</label>
             <progress class="build-job-only" id="build-progress-meter" value="0" max="1"></progress>
             <dl id="build-metrics" class="build-metrics build-job-only"></dl>
             <div class="build-controls build-job-only">
-              <button class="btn sm" type="button" data-build-action="verify">Verify</button>
-              <button class="btn sm" type="button" data-build-action="repair">Repair</button>
-              <button class="btn sm" type="button" data-build-action="recalculate">Recalculate</button>
-              <button class="btn sm" type="button" data-build-action="restart">Restart</button>
+              <button class="btn sm" type="button" data-build-action="verify" title="Check every loaded block again and retry the ones that failed">Verify</button>
+              <button class="btn sm" type="button" data-build-action="restart" title="Begin again: skipped blocks count again">Restart</button>
               <button class="btn sm" type="button" data-build-action="skip_layer">Skip current layer</button>
               <button class="btn sm" type="button" data-build-action="remove_scaffolds" hidden>Remove scaffolding</button>
               <button class="btn sm" type="button" data-build-action="release_furnace" hidden>Release furnace</button>
@@ -446,6 +437,7 @@
                 <button class="btn sm" type="button" id="build-clear-gathered">Untick all</button>
               </div>
               <div class="build-scroll"><table class="build-table"><thead><tr><th scope="col"><span class="sr-only">Got it</span></th><th scope="col">Block or item</th><th scope="col">Needed</th><th scope="col">Have</th><th scope="col">Missing</th></tr></thead><tbody id="build-materials"></tbody></table></div>
+              <p id="build-support-need" class="muted small"></p>
             </section>
             <section class="build-card" aria-labelledby="build-checks-title">
               <div class="block-h"><h3 id="build-checks-title">Verification</h3></div>
@@ -455,7 +447,7 @@
         </div>
         <aside class="build-side" aria-label="Build setup and player">
           <form class="build-card build-settings" id="build-settings">
-            <p id="build-live-note" class="muted small" hidden>Building: Air place, Realm-safe timing, auto-select, mob and night options apply right away. Pause to change the rest.</p>
+            <p id="build-live-note" class="muted small" hidden>Building: Air place, Realm-safe timing, auto-select, mob and night options apply right away. Stop to change the rest; Resume goes on from there.</p>
             <div class="block-h"><h3 id="build-place-h">Place &amp; orient</h3><div class="build-controls"><button class="btn sm" id="build-here" type="button" title="Anchor at your feet">Here</button><button class="btn sm" id="build-ahead" type="button">5 blocks ahead</button><button class="btn sm" type="button" data-pick-map="build" title="Open the Map, click a spot, then Use it as the anchor">Pick on map</button></div></div>
           <fieldset class="build-fieldset"><legend>World anchor</legend><div class="build-coordinates">
             <label>X <input name="anchor_x" type="number" value="0" required></label>
@@ -464,12 +456,12 @@
           </div>
           <div class="build-nudge" role="group" aria-label="Move and orient placement">
             <label class="build-nudge-step">Step <select id="build-nudge-step"><option value="1" selected>1</option><option value="5">5</option><option value="16">16</option></select></label>
-            <button class="btn sm" type="button" data-build-nudge="x:-1" title="Move West (-X)">−X</button>
-            <button class="btn sm" type="button" data-build-nudge="x:1" title="Move East (+X)">+X</button>
-            <button class="btn sm" type="button" data-build-nudge="y:-1" title="Move Down (-Y)">−Y</button>
-            <button class="btn sm" type="button" data-build-nudge="y:1" title="Move Up (+Y)">+Y</button>
-            <button class="btn sm" type="button" data-build-nudge="z:-1" title="Move North (-Z)">−Z</button>
-            <button class="btn sm" type="button" data-build-nudge="z:1" title="Move South (+Z)">+Z</button>
+            <span class="together"><button class="btn sm" type="button" data-build-nudge="x:-1" title="Move West (-X)">−X</button>
+            <button class="btn sm" type="button" data-build-nudge="x:1" title="Move East (+X)">+X</button></span>
+            <span class="together"><button class="btn sm" type="button" data-build-nudge="y:-1" title="Move Down (-Y)">−Y</button>
+            <button class="btn sm" type="button" data-build-nudge="y:1" title="Move Up (+Y)">+Y</button></span>
+            <span class="together"><button class="btn sm" type="button" data-build-nudge="z:-1" title="Move North (-Z)">−Z</button>
+            <button class="btn sm" type="button" data-build-nudge="z:1" title="Move South (+Z)">+Z</button></span>
             <button class="btn sm" type="button" id="build-rotate-90" title="Rotate 90 degrees clockwise">Rotate 90°</button>
             <button class="btn sm" type="button" id="build-flip-mirror" title="Cycle mirror (Off / X / Z)">Flip mirror</button>
             <span id="build-orient" class="muted small" aria-live="polite"></span>
@@ -487,19 +479,43 @@
                 <button class="btn build-mode-btn" type="button" data-build-mode="automatic"><strong>Full auto</strong><span>Walks and places every block by itself.</span></button>
                 <button class="btn build-mode-btn" type="button" data-build-mode="full"><strong>Autonomous</strong><span>Full auto, and it also fetches, gathers and crafts supplies.</span></button>
               </div>
-              <p class="muted small">Switching mode while building applies at once.</p>
+              <p class="muted small">Mode and Temporary support can be changed while building.</p>
+              <div id="build-support" hidden>
+                <div class="build-fields">
+                  <label>Temporary support <select name="scaffold"><option value="">Off</option><option value="minecraft:cobblestone">Cobblestone</option><option value="minecraft:dirt">Dirt</option><option value="minecraft:netherrack">Netherrack</option></select></label>
+                  <label>Maximum supports <input name="max_scaffold" type="number" min="0" max="128" required></label>
+                </div>
+                <p class="muted small" id="build-support-note"></p>
+              </div>
+            </div>
+
+            <div class="build-step-block" id="build-supply" hidden>
+              <div class="block-h"><h3 id="build-supply-h">Supplies</h3><button class="btn sm" id="build-find-storage" type="button" title="List every chest, barrel and placed shulker box within 16 blocks of you">Use chests near me</button></div>
+              <label>Take blocks from <select name="material"><option value="inventory">What I carry</option><option value="storage">What I carry, and chests</option><option value="gather">What I carry, and gather in an area</option><option value="full">Everything: chests, gathering, smelting, crafting</option></select></label>
+              <p class="muted small" id="build-supply-note"></p>
+              <div class="build-step-block" id="build-storage-fields" hidden>
+                <label>Chests <textarea name="storage" rows="3" placeholder="X Y Z, one per line" spellcheck="false"></textarea></label>
+                <label class="build-check"><input name="return_unused" type="checkbox"> Put unused blocks back at the end</label>
+                <label title="Blocks AutoBuild may put into the chests when your inventory is full">Surplus to store <textarea name="deposit" rows="2" placeholder="minecraft:dirt, minecraft:gravel" spellcheck="false"></textarea></label>
+              </div>
+              <div id="build-gather-area" hidden>
+                <label>Gathering area minimum <input name="gather_min" type="text" placeholder="World X Y Z"></label>
+                <label>Gathering area maximum <input name="gather_max" type="text" placeholder="World X Y Z"></label>
+              </div>
+              <label id="build-furnace-field" hidden>Furnace <input name="furnace" type="text" placeholder="World X Y Z"></label>
+              <label id="build-workbench-field" hidden>Crafting table <input name="workbench" type="text" placeholder="World X Y Z"></label>
+              <label id="build-crafting-field" class="build-check" hidden><input name="crafting" type="checkbox"> Craft what is missing</label>
             </div>
 
             <details class="fold"><summary>Advanced settings</summary>
               <div class="build-fields">
                 <label>Dimension <select name="dimension"><option value="0">Overworld</option><option value="1">Nether</option><option value="2">End</option></select></label>
-                <label>Supply <select name="material"><option value="inventory">Inventory only</option><option value="storage">Designated storage</option><option value="gather">Gather in selected area</option><option value="full">Autonomous supplies</option></select></label>
                 <label>Order <select name="algorithm"><option value="adaptive">Adaptive</option><option value="bottom_up">Bottom-up</option><option value="nearest">Nearest first</option><option value="materials">Held material first</option><option value="sections">Section by section</option></select></label>
                 <label>Placement interval (ticks) <input name="interval" type="number" min="1" max="20" required></label>
-                <label title="How far away blocks are placed. The server accepts up to about 7.5 blocks.">Reach (blocks) <input name="reach" type="number" min="2" max="7" step="0.5" value="6" required></label>
+                <label title="How far away blocks are placed. At 6 and up, Full auto goes to 7 for blocks it can not get to otherwise.">Reach (blocks) <input name="reach" type="number" min="2" max="7" step="0.5" value="6" required></label>
                 <label title="Blocks sent together before waiting for the server to confirm them. Higher builds faster.">Blocks per batch <input name="blocks_per_tick" type="number" min="1" max="32" value="32" required></label>
                 <label>Maximum attempts <input name="max_attempts" type="number" min="1" max="20" required></label>
-                <label>Travel limit (blocks) <input name="max_travel" type="number" min="1" max="48" required></label>
+                <label title="The longest walk in one go, on top of the length of the build itself">Travel limit (blocks) <input name="max_travel" type="number" min="1" max="48" required></label>
                 <label>Pause between steps (ticks) <input name="step_pause" type="number" min="0" max="20" required></label>
               </div>
               <fieldset class="build-fieldset"><legend>Source block at anchor</legend><div class="build-coordinates">
@@ -509,21 +525,11 @@
               </div></fieldset>
               <label class="build-check"><input name="hologram" type="checkbox"> Show in-game hologram</label>
               <label class="build-check"><input name="labels" type="checkbox"> Show in-game block labels</label>
-              <label class="build-check"><input name="auto_select" type="checkbox"> Auto-select looked-at block (Manual)</label>
+              <label class="build-check"><input name="auto_select" type="checkbox"> Auto-select looked-at block (Guide me)</label>
               <label class="build-check"><input name="realm_safe" type="checkbox"> Realm-safe placement timing</label>
               <label class="build-check" title="Place blocks that have nothing next to them by clicking the empty spot itself. Torches, ladders, carpets, rails, sand and gravel still need real support."><input name="air_place" type="checkbox"> Air place (no support needed)</label>
               <label class="build-check" title="Off: place against blocks behind walls too, which the server allows. On: only place where you could see the block face."><input name="line_of_sight" type="checkbox"> Require line of sight (no placing through walls)</label>
               <input type="hidden" name="filter_block" value="">
-              <label>Storage positions <textarea name="storage" rows="2" placeholder="X Y Z, one per line" spellcheck="false"></textarea></label>
-              <label class="build-check"><input name="return_unused" type="checkbox"> Return identifiable unused withdrawals</label>
-              <label>Approved surplus item IDs <textarea name="deposit" rows="2" placeholder="minecraft:dirt, minecraft:gravel" spellcheck="false"></textarea></label>
-              <div id="build-gather-area" hidden>
-                <label>Gathering area minimum <input name="gather_min" type="text" placeholder="World X Y Z"></label>
-                <label>Gathering area maximum <input name="gather_max" type="text" placeholder="World X Y Z"></label>
-              </div>
-              <label id="build-furnace-field" hidden>Designated furnace <input name="furnace" type="text" placeholder="World X Y Z"></label>
-              <label id="build-workbench-field" hidden>Designated crafting table <input name="workbench" type="text" placeholder="World X Y Z"></label>
-              <label id="build-crafting-field" class="build-check" hidden><input name="crafting" type="checkbox"> Craft supported recipes</label>
             <details class="fold"><summary>Build area</summary>
               <label class="build-check"><input name="region_enabled" type="checkbox"> Limit to selected region</label>
               <p class="muted">Region coordinates follow the rotation and mirror.</p>
@@ -545,10 +551,8 @@
             <details class="fold"><summary>Terrain and materials</summary>
               <label class="build-check"><input name="replace" type="checkbox"> Allow breaking conflicting blocks inside the build area</label>
               <label class="build-check"><input name="terrain" type="checkbox"> Clear terrain from cells marked as air</label>
-              <label class="build-check"><input name="allow_water" type="checkbox"> Allow water buckets for contained water sources</label>
+              <label class="build-check" title="From buckets, into cells with a floor and walls around them. Three water buckets are enough for almost any pool: the empty ones are filled again from it. Lava takes one bucket per block and can set wood near it on fire."><input name="allow_water" type="checkbox"> Fill with water and lava</label>
               <div class="build-fields">
-                <label>Temporary support <select name="scaffold"><option value="">Off</option><option value="minecraft:cobblestone">Cobblestone</option><option value="minecraft:dirt">Dirt</option><option value="minecraft:netherrack">Netherrack</option></select></label>
-                <label>Maximum supports <input name="max_scaffold" type="number" min="0" max="128" required></label>
                 <label>Minimum tool durability <input name="min_tool" type="number" min="1" max="1000" required></label>
               </div>
               <label>Approved substitutions <textarea name="substitutions" rows="2" placeholder="minecraft:stone=minecraft:cobblestone" spellcheck="false"></textarea></label>
@@ -567,7 +571,7 @@
               <label class="build-check"><input name="auto_resume" type="checkbox"> Resume an active job after reconnect</label>
             </details>
             </details>
-            <button class="btn primary" id="build-apply" type="submit">Apply settings <span class="dirty-dot" aria-label="unsaved changes" hidden></span></button>
+            <button class="btn" id="build-apply" type="submit">Apply settings <span class="dirty-dot" aria-label="unsaved changes" hidden></span></button>
           </form>
         </aside>
       </div>
@@ -605,37 +609,44 @@
             </form>
             <div class="job-sec job-go"><span class="lbl"><b>2</b> Fly</span>
               <button class="btn primary big when-idle" type="submit" form="efly-form">Fly there</button>
-              <button class="btn danger big when-running" type="button" data-cmd=".efly stop" title="The autopilot lets go; you keep gliding">Stop</button>
-              <button class="btn when-idle" type="button" data-cmd=".efly up" title="Jump, open the elytra and climb about 20 blocks on rockets, then you steer">Just take off</button>
+              <button class="btn big when-idle" type="button" data-cmd=".efly" title="No place needed: it goes where you look. Look up to climb, down to sink">Fly where I look</button>
+              <button class="btn danger big when-running" type="button" data-cmd=".efly stop" title="You take over and keep gliding">Stop</button>
+              <button class="btn big when-running" type="button" data-cmd=".efly land" title="Circle down to dry, level ground near you">Land here</button>
+              <p class="muted small when-idle">To get up it uses one firework rocket, or builds a tower: 48 blocks of stone, cobblestone, dirt or netherrack on flat land, more among hills. The tower stays there.</p>
+              <p class="muted small when-idle">In the air it needs no rockets and flies as long as the elytra lasts: about 7 minutes, 28 with Unbreaking III. Overworld and End only.</p>
             </div>
             <div class="job-sec"><span class="lbl">Settings</span>
-              <p class="muted small">Needs an elytra (worn or in your inventory) and firework rockets; Overworld and End only. It climbs to the cruise height, keeps speed with rockets, flies over hills and lands by itself. It steers on the server, so your screen jumps a little while it flies.</p>
-              <button id="efly-settings" class="btn sm" type="button" title="Cruise height, rocket limit, and the speed, angle and wall warnings shown while you fly yourself">Elytra settings</button>
+              <button id="efly-settings" class="btn sm" type="button" title="Lowest flying height, spare elytra, and the warnings shown while you fly yourself">Elytra settings</button>
             </div>
             <ol class="feed job-log" data-log="elytra" aria-label="Elytra flight log"></ol>
           </section>
           <section id="job-macros" class="job-panel" data-job="macros" aria-labelledby="macros-h" hidden>
             <header class="job-head"><h2 id="macros-h">Macros</h2><span id="macros-line" class="task-state" role="status"></span>
-              <button id="reload-btn" class="btn sm" type="button">Reload</button><button id="stop-all-btn" class="btn sm danger when-running" type="button">Stop all</button></header>
+              <button id="reload-btn" class="btn sm" type="button" title="Read macros.json again after you changed it in another program">Reload file</button><button id="stop-all-btn" class="btn sm danger when-running" type="button">Stop all</button></header>
             <ul id="macro-list" class="rows"></ul>
-            <details class="fold job-adv"><summary>Edit macros.json <span id="macros-path" class="muted small"></span></summary>
+            <details id="macros-edit" class="fold"><summary>Edit macros</summary>
               <textarea id="macros-editor" class="code" rows="14" spellcheck="false" aria-label="macros.json"></textarea>
-              <button id="save-btn" class="btn sm primary" type="button">Validate and save</button>
+              <div class="btn-row"><button id="save-btn" class="btn sm primary" type="button">Check and save</button>
+              <button id="macro-example" class="btn sm" type="button" title="Adds a small macro to the text above that you can change">Add an example</button>
+              <button id="macro-revert" class="btn sm" type="button" title="There are no edits to undo." disabled>Undo my edits</button></div>
+              <p class="muted small">Steps: cmd, chat, wait, toggle, enable, disable, repeat, if. Triggers: manual, on_join, on_health_below, interval, on_chat_match.</p>
+              <p class="muted small">File: <span id="macros-path"></span></p>
             </details>
             <p id="macros-msg" class="muted small" role="status"></p>
           </section>
           <section id="job-cut" class="job-panel" data-job="cut" aria-labelledby="job-cut-h" hidden>
             <header class="job-head"><h2 id="job-cut-h">Packet Cut</h2><span id="cut-line" class="task-state" role="status"></span></header>
-            <div class="job-go">
-              <button class="btn big" type="button" data-cmd=".cut now" title="Cut upstream immediately">Cut now</button>
-              <button class="btn big" type="button" data-cmd=".dropcut" title="Drop held stack and cut">Drop and cut</button>
+            <p class="muted small">Drops the connection without saying goodbye, so the server may not save the last thing you did. You rejoin afterwards.</p>
+            <div class="job-sec job-go"><span class="lbl">Now</span>
+              <button class="btn big" type="button" data-cmd=".cut now" title="Drop the connection right away">Cut now</button>
+              <button class="btn big" type="button" data-cmd=".dropcut" title="Throw out the stack you hold, then drop the connection">Drop and cut</button>
               <button class="btn danger big when-running" type="button" data-cmd=".cut off" title="Disarm packet cut">Disarm</button>
             </div>
-            <div class="job-sec"><span class="lbl">Arm</span>
+            <div class="job-sec"><span class="lbl">Later</span>
               <span class="together"><label class="fl">Delay (ms) <input id="cut-ms" class="num sm" type="number" min="0" max="5000" value="0"></label>
-              <button id="cut-arm" class="btn sm" type="button" title="Drop upstream after the next inventory move">Arm on next move</button></span>
+              <button id="cut-arm" class="btn sm" type="button" title="Drop the connection after you next move an item">Arm on next item move</button></span>
               <span class="together"><label class="fl">Idle (s) <input id="cut-idle-sec" class="num sm" type="number" min="1" max="60" value="12"></label>
-              <button id="cut-idle" class="btn sm" type="button" title="Drop upstream after this many idle seconds">Arm on idle</button></span>
+              <button id="cut-idle" class="btn sm" type="button" title="Drop the connection when no item has moved for this many seconds">Arm on idle</button></span>
             </div>
             <ol class="feed job-log" data-log="cut" aria-label="Packet Cut log"></ol>
           </section>
@@ -661,7 +672,7 @@
             <div class="map-foot">
               <p><span id="map-coords" class="num-text"></span> <span id="map-portal" class="num-text muted"></span></p>
               <button id="chunkbase-open" class="btn sm" type="button" title="Open the seed map at the spot you see here" disabled>Open in Chunkbase</button>
-              <button id="chunkbase-settings" class="ib ic-gear" type="button" aria-label="Chunkbase link" title="Chunkbase link" disabled></button>
+              <button id="chunkbase-settings" class="ib ic-gear" type="button" aria-label="Chunkbase link" title="Use another seed or Bedrock version" disabled></button>
             </div>
             <form id="chunkbase-form" class="inline-form" hidden>
               <label for="chunkbase-link" class="small">Bedrock Seed Map link from chunkbase.com</label>
@@ -703,11 +714,11 @@
             </section>
             <details class="fold"><summary>Back up waypoints</summary>
               <div class="btn-row">
-                <button id="wp-export" class="btn sm" type="button" data-cmd=".wp export" title="Save waypoints to a JSON file">Export</button>
-                <button id="wp-import-btn" class="btn sm" type="button" title="Load waypoints from a JSON file">Import</button>
+                <button id="wp-export" class="btn sm" type="button" data-cmd=".wp export" title="Save this world's waypoints to waypoints-export.json">Export</button>
+                <button id="wp-import-btn" class="btn sm" type="button" title="Add waypoints from a saved file">Import</button>
               </div>
               <form id="wp-import-form" class="inline-form" hidden>
-                <input id="wp-import-file" class="txt sm" placeholder="waypoints.json" aria-label="Waypoints file name in exports folder">
+                <input id="wp-import-file" class="txt sm" value="waypoints-export.json" aria-label="Waypoints file name in exports folder">
                 <button class="btn sm primary" type="submit">Load</button>
                 <button id="wp-import-cancel" class="btn sm" type="button">Cancel</button>
               </form>
@@ -764,8 +775,8 @@
           <header class="tray-h">
             <span id="end-city-icon"></span>
             <h3 id="end-city-name">End City</h3>
-            <button id="end-city-fly" class="btn sm primary" type="button" title="Fly there with the elytra autopilot">Fly there</button>
             <button id="end-city-go" class="btn sm" type="button" title="Walk there with packet movement">Walk there</button>
+            <button id="end-city-fly" class="btn sm" type="button" title="Fly there with the elytra autopilot">Fly there</button>
             <button id="end-city-close" class="ib ic-x" type="button" aria-label="Close End City" title="Close (Esc)"></button>
           </header>
           <div class="tray-body">
@@ -789,11 +800,11 @@
         </nav>
 
         <section id="sec-chat" aria-labelledby="chat-h">
-          <div class="block-h"><h3 id="chat-h">Realm chat</h3><span id="players-line" class="muted small"></span><button id="refresh-players" class="btn sm" type="button">Refresh players</button></div>
+          <div class="block-h"><h3 id="chat-h">Game chat</h3><span id="players-line" class="muted small"></span><button id="refresh-players" class="btn sm" type="button">Refresh players</button></div>
           <div id="online-list" class="chips"></div>
           <ol id="chat-log" class="feed chat" aria-live="polite"></ol>
           <form id="chat-form" class="inline-form">
-            <input id="chat-input" class="txt" maxlength="256" placeholder="Message the Realm" aria-label="Chat message">
+            <input id="chat-input" class="txt" maxlength="256" placeholder="Say something in the game chat" aria-label="Chat message">
             <span id="chat-count" class="muted small"></span>
             <button id="chat-send" class="btn primary" type="submit">Send</button>
           </form>
@@ -824,7 +835,7 @@
           <p id="binds-note" class="muted small">These PC keys work while the MuMu window is focused.</p>
           <div id="binds-list" class="rows"></div>
           <form id="bind-cmd-form" class="inline-form">
-            <input id="bind-cmd-action" class="txt sm" list="bind-cmd-list" placeholder=".command or module id" aria-label="Action to bind">
+            <input id="bind-cmd-action" class="txt sm" list="bind-cmd-list" placeholder="Module or .command" aria-label="Action to bind">
             <datalist id="bind-cmd-list"></datalist>
             <button id="bind-cmd-key" class="btn sm" type="submit">Set key</button>
           </form>
@@ -836,41 +847,39 @@
 
         <section id="sec-settings" aria-labelledby="set-h">
           <div class="block-h"><h3 id="set-h">Settings</h3></div>
-          <div class="job-sec">
-            <span class="lbl">Proxy</span>
-            <button id="shutdown-proxy" class="btn danger sm" type="button" title="Stop proxy.exe cleanly">Stop proxy</button>
-            <span id="shutdown-msg" class="muted small" role="status"></span>
-          </div>
-          <div class="job-sec">
-            <span class="lbl">Targets</span>
-            <ul id="settings-targets" class="rows"></ul>
-          </div>
-          <div class="job-sec">
-            <span class="lbl">Auto-presets</span>
-            <p class="muted small">Load a preset automatically when joining a world or Realm.</p>
+          <p id="settings-msg" class="err small" role="alert"></p>
+          <section class="set-sec" aria-labelledby="set-ap-h">
+            <h4 id="set-ap-h">Presets that load on join</h4>
             <ul id="settings-autopresets" class="rows"></ul>
             <form id="autopreset-form" class="inline-form">
-              <input id="ap-target" class="txt sm" placeholder="realm:12345 or host:port" aria-label="Target ID">
-              <select id="ap-preset" class="sel sm" aria-label="Preset name"><option value="">Choose preset…</option></select>
-              <button class="btn sm primary" type="submit">Assign</button>
+              <label class="fl">When I join <select id="ap-target" class="sel sm"></select></label>
+              <label class="fl">load <select id="ap-preset" class="sel sm"></select></label>
+              <button id="ap-add" class="btn sm" type="submit">Add</button>
             </form>
-          </div>
-          <div class="job-sec">
-            <span class="lbl">Command aliases</span>
-            <p class="muted small">Short names that expand to dot-commands (e.g. x → .xray).</p>
+          </section>
+          <section class="set-sec" aria-labelledby="set-al-h">
+            <h4 id="set-al-h">Short commands</h4>
             <ul id="settings-aliases" class="rows"></ul>
             <form id="alias-form" class="inline-form">
-              <input id="alias-name" class="txt sm" placeholder="x" aria-label="Alias name">
-              <input id="alias-cmd" class="txt sm" placeholder=".xray" aria-label="Command expansion">
-              <button class="btn sm primary" type="submit">Add alias</button>
+              <label class="fl">Typing <input id="alias-name" class="txt sm" placeholder=".n" spellcheck="false" autocomplete="off"></label>
+              <label class="fl">runs <input id="alias-cmd" class="txt sm" placeholder=".xray nether" list="bind-cmd-list" spellcheck="false" autocomplete="off"></label>
+              <button class="btn sm" type="submit">Add</button>
             </form>
-          </div>
-          <div class="job-sec">
-            <span class="lbl">Layout</span>
-            <p class="muted small">This browser remembers your panes, filters, open tabs and pins.</p>
-            <button id="reset-ui" class="btn sm" type="button" title="Reset panes, filters and open tabs immediately. Pins are kept.">Reset layout</button>
-          </div>
-          <p id="settings-msg" class="muted small" role="status"></p>
+          </section>
+          <section class="set-sec" aria-labelledby="set-tg-h">
+            <h4 id="set-tg-h">Servers in config.json</h4>
+            <ul id="settings-targets" class="rows"></ul>
+          </section>
+          <section class="set-sec" aria-labelledby="set-ui-h">
+            <h4 id="set-ui-h">This page</h4>
+            <div class="line"><button id="reset-ui" class="btn sm" type="button">Reset layout</button>
+            <span class="muted small">Puts panes, filters and open tabs back. Pins stay.</span></div>
+          </section>
+          <section class="set-sec" aria-labelledby="set-px-h">
+            <h4 id="set-px-h">Proxy</h4>
+            <div class="line"><button id="shutdown-proxy" class="btn danger sm" type="button">Stop proxy</button>
+            <span id="shutdown-msg" class="muted small" role="status">Disconnects you from the game. Start it again with scripts\start.ps1.</span></div>
+          </section>
         </section>
 
         <section id="sec-help" aria-labelledby="guide-heading">
@@ -907,7 +916,7 @@
       <button type="button" data-panes="2" aria-label="Two panes" title="Two panes"><svg viewBox="0 0 18 12" width="18" height="12" aria-hidden="true"><path d="M0 0h8v12H0zM10 0h8v12h-8z" fill="currentColor"/></svg></button>
       <button type="button" data-panes="3" aria-label="Three panes" title="Three panes"><svg viewBox="0 0 18 12" width="18" height="12" aria-hidden="true"><path d="M0 0h4v12H0zM7 0h4v12H7zM14 0h4v12h-4z" fill="currentColor"/></svg></button>
     </div>
-    <button id="quick-cut" class="btn sm" type="button" data-cmd=".cut now" title="Cut upstream immediately (.cut now)">Cut</button>
+    <button id="quick-cut" class="btn sm" type="button" data-cmd=".cut now" >Cut</button>
     <button id="panic" class="panic" type="button" title="Turn every module and macro off now. You can undo it.">Panic</button>
   </footer>
 

@@ -89,6 +89,14 @@ func chat(t *testing.T, c *minecraft.Conn, msg string) {
 	}
 }
 
+// settle waits until the commands sent before it have finished, saving included.
+func settle(t *testing.T, c *minecraft.Conn) {
+	t.Helper()
+	chat(t, c, ".ping")
+	for !strings.Contains(next[*packet.Text](t, c).Message, "Ping to") {
+	}
+}
+
 // column is a one-sub-chunk LevelChunk filled with a single block.
 func column(x int32, id uint32) *packet.LevelChunk {
 	var b bytes.Buffer
@@ -162,11 +170,8 @@ func TestXrayToggle(t *testing.T) {
 func TestXrayStyleCommandTurnsXrayOn(t *testing.T) {
 	client, srv := join(t, minecraft.GameData{UseBlockNetworkIDHashes: true})
 
-	// Outline style while off: confirms the style, then switches X-ray on without a reconnect.
+	// Outline while off: switches X-ray on without a reconnect, with one reply.
 	chat(t, client, ".xray outline")
-	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Outlines") {
-		t.Fatalf("style confirmation = %q", msg)
-	}
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "X-ray §aON") {
 		t.Fatalf("outline style did not switch X-ray on: %q", msg)
 	}
@@ -179,8 +184,8 @@ func TestXrayStyleCommandTurnsXrayOn(t *testing.T) {
 
 	// Choosing a style while already on must not toggle X-ray off.
 	chat(t, client, ".xray outline")
-	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Outlines") {
-		t.Fatalf("style confirmation = %q", msg)
+	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "X-ray §aON") {
+		t.Fatalf("outline confirmation = %q", msg)
 	}
 	chat(t, client, ".xray on")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "already") {
@@ -210,7 +215,7 @@ func TestXrayUnsupportedAndUnknownCommand(t *testing.T) {
 		t.Fatalf("got %q", msg)
 	}
 	chat(t, client, ".nope")
-	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Commands: .xray") {
+	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Unknown command .nope") {
 		t.Fatalf("got %q", msg)
 	}
 	srv.WritePacket(column(1, stone))
@@ -380,7 +385,7 @@ func TestXraySubChunkRequestKeepsTerrainAndOutlines(t *testing.T) {
 	if boxCount != 2 || throughWallTextCount != 2 || frameCount != 4 {
 		t.Fatalf("X-ray ON PrimitiveShapes = %d boxes / %d through-wall labels / %d faces, want 2/2/4", boxCount, throughWallTextCount, frameCount)
 	}
-	if msg := next[*packet.Text](t, client).Message; !strings.HasSuffix(msg, "X-ray §aON") {
+	if msg := next[*packet.Text](t, client).Message; !strings.HasSuffix(msg, "X-ray §aON§r: All ores.") {
 		t.Fatalf("unexpected X-ray ON chat: %q", msg)
 	}
 
@@ -543,6 +548,17 @@ func TestXrayCarriesAcrossReconnect(t *testing.T) {
 	}
 }
 
+// faceMiddle is where the middle of a drawn X-ray face shows up: the game puts the first of its 3 lines on the
+// location, half a block "above" the middle (on the top and bottom faces "up" runs along Z).
+func faceMiddle(sh protocol.PrimitiveShape) mgl32.Vec3 {
+	loc, _ := sh.Location.Value()
+	rot, _ := sh.Rotation.Value()
+	if rot.X() != 0 {
+		return loc.Sub(mgl32.Vec3{0, 0, 0.5 * rot.X() / 90})
+	}
+	return loc.Sub(mgl32.Vec3{0, 0.5, 0})
+}
+
 func TestXrayStorageFramesContainersOnly(t *testing.T) {
 	client, srv := join(t, minecraft.GameData{
 		UseBlockNetworkIDHashes: true,
@@ -571,8 +587,7 @@ func TestXrayStorageFramesContainersOnly(t *testing.T) {
 	var frames []mgl32.Vec3
 	for _, sh := range shapes.Shapes {
 		if ts, ok := sh.ExtraShapeData.(*protocol.TextShape); ok && strings.HasPrefix(ts.Text, "┏") {
-			loc, _ := sh.Location.Value()
-			frames = append(frames, loc)
+			frames = append(frames, faceMiddle(sh))
 		}
 	}
 	barrelCenter := mgl32.Vec3{20.5, 66.5, 20.5}
@@ -653,8 +668,7 @@ func TestXraySearchFramesOnlyRequestedBlock(t *testing.T) {
 		var out []mgl32.Vec3
 		for _, sh := range pk.Shapes {
 			if ts, ok := sh.ExtraShapeData.(*protocol.TextShape); ok && strings.HasPrefix(ts.Text, "┏") {
-				loc, _ := sh.Location.Value()
-				out = append(out, loc)
+				out = append(out, faceMiddle(sh))
 			}
 		}
 		return out
@@ -694,5 +708,59 @@ func TestXraySearchFramesOnlyRequestedBlock(t *testing.T) {
 	frames = extractFrames(next[*packet.PrimitiveShapes](t, client))
 	if len(frames) != 7 {
 		t.Fatalf(".xray outline reset added %d faces (%v), want 7", len(frames), frames)
+	}
+}
+
+// Sand and gravel land with a packet of their own. The world copy must take it as a block change (here: X-ray
+// frames the ore that lands), while the game still gets the original packet.
+func TestFallingBlocksUpdateTheWorldCopy(t *testing.T) {
+	client, srv := join(t, minecraft.GameData{UseBlockNetworkIDHashes: true, PlayerPosition: mgl32.Vec3{18, 66, 18}})
+	sub := func() *packet.SubChunk {
+		return &packet.SubChunk{
+			Dimension: packet.DimensionOverworld,
+			Position:  protocol.SubChunkPos{1, 4, 1},
+			SubChunkEntries: []protocol.SubChunkEntry{{
+				Result: protocol.SubChunkResultSuccessAllAir,
+			}},
+		}
+	}
+	srv.WritePacket(sub())
+	next[*packet.SubChunk](t, client)
+	chat(t, client, ".xray on")
+	next[*packet.Text](t, client)
+
+	at := protocol.BlockPos{18, 66, 18}
+	fall := func(id uint32, transition uint64) *packet.UpdateBlockSynced {
+		srv.WritePacket(&packet.UpdateBlockSynced{Position: at, NewBlockRuntimeID: id, EntityUniqueID: 7, TransitionType: transition})
+		return next[*packet.UpdateBlockSynced](t, client)
+	}
+	if got := fall(diamond, packet.EntityToBlockTransition); got.Position != at || got.NewBlockRuntimeID != diamond || got.EntityUniqueID != 7 || got.TransitionType != packet.EntityToBlockTransition {
+		t.Fatalf("the game got %+v, want the packet unchanged", got)
+	}
+	framed := func() (added, removed int) {
+		for _, sh := range next[*packet.PrimitiveShapes](t, client).Shapes {
+			if _, ok := sh.Type.Value(); ok {
+				added++
+			} else {
+				removed++
+			}
+		}
+		return added, removed
+	}
+	if added, _ := framed(); added == 0 {
+		t.Fatal("the block that landed is not in the world copy")
+	}
+	fall(xray.Hash("minecraft:air", nil), packet.BlockToEntityTransition)
+	if _, removed := framed(); removed == 0 {
+		t.Fatal("the block that fell away is still in the world copy")
+	}
+
+	fall(diamond, packet.EntityToBlockTransition)
+	framed()
+	srv.WritePacket(&packet.UpdateBlockSynced{Position: at, NewBlockRuntimeID: stone, Layer: 1}) // the water layer is not the block
+	next[*packet.UpdateBlockSynced](t, client)
+	chat(t, client, ".xray off")
+	if _, removed := framed(); removed == 0 {
+		t.Fatal("a change in the water layer replaced the block")
 	}
 }

@@ -81,14 +81,14 @@
 .job-act .btn:is([aria-label^="St"], [aria-label*="rm "]) { min-width: 66px; } /* one column of Start and Stop */
 
 /* Tiles: a switch each, in fixed places, big enough to hit without looking twice. */
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 3px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 3px; }
 .tiles > p { grid-column: 1 / -1; }
-.tile { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 6px 0 0; border: 0; background: var(--stone); text-align: left; line-height: 1.15; cursor: pointer; }
+.tile { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 6px 0 0; border: 0; background: var(--stone); text-align: left; line-height: 1.15; cursor: pointer; }
 .tile:hover:not(:disabled) { background: var(--calcite); }
 .tile:disabled { color: var(--muted); cursor: not-allowed; }
 .tile.on { background: var(--glow); }
 .tile.on:hover:not(:disabled) { background: #ffd158; }
-.tile-name { flex: 1; min-width: 0; font-weight: 600; }
+.tile-name { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; } /* never under the key badge */
 .lbl { flex: none; }
 .quick .block-h { margin-bottom: 6px; }
 .sight .inline-form { flex: 1 1 260px; }
@@ -106,7 +106,8 @@ canvas.is-dragging { cursor: grabbing !important; }
 body.map-open #mini-map-dock { display: none; } /* the full map is already on screen */
 body.map-open .split { grid-template-columns: 1fr; }
 .feed { max-height: 340px; overflow: auto; font-size: 14px; }
-.feed li { display: grid; grid-template-columns: 66px minmax(0, 1fr); padding: 2px 0; overflow-wrap: anywhere; }
+.feed li { display: grid; grid-template-columns: 58px minmax(0, 1fr); padding: 2px 0; overflow-wrap: anywhere; }
+.feed li > span { white-space: pre-line; } /* replies like .miner area help have lines */
 .feed .t { color: var(--muted); font-size: 12px; line-height: 20px; font-variant-numeric: tabular-nums; }
 .feed .ic { display: inline-block; margin-right: 7px; color: var(--muted); }
 .feed .me { color: var(--lapis); }
@@ -137,9 +138,9 @@ body.map-open .split { grid-template-columns: 1fr; }
 .mod-row:hover { background: var(--calcite); }
 .mod-main {
   flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 0; border: 0; background: transparent; text-align: left; cursor: pointer;
-  display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; column-gap: 11px; align-content: center; align-items: center;
+  display: grid; grid-template-columns: 55px minmax(0, 1fr) auto; align-content: center; align-items: center;
 }
-.mod-main .well { grid-row: 1 / 3; height: 50px; }
+.mod-main .well { grid-row: 1 / 3; height: 50px; margin-right: 11px; }
 .mod-main:focus-visible { outline-offset: -3px; }
 .mod-main:disabled { cursor: not-allowed; }
 .mod-main:disabled :is(.mod-name, .mod-desc) { color: var(--muted); }
@@ -150,7 +151,7 @@ body.map-open .split { grid-template-columns: 1fr; }
 .mod-desc, .mod-err { grid-column: 2 / -1; grid-row: 2; font-size: 13px; color: var(--muted); }
 .mod-err { color: var(--redstone); font-weight: 600; }
 .mod-state { color: var(--deepslate); }
-.mod-main kbd { grid-column: 3; grid-row: 1; }
+.mod-main kbd { grid-column: 3; grid-row: 1; margin-left: 6px; } /* no gap when there is no key */
 .mod-row .ib { color: var(--edge); }
 .mod-row:hover .ib { color: var(--deepslate); }
 .mod-row .ib[aria-expanded="true"] { color: #fff; }
@@ -204,6 +205,8 @@ body.map-open .split { grid-template-columns: 1fr; }
 /* ---------- Jobs ---------- */
 .jobs-layout { display: grid; grid-template-columns: 208px minmax(0, 1fr); gap: 28px; align-items: start; }
 .job-strip { position: sticky; top: 0; display: grid; gap: 3px; }
+.job-group-h { grid-column: 1 / -1; margin-top: 8px; }
+.job-group-h:first-child { margin-top: 0; }
 .job-tab { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 42px; padding: 0 8px 0 0; border: 0; background: var(--stone); text-align: left; line-height: 1.15; cursor: pointer; }
 .job-tab:hover { background: var(--calcite); }
 .job-tab.on { background: var(--glow); }
@@ -220,9 +223,10 @@ body.map-open .split { grid-template-columns: 1fr; }
 .build-header > div p { order: 1; flex-basis: 100%; }
 .task-state { color: var(--muted); font-variant-numeric: tabular-nums; }
 .job-panel.running .task-state { padding: 6px 12px; background: var(--glow); color: var(--deepslate); font-weight: 600; }
-.task-state:empty { display: none; }
+.task-state:empty, #build-session:empty { display: none; }
 .job-sec { position: relative; display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; min-height: 34px; padding-left: 108px; }
-.job-sec > .lbl { position: absolute; left: 0; top: 5px; color: var(--deepslate); font-size: 15px; font-weight: 600; }
+.job-sec > .lbl { position: absolute; left: 0; top: 5px; width: 104px; color: var(--deepslate); font-size: 15px; font-weight: 600; line-height: 1.3; }
+.job-sec > .lbl.sub { padding-left: 23px; } /* lines up under a numbered step */
 .job-sec > .lbl b { display: inline-block; width: 20px; margin-right: 3px; background: var(--deepslate); color: #fff; text-align: center; font: 600 18px/20px var(--pixel); }
 .together { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .area-picker .together { flex-basis: 100%; }
@@ -232,6 +236,8 @@ body.map-open .split { grid-template-columns: 1fr; }
 .job-panel.running .when-idle, .job-panel:not(.running) .when-running { display: none; }
 .job-log { max-height: 200px; padding: 8px 12px; background: var(--stone); }
 .job-log:empty { display: none; }
+#macros-path { overflow-wrap: anywhere; }
+#macros-edit .btn-row { margin: 8px 0; }
 .job-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 6px 36px; }
 
 /* ---------- Map: one dimension at a time ---------- */
@@ -294,18 +300,24 @@ ol.chat .ic, .job-log b { display: none; } /* the list already says whose lines 
 .logs .ts, .log-lvl-DEBUG { color: var(--muted); }
 .log-lvl-WARN { color: var(--copper); }
 .log-lvl-ERROR { color: var(--redstone); font-weight: 600; }
-.guide dl { display: grid; grid-template-columns: 130px 1fr; gap: 10px 14px; }
-.guide dt { font-weight: 600; }
-.guide dd { display: flex; flex-wrap: wrap; gap: 5px; }
+.set-sec { display: grid; gap: 6px; padding-top: 14px; }
+.set-sec h4 { margin: 0; font-size: 15px; }
+.set-sec .rows > * { min-height: 36px; }
+#settings-msg:empty { display: none; }
+.cmd-rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 4px 28px; }
+.cmd-rows li { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 12px; align-items: baseline; }
+.cmd-rows .cmd-ref { text-align: left; }
+.cmd-rows code { overflow-wrap: anywhere; }
 .keys { display: grid; gap: 6px; }
 .keys > div { display: grid; grid-template-columns: 130px 1fr; gap: 14px; }
 
 /* ---------- AutoBuild ---------- */
 #job-build[data-empty="true"] :is(.build-side, .build-progress, .build-inspection, .build-preview-tools, .build-steps),
-#job-build[data-job="false"] .build-job-only, .build-emergency:disabled { display: none; }
+#job-build[data-job="false"] .build-job-only { display: none; }
 .build-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 10px; }
 .build-header p { margin-top: 4px; }
 .build-steps { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 14px; }
+#job-build h3 { scroll-margin-top: 56px; }
 .step { min-height: 32px; padding: 4px 11px; border: 0; background: var(--stone); color: var(--muted); cursor: pointer; }
 .step:hover { background: var(--calcite); }
 .step.done { background: var(--glow-soft); color: var(--deepslate); }
@@ -387,6 +399,7 @@ ol.chat .ic, .job-log b { display: none; } /* the list already says whose lines 
   .build-stage { order: 1; }
   #build-settings { order: 2; }
   .build-progress { order: 3; }
+  #job-build[data-running="true"] .build-progress { order: 0; }
   .build-inspection { order: 4; }
   .build-side > section { order: 5; }
 }
@@ -408,23 +421,25 @@ ol.chat .ic, .job-log b { display: none; } /* the list already says whose lines 
   .dims .tab { flex: 1; justify-content: center; padding-inline: 6px; gap: 6px; }
   .jobs-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .job-strip { position: static; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .job-group-h { display: none; } /* the order still groups them, and the panel stays in sight */
   .job-tab { min-height: 40px; gap: 8px; font-size: 14px; }
   .job-tab .well { width: 36px; }
   .logs { height: calc(100vh - 345px); }
   .split, .build-inspection { grid-template-columns: minmax(0, 1fr); }
   .feed-box { order: -1; } /* messages before the map when there is room for only one */
   .feed-box .feed { max-height: 190px; }
-  .job-sec { padding-left: 92px; }
+  .job-sec { padding-left: 100px; }
+  .job-sec > .lbl { width: 96px; }
 }
 @container (max-width: 560px) {
   .tabs-break { flex-basis: 100%; }
   .mod { scroll-margin-top: 136px; } /* the filters take two lines */
   .hotbar { grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); }
   .slot { min-height: 50px; }
-  .checks > div, .guide dl, .keys > div { grid-template-columns: minmax(0, 1fr); }
+  .checks > div, .keys > div { grid-template-columns: minmax(0, 1fr); }
 }
 @container (max-width: 400px) {
-  .filters .tab { padding-inline: 4px; }
+  .filters .tab { padding-inline: 4px; min-width: 40px; justify-content: center; }
   .dims .tab { padding-inline: 5px; gap: 4px; font-size: 14px; }
   .dims .block { width: 14px; height: 14px; }
   .dims .you { padding: 0 4px; }

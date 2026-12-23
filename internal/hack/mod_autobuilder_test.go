@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"mcproxy/internal/mcstructure"
+	"mcproxy/internal/xray"
 
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft"
@@ -17,15 +18,17 @@ import (
 
 type builderWorldGrid struct {
 	blocks map[mcstructure.Pos]uint32
+	wet    map[mcstructure.Pos]bool // waterlogged
 }
 
 func newBuilderWorldGrid() *builderWorldGrid {
-	return &builderWorldGrid{blocks: map[mcstructure.Pos]uint32{}}
+	return &builderWorldGrid{blocks: map[mcstructure.Pos]uint32{}, wet: map[mcstructure.Pos]bool{}}
 }
 
 func (g *builderWorldGrid) set(x, y, z int32, name string, states map[string]any) uint32 {
-	h := mcstructure.HashBlockState(name, states)
-	g.blocks[mcstructure.Pos{X: x, Y: y, Z: z}] = h
+	h, at := mcstructure.HashBlockState(name, states), mcstructure.Pos{X: x, Y: y, Z: z}
+	g.wet[at] = xray.HoldsWater(name) && (g.wet[at] || mcstructure.FluidSource(g.blocks[at]) == "water") // measured on BDS 1.26.70
+	g.blocks[at] = h
 	return h
 }
 
@@ -37,6 +40,7 @@ func (g *builderWorldGrid) attach(w *World) {
 		}
 		return airHash, true
 	}
+	w.WaterloggedAt = func(x, y, z int32) bool { return g.wet[mcstructure.Pos{X: x, Y: y, Z: z}] }
 }
 
 func writeTestStructureFile(t *testing.T, dir, filename string, sx, sy, sz int32, palette []map[string]any, voxels map[[3]int32]int32) string {
@@ -86,7 +90,7 @@ func builderTestWorld() (*World, *builderWorldGrid) {
 		Items: []protocol.ItemEntry{
 			{Name: "minecraft:cobblestone", RuntimeID: 10},
 			{Name: "minecraft:oak_planks", RuntimeID: 11},
-			{Name: "minecraft:bricks", RuntimeID: 12},
+			{Name: "minecraft:brick_block", RuntimeID: 12},
 			{Name: "minecraft:oak_stairs", RuntimeID: 13},
 			{Name: "minecraft:oak_slab", RuntimeID: 14},
 			{Name: "minecraft:torch", RuntimeID: 15},
@@ -138,7 +142,7 @@ func TestAutoBuilderSurvivalOnlyEnforcement(t *testing.T) {
 	w.ObserveServer(&packet.SetDefaultGameType{GameType: packet.GameTypeSurvival})
 	_ = m.HandleCommand(ctx, w, ".build", []string{"start"})
 	if !m.Enabled() {
-		t.Fatal("expected AutoBuilder enabled in GameTypeDefault")
+		t.Fatal("expected AutoBuild enabled in GameTypeDefault")
 	}
 	w.Self.GameMode = packet.GameTypeCreative
 	m.OnServerPacket(ctx, w, &packet.SetPlayerGameType{GameType: packet.GameTypeCreative})
@@ -191,7 +195,7 @@ func TestAutoBuilderBottomUpPlacementAndCompletion(t *testing.T) {
 
 	// Only the intended server-observed block may confirm placement.
 	placedAt := protocol.BlockPos{2, 64, 0}
-	serverBrickRID := mcstructure.HashBlockState("minecraft:bricks", nil)
+	serverBrickRID := mcstructure.HashBlockState("minecraft:brick_block", nil)
 	m.OnServerPacket(ctx, w, &packet.UpdateBlock{Position: placedAt, NewBlockRuntimeID: serverBrickRID, Layer: 1})
 	m.OnServerPacket(ctx, w, &packet.UpdateSubChunkBlocks{Extra: []protocol.BlockChangeEntry{
 		{BlockPos: placedAt, BlockRuntimeID: serverBrickRID},
@@ -273,8 +277,7 @@ func TestAutoBuilderSelfCollisionNoAirPlaceAndSmartPlacement(t *testing.T) {
 
 	// Tick 1: (0,64,0) is skipped (player stands there), (1,65,0) is skipped (floating/no support),
 	// so it places top slab (2,64,0) against chest (3,64,0) WITH InputFlagSneaking and clicked.Y=0.85!
-	in1 := authInput(w.Self.Pos, 1, packet.InputFlagUp)
-	m.OnClientPacket(ctx, w, in1)
+	pose1, in1 := poseThenPlace(t, ctx, w, m, 1, packet.InputFlagUp)
 	tx1, ok := in1.ItemInteractionData.Value()
 	if !ok {
 		t.Fatal("expected top slab placement against chest")
@@ -285,16 +288,21 @@ func TestAutoBuilderSelfCollisionNoAirPlaceAndSmartPlacement(t *testing.T) {
 	if !in1.InputData.Load(packet.InputFlagSneaking) {
 		t.Fatal("expected InputFlagSneaking when clicking interactive chest support")
 	}
+	if !pose1.InputData.Load(packet.InputFlagStartSneaking) || in1.InputData.Load(packet.InputFlagStartSneaking) {
+		t.Fatal("the crouch must start once, on the input before the click, or the server opens the chest")
+	}
 
 	// Now add ceiling support at (1,66,0) for upside-down stairs at (1,65,0) -> silent yaw 180!
 	grid.set(1, 66, 0, "minecraft:stone", nil)
 	grid.set(2, 64, 0, "minecraft:oak_slab", map[string]any{"minecraft:vertical_half": "top"})
 	echoInventory(ctx, w, m)
-	in2 := authInput(w.Self.Pos, 2)
-	m.OnClientPacket(ctx, w, in2)
+	pose2, in2 := poseThenPlace(t, ctx, w, m, 3)
 	tx2, ok := in2.ItemInteractionData.Value()
 	if !ok {
 		t.Fatal("expected stairs placement")
+	}
+	if !pose2.InputData.Load(packet.InputFlagStopSneaking) || pose2.InputData.Load(packet.InputFlagSneaking) {
+		t.Fatal("the player stays crouched after the chest is done with")
 	}
 	if tx2.BlockPosition != (protocol.BlockPos{1, 66, 0}) || tx2.BlockFace != 0 || in2.Yaw != 180 {
 		t.Fatalf("unexpected stairs placement: tx=%+v yaw=%v", tx2, in2.Yaw)
@@ -309,7 +317,7 @@ func TestAutoBuilderSelfCollisionNoAirPlaceAndSmartPlacement(t *testing.T) {
 	// Move player away from (0,64,0) -> cobble at (0,64,0) becomes placeable!
 	echoInventory(ctx, w, m)
 	w.Self.Pos = mgl32.Vec3{-2.5, 64 + EyeHeight, 0.5}
-	in3 := authInput(w.Self.Pos, 3)
+	in3 := authInput(w.Self.Pos, 5)
 	m.OnClientPacket(ctx, w, in3)
 	tx3, ok := in3.ItemInteractionData.Value()
 	if !ok || tx3.BlockPosition != (protocol.BlockPos{0, 63, 0}) {
@@ -376,7 +384,7 @@ func TestAutoBuilderAutoPullAndRollbackAndToolProtection(t *testing.T) {
 		Responses: []protocol.ItemStackResponse{{RequestID: reqID, Status: protocol.ItemStackResponseStatusError}},
 	})
 	if !drop {
-		t.Fatal("expected AutoBuilder ItemStackResponse to be consumed")
+		t.Fatal("expected AutoBuild ItemStackResponse to be consumed")
 	}
 	if w.ItemName(w.Inventory[8]) != "minecraft:oak_planks" || w.ItemName(w.Inventory[12]) != "minecraft:cobblestone" {
 		t.Fatalf("rollback failed: slot8=%q slot12=%q", w.ItemName(w.Inventory[8]), w.ItemName(w.Inventory[12]))
@@ -456,7 +464,7 @@ func TestAutoBuilderCooperationBackoffAndDoubleSlab(t *testing.T) {
 		HotBarSlot:      4,
 	})
 	if w.Self.SlotBorrowed() {
-		t.Fatal("expected manual MobEquipment to clear slotBorrowAutoBuilder")
+		t.Fatal("expected manual MobEquipment to clear slotBorrowAutoBuild")
 	}
 }
 
@@ -487,7 +495,7 @@ func TestAutoBuilderHologramColorsAndCleanupAndCommands(t *testing.T) {
 	ci.mu.Lock()
 	ci.entries["0:15:64:-5"] = &indexedContainer{
 		Dimension: 0, X: 15, Y: 64, Z: -5,
-		Items: map[string]int{"minecraft:bricks": 128},
+		Items: map[string]int{"minecraft:brick_block": 128},
 	}
 	ci.mu.Unlock()
 
@@ -504,7 +512,7 @@ func TestAutoBuilderHologramColorsAndCleanupAndCommands(t *testing.T) {
 	ctx.said = nil
 	_ = m.HandleCommand(ctx, w, ".build", []string{"missing"})
 	joined := strings.Join(ctx.said, "\n")
-	if !strings.Contains(joined, "bricks") || !strings.Contains(joined, "chest @(15,64,-5) x128") {
+	if !strings.Contains(joined, "brick_block") || !strings.Contains(joined, "chest at 15 64 -5 x128") {
 		t.Fatalf("expected missing materials with ChestIndex hint, got %q", joined)
 	}
 
@@ -546,8 +554,8 @@ func TestAutoBuilderHologramColorsAndCleanupAndCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	titles := sentTo[*packet.SetTitle](ctx.toClient)
-	if len(titles) == 0 || titles[0].ActionType != packet.TitleActionClear {
-		t.Fatalf("expected actionbar cleared when HP <= 8, got %+v", titles)
+	if len(titles) != 0 || w.ActionbarBusy(ActionbarHUD) {
+		t.Fatalf("AutoBuild kept the line at low health, or sent %+v", titles)
 	}
 
 	// Rotate, mirror, layer, status, stop, clear, OnDisable cleanup.
@@ -556,7 +564,7 @@ func TestAutoBuilderHologramColorsAndCleanupAndCommands(t *testing.T) {
 	_ = m.HandleCommand(ctx, w, ".build", []string{"layer", "0"})
 	ctx.said = nil
 	_ = m.HandleCommand(ctx, w, ".build", []string{"status"})
-	if len(ctx.said) == 0 || !strings.Contains(ctx.said[0], "rot=90") {
+	if len(ctx.said) == 0 || !strings.Contains(ctx.said[0], "turned 90°") || !strings.Contains(ctx.said[0], "mirrored x") {
 		t.Fatalf("unexpected status: %v", ctx.said)
 	}
 
@@ -578,7 +586,7 @@ func TestAutoBuilderHologramColorsAndCleanupAndCommands(t *testing.T) {
 
 	_ = m.HandleCommand(ctx, w, ".build", []string{"clear"})
 	if m.blueprint != nil || m.Enabled() {
-		t.Fatal("expected clear to unload blueprint and disable AutoBuilder")
+		t.Fatal("expected clear to unload blueprint and disable AutoBuild")
 	}
 }
 
@@ -669,8 +677,7 @@ func TestAutoBuilderGuidedSpecificBlocksFilterAndAutoSelect(t *testing.T) {
 	_ = m.HandleCommand(ctx, w, ".build", []string{"filter", "oak_stairs"})
 	_ = m.HandleCommand(ctx, w, ".build", []string{"start"})
 	_ = m.delay.Set("1")
-	inPlace := authInput(w.Self.Pos, 2)
-	m.OnClientPacket(ctx, w, inPlace)
+	_, inPlace := poseThenPlace(t, ctx, w, m, 2)
 	tx, placed := inPlace.ItemInteractionData.Value()
 	if !placed || tx.BlockPosition != (protocol.BlockPos{3, 64, 2}) {
 		t.Fatalf("expected filter=oak_stairs to place only at (3,64,1) via wall (3,64,2), got placed=%v %+v", placed, tx)
@@ -767,7 +774,7 @@ func TestAutoBuilderAnyCircumstanceRepairScaffoldWaterAndLayers(t *testing.T) {
 	if actions, ok := inBreak.BlockActions.Value(); !ok || len(actions) == 0 || actions[0].Action != protocol.PlayerActionStartBreak {
 		t.Fatalf("expected Replace to break stone_bricks conflict without requiring ore hardness entry or pickaxe, got %+v", actions)
 	}
-	b.stopExcavation(ctx, w)
+	b.stopExcavation(w)
 
 	// 2. syncAutoLayer skips layer 0 when bricks are missing and advances to layer 1 where cobblestone is ready.
 	delete(grid.blocks, mcstructure.Pos{X: 2, Y: 64, Z: 0})
@@ -818,7 +825,7 @@ func TestAutoBuilderAnyCircumstanceRepairScaffoldWaterAndLayers(t *testing.T) {
 	w.Self.Yaw, w.Self.Pitch = yaw, pitch
 	ctx.said = nil
 	_ = b.HandleCommand(ctx, w, ".build", []string{"look"})
-	if len(ctx.said) == 0 || !strings.Contains(ctx.said[0], "cobblestone") || !strings.Contains(ctx.said[0], "chest @(10,64,10)") {
+	if len(ctx.said) == 0 || !strings.Contains(ctx.said[0], "cobblestone") || !strings.Contains(ctx.said[0], "chest at 10 64 10") {
 		t.Fatalf("expected .build look to report cobblestone and ChestIndex location, got %v", ctx.said)
 	}
 	_ = b.HandleCommand(ctx, w, ".build", []string{"replace", "on"})

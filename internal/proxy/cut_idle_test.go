@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -155,6 +156,9 @@ func TestCutIdleDisarmedOnSessionTeardown(t *testing.T) {
 	s.mu.Unlock()
 	if !hasTimer {
 		t.Fatal("expected idle cut timer to be armed after item move")
+	}
+	if st, err := p.LiveState(); err != nil || !slices.Contains(st.Jobs, "cut") || !strings.HasPrefix(st.Cut, "idle") {
+		t.Fatalf("idle cut missing from the running jobs: %v %q err=%v", st.Jobs, st.Cut, err)
 	}
 
 	_ = client.Close()

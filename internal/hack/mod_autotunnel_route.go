@@ -128,6 +128,8 @@ func (m *AutoTunnel) planDebrisRoute(ctx Ctx, w *World, cur miner.Pos) bool {
 // debrisCandidates lists the nearest debris worth a route search and approves the lava to plug for them.
 func (m *AutoTunnel) debrisCandidates(ctx Ctx, w *World, cur miner.Pos) []miner.Pos {
 	clear(m.plugOK)
+	m.skipHold = true // count them all first
+	defer func() { m.skipHold = false; m.saySkipped(ctx) }()
 	var ores []miner.Pos
 	for _, d := range m.debrisIdx.Nearest(cur, debrisPlanGoals*2, debrisScanRadius, m.debrisSkipped) {
 		if !isAncientDebris(w, d) {
@@ -186,6 +188,7 @@ func (m *AutoTunnel) applyDebrisPlan(ctx Ctx, res debrisPlan) bool {
 // snapshots for a search running off it.
 type debrisSearch struct {
 	look    blockLookup
+	floors  *World // block shapes only
 	timing  *World // tools and effects for break times
 	reserve int
 	walked  map[miner.Pos]bool
@@ -193,7 +196,8 @@ type debrisSearch struct {
 }
 
 func (m *AutoTunnel) liveSearch(w *World) debrisSearch {
-	return debrisSearch{look: m.overlay(m.liveBlock(w)), timing: w, reserve: m.pickReserve.Value, walked: m.walked,
+	look := m.overlay(m.liveBlock(w))
+	return debrisSearch{look: look, floors: &World{BlockAt: look, BlockStateAt: w.BlockStateAt}, timing: w, reserve: m.pickReserve.Value, walked: m.walked,
 		crowd: func(p miner.Pos) int { return m.lavaAround(w, p, tunnelLavaCrowdRadius, -2, tunnelLavaOverhead) }}
 }
 
@@ -204,6 +208,7 @@ func (m *AutoTunnel) planSearch(w *World) debrisSearch {
 	}
 	plug, idx := maps.Clone(m.plugOK), m.lavaIdx // the index map is replaced on rescan, never changed
 	s.look = plugOverlay(plug, minerBlockLookup(w))
+	s.floors = &World{BlockAt: s.look, BlockStateAt: w.BlockStateAt}
 	s.timing = snapshotTunnelWorld(w)
 	prunePosSet(m.walked, selfFeetPos(w), 128)
 	s.walked = maps.Clone(m.walked)
@@ -260,6 +265,7 @@ func (s debrisSearch) options() miner.Options {
 	o.MinY, o.MaxY = debrisRouteMinY, debrisRouteMaxY
 	o.CoveredTunnel, o.Walked = true, s.walked // goals: debris in the body (columnDig takes the ones overhead)
 	blocked := map[miner.Pos]bool{}
+	o.Steep = tooSteep(s.floors)
 	o.Blocked = func(feet miner.Pos) bool {
 		b, seen := blocked[feet]
 		if !seen {
@@ -271,10 +277,10 @@ func (s debrisSearch) options() miner.Options {
 	return o
 }
 
-// blocked reports a feet cell a route must never stand in: soul sand underfoot (it slows the player and
+// blocked reports a feet cell a route must never stand in: soul sand or a fence underfoot (it slows the player or
 // desyncs the walk), lava up to tunnelLavaOverhead+1 above, or too much lava around.
 func (s debrisSearch) blocked(feet miner.Pos) bool {
-	if name, _ := s.look(feet.X, feet.Y-1, feet.Z); strings.TrimPrefix(name, "minecraft:") == "soul_sand" {
+	if name, _ := s.look(feet.X, feet.Y-1, feet.Z); strings.TrimPrefix(name, "minecraft:") == "soul_sand" || noFooting(s.floors)(feet) {
 		return true
 	}
 	for dy := int32(2); dy <= tunnelLavaOverhead+1; dy++ {
@@ -337,7 +343,7 @@ func (m *AutoTunnel) stepPlanned(ctx Ctx, w *World, p *packet.PlayerAuthInput, f
 	}
 	m.walking = true
 	m.chunkWaiting = false
-	m.statusNote = fmt.Sprintf("heading to Ancient Debris at (%d,%d,%d), %d steps left", m.goal.X, m.goal.Y, m.goal.Z, len(m.route))
+	m.statusNote = fmt.Sprintf("heading to Ancient Debris at %d %d %d, %d steps left", m.goal.X, m.goal.Y, m.goal.Z, len(m.route))
 	m.syncWorldState(w)
 }
 

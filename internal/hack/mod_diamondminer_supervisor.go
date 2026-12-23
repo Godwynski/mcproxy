@@ -16,6 +16,7 @@ const (
 	minerPacketSettleTicks    = 20  // ticks to wait for a stable server position before re-engaging packet
 	minerPacketKeysStepTicks  = 40  // max ticks in temporary keys fallback before re-engaging packet
 	minerPacketCleanReset     = 4   // clean packet steps required to reset the recovery retry counter
+	minerMaxWalkFails         = 3   // key presses in a row MuMu may refuse before the miner stops
 	minerManualIdleTicks      = 100 // 5s of zero manual input before opt-in auto-resume
 	minerNoTargetRecoverTicks = 120 // 6s with no active target/plan/break triggers transient skip reset + rotate
 	minerEdgeCenterMaxTicks   = 40  // max ticks nudging off a non-standable block edge before failing normally
@@ -25,6 +26,10 @@ const (
 // auto-yield, and progress telemetry for DiamondMiner.
 type minerSupervisor struct {
 	recoveryReason string
+
+	// keysFallback presses keys although Movement says packet. The setting itself stays as the user
+	// saved it, so the next run starts with packets again.
+	keysFallback bool
 
 	// Temporary packet -> keys recovery state.
 	packetRecovering   bool
@@ -105,9 +110,9 @@ func (m *DiamondMiner) handlePacketRejection(ctx Ctx, w *World, reason string) {
 		m.sv.stableTicks = 0
 		m.sv.hasLastFeet = false
 		m.sv.recoveryReason = fmt.Sprintf("packet-resync(%d/%d)", m.sv.packetRecoverCount, minerMaxPacketRecoveries)
-		m.moveMode.Value = "keys"
+		m.sv.keysFallback = true
 		if ctx != nil {
-			_ = ctx.Say(fmt.Sprintf("DiamondMiner: packet movement rejected (%s), temporary keys recovery (%d/%d)",
+			_ = ctx.Say(fmt.Sprintf("Diamond Miner: packet movement rejected (%s), temporary keys recovery (%d/%d)",
 				reason, m.sv.packetRecoverCount, minerMaxPacketRecoveries))
 		}
 		return
@@ -115,9 +120,9 @@ func (m *DiamondMiner) handlePacketRejection(ctx Ctx, w *World, reason string) {
 
 	m.sv.packetRecovering = false
 	m.sv.recoveryReason = "keys-fallback(retries-exhausted)"
-	m.moveMode.Value = "keys"
+	m.sv.keysFallback = true
 	if ctx != nil {
-		_ = ctx.Say("DiamondMiner: packet movement rejected (" + reason + "), retries exhausted; switching to keys")
+		_ = ctx.Say("Diamond Miner: packet movement rejected (" + reason + "), retries exhausted; pressing keys instead until you stop")
 	}
 }
 
@@ -136,7 +141,8 @@ func (m *DiamondMiner) onStepReached(feet miner.Pos) {
 		if m.sv.packetCleanSteps >= minerPacketCleanReset && m.sv.packetRecoverCount > 0 {
 			m.sv.packetRecoverCount = 0
 		}
-		if strings.HasPrefix(m.sv.recoveryReason, "packet-resync") || m.sv.recoveryReason == "no-target-rotate" {
+		if strings.HasPrefix(m.sv.recoveryReason, "packet-resync") ||
+			m.sv.recoveryReason == "no-target-rotate" || m.sv.recoveryReason == "drop-unverified" {
 			m.sv.recoveryReason = ""
 		}
 	}
@@ -165,6 +171,8 @@ func (m *DiamondMiner) supervisorTick(ctx Ctx, w *World) {
 		} else {
 			m.sv.recoveryReason = "drop-unverified"
 		}
+	} else if m.sv.recoveryReason == "drop-junk" && !m.sup.dropping && !m.sup.invBusy() {
+		m.sv.recoveryReason = ""
 	}
 
 	// Temporary packet -> keys recovery: wait for a step or stable server position, then re-engage packet.
@@ -181,12 +189,12 @@ func (m *DiamondMiner) supervisorTick(ctx Ctx, w *World) {
 			m.setForward(ctx, w, false)
 			m.stopPlan(ctx, w)
 			m.pup = nil
-			m.moveMode.Value = "packet"
+			m.sv.keysFallback = false
 			m.sv.packetRecovering = false
 			m.sv.recoveryReason = ""
 			m.lastProgressTick = m.tickCount
 			if ctx != nil {
-				_ = ctx.Say("DiamondMiner: re-engaging packet movement")
+				_ = ctx.Say("Diamond Miner: re-engaging packet movement")
 			}
 		}
 		return
@@ -225,7 +233,7 @@ func (m *DiamondMiner) handleManualInput(ctx Ctx, w *World, p *packet.PlayerAuth
 			m.sv.recoveryReason = "manual-yield"
 			m.pauseFor(ctx, w, "manual")
 			if ctx != nil {
-				_ = ctx.Say("DiamondMiner: yielded to manual movement")
+				_ = ctx.Say("Diamond Miner: yielded to manual movement")
 			}
 		} else {
 			m.sv.manualIdleTicks = 0
@@ -248,7 +256,7 @@ func (m *DiamondMiner) handleManualInput(ctx Ctx, w *World, p *packet.PlayerAuth
 			m.state = minerStateMining
 			m.lastProgressTick = m.tickCount
 			if ctx != nil {
-				_ = ctx.Say("DiamondMiner: resuming after manual idle")
+				_ = ctx.Say("Diamond Miner: resuming after manual idle")
 			}
 			return false
 		}
@@ -265,7 +273,7 @@ func findStandableFootprintWith(w *World, feet mgl32.Vec3, unsafe bool) (miner.P
 		return miner.Pos{}, false
 	}
 	g := liveWorldGrid{w: w}
-	center := posFromVec3(feet)
+	center := standCell(w, feet)
 	if miner.StandableWith(g, center, unsafe) {
 		return center, true
 	}
@@ -325,7 +333,7 @@ func (m *DiamondMiner) updateEdgeCenter(w *World) bool {
 		return false
 	}
 	f := m.liveFeetVec(w)
-	cur := posFromVec3(f)
+	cur := standCell(w, f)
 	g := liveWorldGrid{w: w}
 	unsafe := m.isUnsafe()
 	if miner.StandableWith(g, cur, unsafe) {

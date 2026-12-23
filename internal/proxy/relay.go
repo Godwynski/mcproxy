@@ -43,20 +43,20 @@ type HealthStats struct {
 }
 
 type Proxy struct {
-	target    Target
-	src       oauth2.TokenSource
-	log       *slog.Logger
-	listener  *minecraft.Listener
-	addr      net.Addr
-	ice       io.Closer
-	profiles  *config.ProfileStore
-	waypoints *nav.WaypointStore
-	hacksPath string // hack module settings file; "" = don't persist
-	binds     *keybind.Store
+	target            Target
+	src               oauth2.TokenSource
+	log               *slog.Logger
+	listener          *minecraft.Listener
+	addr              net.Addr
+	ice               io.Closer
+	profiles          *config.ProfileStore
+	waypoints         *nav.WaypointStore
+	hacksPath         string // hack module settings file; "" = don't persist
+	binds             *keybind.Store
 	walker            hack.Walker
 	emergencyShutdown func() // optional callback to gracefully shut down the proxy (e.g. AutoTotem pop-quit)
-	dataDir   string // base data directory for map tiles and exports
-	feed      feed   // proxy chat messages for the web UI
+	dataDir           string // base data directory for map tiles and exports
+	feed              feed   // proxy chat messages for the web UI
 
 	mu              sync.RWMutex
 	sessions        map[*session]struct{}
@@ -332,7 +332,6 @@ func listen(network minecraft.Network, listenAddr string, target Target, src oau
 	}, nil
 }
 
-// SetStores attaches persistent per-world profile and waypoint stores to the proxy.
 // SetHacksPath sets where hack module settings are saved.
 func (p *Proxy) SetHacksPath(path string) {
 	p.mu.Lock()
@@ -340,6 +339,7 @@ func (p *Proxy) SetHacksPath(path string) {
 	p.hacksPath = path
 }
 
+// SetStores attaches persistent per-world profile and waypoint stores to the proxy.
 func (p *Proxy) SetStores(profiles *config.ProfileStore, waypoints *nav.WaypointStore) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -409,7 +409,7 @@ func (p *Proxy) HackSetEnabled(id string, on bool) error {
 		if s := p.activeSession(); s != nil {
 			return s.setWorldModuleEnabled(id, on)
 		}
-		return ErrNotInGame
+		return p.updateSavedTools(func(prof *config.WorldProfile) error { return setProfileTool(prof, id, on) })
 	}
 	if m, err := p.activeHacks(); err == nil {
 		return m.SetEnabled(id, on)
@@ -427,7 +427,7 @@ func (p *Proxy) HackSet(id, setting, value string) error {
 		if s := p.activeSession(); s != nil {
 			return s.setWorldModuleSetting(id, setting, value)
 		}
-		return ErrNotInGame
+		return p.updateSavedTools(func(prof *config.WorldProfile) error { return setProfileToolSetting(prof, id, setting, value) })
 	}
 	if m, err := p.activeHacks(); err == nil {
 		return m.Set(id, setting, value)
@@ -456,11 +456,20 @@ func (p *Proxy) RunCommand(line string) error {
 	p.mu.RUnlock()
 	if active == nil {
 		if strings.EqualFold(line, ".panic") && hacksPath != "" {
-			return hack.PanicFile(hacksPath)
+			if err := hack.PanicFile(hacksPath); err != nil {
+				return err
+			}
+			if err := p.updateSavedTools(clearProfileTools); !errors.Is(err, ErrNotInGame) { // no world chosen yet: no tools to turn off
+				return err
+			}
+			return nil
 		}
 		return ErrNotInGame
 	}
-	return active.command(line)
+	if err := active.command(line); !errors.Is(err, errDeliberateCut) { // a cut that was asked for did what it should
+		return err
+	}
+	return nil
 }
 
 // Feed returns the proxy chat messages newer than after (command replies, module notices).
@@ -495,6 +504,7 @@ func (p *Proxy) LiveState() (hack.LiveState, error) {
 			st.Jobs = append(st.Jobs, "cut")
 		} else if s.cutIdle > 0 {
 			st.Cut = fmt.Sprintf("idle (%ds)", int(s.cutIdle/time.Second))
+			st.Jobs = append(st.Jobs, "cut")
 		}
 		s.mu.Unlock()
 	}
@@ -643,7 +653,32 @@ func (p *Proxy) Serve() error {
 	}
 }
 
+// staleSessionWaits are the pauses between joins while the server still counts a connection that was cut
+// off (the proxy or PC died) as playing. Few, because every join signs in again.
+var staleSessionWaits = []time.Duration{7 * time.Second, 7 * time.Second, 7 * time.Second}
+
+func isStaleSession(err error) bool {
+	var d *minecraft.DisconnectPacketError
+	return errors.As(err, &d) && (d.Reason == packet.DisconnectReasonServerIdConflict || strings.Contains(d.Message, "serverIdConflict"))
+}
+
 func (p *Proxy) dial(ctx context.Context, conn *minecraft.Conn, target Target) (*minecraft.Conn, error) {
+	for _, wait := range staleSessionWaits {
+		server, err := p.dialOnce(ctx, conn, target)
+		if !isStaleSession(err) {
+			return server, err
+		}
+		p.log.Info("the server still has the last connection of this player, trying again", "in", wait)
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(wait):
+		}
+	}
+	return p.dialOnce(ctx, conn, target)
+}
+
+func (p *Proxy) dialOnce(ctx context.Context, conn *minecraft.Conn, target Target) (*minecraft.Conn, error) {
 	network, addr, err := target.Resolve(ctx)
 	if err != nil {
 		return nil, err
@@ -741,6 +776,7 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 		target:         target,
 		hashed:         gd.UseBlockNetworkIDHashes,
 		entityID:       gd.EntityRuntimeID,
+		seed:           gd.WorldSeed,
 		privateAllowed: allowed,
 		privateReason:  reason,
 		chunks:         xray.NewChunkCache(xray.DefaultMaxColumns),
@@ -782,8 +818,7 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 		}
 	}
 
-	// Load saved non-intrusive preferences (X-ray preset, style & favorites) for this target only.
-	// Session toggles remain predictable (off/world-default) on fresh join until applied.
+	// The saved ore filter and favorites of this target; restoreTools turns the tools themselves on.
 	if s.privateAllowed && s.profiles != nil && s.target.ID != "" {
 		saved := s.profiles.Get(s.target.ID)
 		if f, err := xray.NewFilter(xray.Config{
@@ -856,6 +891,7 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 				return xray.BlockState(id)
 			}
 			w.BlockIDAt = chunks.BlockAt
+			w.WaterloggedAt = chunks.WaterloggedAt
 			w.BlockIDsSub = chunks.SubChunkIDs
 			w.ChunkRevision = chunks.Revision
 			w.ScanBlocksNear = func(dim int32, px, py, pz, radius float32, match func(uint32) bool) []hack.BlockHit {
@@ -871,6 +907,7 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 			}
 		}
 		s.hacks = hack.NewManager(hackCtx{s}, w, hacksPath, hack.All())
+		s.hacks.SetWorldTools(s.worldPresetState, s.applyWorldPresetState)
 		if mod, ok := s.hacks.Module("autobuilder"); ok {
 			ab := mod.(*hack.AutoBuilder)
 			ab.SetWalker(p.walkerOrNil())
@@ -915,6 +952,7 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 		if err := p.bindAutoBuild(s, conn.IdentityData()); err != nil && log != nil {
 			log.Warn("AutoBuild job recovery", "err", err)
 		}
+		s.restoreTools()
 		p.applyAutoPreset(s)
 	}
 

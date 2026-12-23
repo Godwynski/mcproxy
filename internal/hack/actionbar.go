@@ -9,9 +9,10 @@ import (
 
 // Actionbar priority tiers so urgent alerts are never overwritten by passive HUD updates.
 const (
-	ActionbarHUD    = 10 // Passive HUD telemetry (Actionbar HUD, Elytra glide stats)
-	ActionbarWarn   = 50 // Warnings (VitalsHUD low HP/armour, Elytra wall/landing warning)
-	ActionbarDanger = 80 // Immediate danger (DangerAlert creeper/warden)
+	ActionbarHUD    = 10 // The coordinates line, shown whenever nothing else is
+	ActionbarTask   = 30 // What you are doing now (AutoBuild progress, Elytra flight line)
+	ActionbarWarn   = 50 // Warnings and finds (low HP/armour, wall ahead, lava near, ancient debris)
+	ActionbarDanger = 80 // Immediate danger (creeper/warden, lava behind the block you mine)
 )
 
 type actionbarState struct {
@@ -40,29 +41,26 @@ func (w *World) ShowActionbar(ctx Ctx, priority int, text string, remainTicks, f
 
 	return ctx.SendToClient(&packet.SetTitle{
 		ActionType:      packet.TitleActionSetActionBar,
-		Text:            text,
+		Text:            GameText(text),
 		FadeInDuration:  0,
 		RemainDuration:  remainTicks,
 		FadeOutDuration: fadeOutTicks,
 	})
 }
 
-// ClearActionbar clears the actionbar only if priority is at least as high as the active message.
-func (w *World) ClearActionbar(ctx Ctx, priority int) error {
-	if ctx == nil || w == nil {
-		return nil
+// ReleaseActionbar gives the line up, unless a more important message holds it. The game fades the old text
+// within 3 seconds by itself: no packet removes it sooner, and a title "clear" only wipes the server's titles.
+func (w *World) ReleaseActionbar(priority int) {
+	if w == nil {
+		return
 	}
-	now := time.Now()
 	w.actionbar.mu.Lock()
-	if now.Before(w.actionbar.expires) && priority < w.actionbar.priority {
-		w.actionbar.mu.Unlock()
-		return nil
+	defer w.actionbar.mu.Unlock()
+	if time.Now().Before(w.actionbar.expires) && priority < w.actionbar.priority {
+		return
 	}
 	w.actionbar.priority = 0
 	w.actionbar.expires = time.Time{}
-	w.actionbar.mu.Unlock()
-
-	return ctx.SendToClient(&packet.SetTitle{ActionType: packet.TitleActionClear})
 }
 
 // ActionbarBusy reports whether a message with priority strictly greater than minPriority is

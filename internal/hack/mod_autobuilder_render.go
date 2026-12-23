@@ -154,8 +154,11 @@ func formatBuilderBlockHint(b mcstructure.PlacedBlock) string {
 	if open, ok := stateHintBool(b.States["open_bit"]); ok && open {
 		cues = append(cues, "open")
 	}
-	if b.DoublePlace {
-		cues = append(cues, "2x")
+	if n := b.Items(); n > 1 {
+		cues = append(cues, fmt.Sprintf("%dx", n))
+	}
+	if tool := mcstructure.Tool(b.Name); tool != "" {
+		cues = append(cues, plainName(b.ItemName)+", then a "+plainName(tool))
 	}
 	if len(cues) == 0 {
 		return name
@@ -490,13 +493,12 @@ func (m *AutoBuilder) clearHologram(ctx Ctx) error {
 
 func (m *AutoBuilder) syncHUD(ctx Ctx, w *World) error {
 	if ctx == nil || w == nil || m.blueprint == nil {
-		return m.clearHUD(ctx)
+		m.clearHUD(w)
+		return nil
 	}
 	// Defer actionbar to VitalsHUD when player HP is critically low.
 	if w.Self.Health > 0 && w.Self.Health <= 8 {
-		if m.hudActive {
-			return m.clearHUD(ctx)
-		}
+		m.clearHUD(w)
 		return nil
 	}
 
@@ -560,33 +562,24 @@ func (m *AutoBuilder) syncHUD(ctx Ctx, w *World) error {
 	entering := !m.hudActive
 	changed := text != m.hudLastText
 	m.hudTicks++
-	if !entering && !changed && m.hudTicks < builderHUDTicks {
-		return nil
+	if !entering && !changed && (m.hudTicks < builderHUDTicks || st.total > 0 && st.remaining == 0) {
+		return nil // a finished build says "Done" once, then leaves the line to the coordinates
 	}
 
 	m.hudActive = true
 	m.hudLastText = text
 	m.hudTicks = 0
-	return ctx.SendToClient(&packet.SetTitle{
-		ActionType:      packet.TitleActionSetActionBar,
-		Text:            text,
-		FadeInDuration:  0,
-		RemainDuration:  30,
-		FadeOutDuration: 5,
-	})
+	return w.ShowActionbar(ctx, ActionbarTask, text, 30, 5)
 }
 
-func (m *AutoBuilder) clearHUD(ctx Ctx) error {
+func (m *AutoBuilder) clearHUD(w *World) {
 	if !m.hudActive {
-		return nil
+		return
 	}
 	m.hudActive = false
 	m.hudLastText = ""
 	m.hudTicks = 0
-	if ctx == nil {
-		return nil
-	}
-	return ctx.SendToClient(&packet.SetTitle{ActionType: packet.TitleActionClear})
+	w.ReleaseActionbar(ActionbarTask)
 }
 
 // enablePeek sends client-only UpdateBlock packets for up to builderMaxPeek closest empty

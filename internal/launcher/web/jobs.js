@@ -97,7 +97,7 @@
     renderStrip();
     if (!isViewVisible("jobs")) showView("jobs");
     window.dispatchEvent(new CustomEvent("launcher:job", { detail: id }));
-    if (id === "macros") loadMacros(true);
+    if (id === "macros") loadMacros();
     renderSettings();
   }
   window.showJob = showJob;
@@ -109,7 +109,7 @@
     const note = byId("jobs-note");
     note.hidden = inGame;
     if (!inGame) note.textContent = health ? "Join a game to run jobs. Options you change now are kept." : "The proxy is not running. Start proxy.exe to run jobs.";
-    for (const b of document.querySelectorAll("#view-jobs .job-go button, #view-jobs .area-picker button[data-cmd], #goto-form button[type=submit], #view-jobs .nudge-pad button")) {
+    for (const b of document.querySelectorAll("#view-jobs .job-panel :is(.job-go button, button[data-cmd], .area-picker .together button, button[type=submit], .nudge-pad button, #place-block-btn, #cut-arm, #cut-idle, #t3-here, #goto-here)")) {
       if (b.closest("#job-build") || b.closest("#job-macros")) continue;
       if (b.dataset.title0 === undefined) b.dataset.title0 = b.title || "";
       b.disabled = !inGame;
@@ -212,17 +212,28 @@
 
   // ---------- panel actions ----------
   const clampInt = (id, lo, hi, def) => Math.max(lo, Math.min(hi, Math.floor(Number(byId(id).value) || def)));
-  byId("miner-move").addEventListener("change", (e) => runCommand(".set diamondminer move " + e.target.value));
-  byId("miner-unsafe").addEventListener("change", (e) => runCommand(".miner unsafe " + (e.target.checked ? "on" : "off")));
-  byId("area-mode").addEventListener("change", (e) => runCommand(".miner area mode " + e.target.value));
-  byId("area-fill-floor").addEventListener("change", (e) => runCommand(".set diamondminer areaFillFloor " + (e.target.checked ? "on" : "off")));
-  byId("area-plug-fluids").addEventListener("change", (e) => runCommand(".set diamondminer areaPlugFluids " + (e.target.checked ? "on" : "off")));
-  byId("area-free-look").addEventListener("change", (e) => runCommand(".set diamondminer lookAtMining " + (e.target.checked ? "off" : "on")));
-  byId("area-unsafe").addEventListener("change", (e) => runCommand(".miner area unsafe " + (e.target.checked ? "on" : "off")));
+  // An option is a module setting, saved at once, in game or not. These four also have a command that
+  // tells a job already running about the change.
+  const LIVE_OPTIONS = { "diamondminer unsafe": ".miner unsafe", "diamondminer areaMode": ".miner area mode", "diamondminer areaUnsafe": ".miner area unsafe", "autoplacer mode": ".place mode" };
+  function option(controlId, module, setting, read = (n) => (n.type === "checkbox" ? n.checked : n.value)) {
+    byId(controlId).addEventListener("change", (e) => {
+      const value = read(e.target), cmd = LIVE_OPTIONS[module + " " + setting];
+      if (cmd && inGame) runCommand(cmd + " " + (value === true ? "on" : value === false ? "off" : value));
+      else window.setOption(module, setting, value);
+    });
+  }
+  option("miner-move", "diamondminer", "move");
+  option("miner-unsafe", "diamondminer", "unsafe");
+  option("area-mode", "diamondminer", "areaMode");
+  option("area-fill-floor", "diamondminer", "areaFillFloor");
+  option("area-plug-fluids", "diamondminer", "areaPlugFluids");
+  option("area-free-look", "diamondminer", "lookAtMining", (n) => !n.checked);
+  option("area-unsafe", "diamondminer", "areaUnsafe");
   byId("area-start").addEventListener("click", () => runCommand(".miner area start " + (byId("area-mode").value || "top")));
   byId("area-down-1").addEventListener("click", () => runCommand(".miner area down 1"));
   byId("area-down-2").addEventListener("click", () => runCommand(".miner area down 2"));
-  byId("place-mode").addEventListener("change", (e) => { runCommand(".place mode " + e.target.value); applyRunning(); });
+  option("place-mode", "autoplacer", "mode");
+  byId("place-mode").addEventListener("change", applyRunning);
   byId("place-wall-btn").addEventListener("click", () => runCommand(`.place wall ${clampInt("place-wall-len", 1, 500, 16)} ${clampInt("place-wall-h", 1, 256, 4)}`));
   byId("place-floor-btn").addEventListener("click", () => runCommand(`.place floor ${clampInt("place-floor-w", 1, 256, 16)} ${clampInt("place-floor-len", 1, 256, 16)}`));
   function applyPlaceBlock() { runCommand(".place block " + (byId("place-block").value.trim() || "held")); }
@@ -234,13 +245,10 @@
   const tunnelLen = (id = "tunnel-len") => Math.max(0, Math.floor(Number(byId(id).value) || 0));
   byId("tunnel-debris-start").addEventListener("click", () => runCommand(`.autotunnel start debris ${tunnelLen()}`));
   byId("tunnel-start").addEventListener("click", () => runCommand(`.autotunnel start regular ${byId("tunnel-dir").value || "facing"} ${tunnelLen()}`));
-  byId("tunnel-dir").addEventListener("change", (e) => runCommand(".set autotunnel direction " + e.target.value));
-  byId("tunnel-quit").addEventListener("change", (e) => runCommand(`.set autotunnel quit_on_stop ${e.target.checked ? "on" : "off"}`));
-  byId("tunnel-food").addEventListener("change", (e) => {
-    const v = clampInt("tunnel-food", 0, 64, 0);
-    e.target.value = String(v);
-    runCommand(".set autotunnel food_reserve " + v);
-  });
+  option("tunnel-dir", "autotunnel", "direction");
+  option("tunnel-quit", "autotunnel", "quit_on_stop");
+  option("tunnel-food", "autotunnel", "food_reserve", (n) => (n.value = String(clampInt("tunnel-food", 0, 64, 0))));
+  option("tunnel-len", "autotunnel", "length", () => tunnelLen());
 
   byId("tunnel3x3-start").addEventListener("click", () => runCommand(`.autotunnel start 3x3 ${byId("t3-dir").value || "facing"} ${tunnelLen("tunnel-len")}`));
   byId("t3-to-form").addEventListener("submit", (e) => {
@@ -253,7 +261,7 @@
     const s = window.liveState();
     if (!s) { toast("Waiting for your position: join a game first.", { error: true }); return; }
     byId("t3-x").value = Math.floor(s.x);
-    byId("t3-y").value = Math.floor(s.y + 0.001);
+    byId("t3-y").value = standY(s.y);
     byId("t3-z").value = Math.floor(s.z);
   });
   window.setTunnel3x3Target = (x, y, z) => {
@@ -264,10 +272,10 @@
     showJob("tunnel");
     toast("Target set. Press Tunnel to when ready.");
   };
-  byId("t3-dir").addEventListener("change", (e) => runCommand(".set autotunnel direction " + e.target.value));
-  byId("t3-walk").addEventListener("change", (e) => runCommand(".set autotunnel walk_mode " + e.target.value));
-  byId("t3-pace").addEventListener("change", (e) => runCommand(".set autotunnel pace " + e.target.value));
-  byId("t3-slope").addEventListener("change", (e) => runCommand(".set autotunnel slope " + e.target.value));
+  option("t3-dir", "autotunnel", "direction");
+  option("t3-walk", "autotunnel", "walk_mode");
+  option("t3-pace", "autotunnel", "pace");
+  option("t3-slope", "autotunnel", "slope");
   for (const [id, key] of [
     ["t3-dig", "dig_interior"],
     ["t3-floor", "build_floor"],
@@ -276,7 +284,7 @@
     ["t3-lava", "clear_lava"],
     ["t3-mend", "mend_pick"],
   ]) {
-    byId(id).addEventListener("change", (e) => runCommand(`.set autotunnel ${key} ${e.target.checked ? "on" : "off"}`));
+    option(id, "autotunnel", key);
   }
   byId("surface-start").addEventListener("click", () => {
     const y = byId("surface-y").value.trim();
@@ -292,7 +300,7 @@
     const s = window.liveState();
     if (!s) { toast("Waiting for your position: join a game first.", { error: true }); return; }
     byId("goto-x").value = Math.floor(s.x);
-    byId("goto-y").value = Math.floor(s.y + 0.001);
+    byId("goto-y").value = standY(s.y);
     byId("goto-z").value = Math.floor(s.z);
   });
   byId("efly-form").addEventListener("submit", (e) => {
@@ -308,7 +316,15 @@
   // ---------- macros ----------
   const macroMsg = byId("macros-msg");
   const editor = byId("macros-editor");
-  async function loadMacros(updateEditor) {
+  let saved = "";      // the file as last loaded; the editor differs from it while you are editing
+  const edited = () => editor.value !== saved;
+  const showEdited = () => {
+    const revert = byId("macro-revert");
+    revert.disabled = !edited();
+    revert.title = revert.disabled ? "There are no edits to undo." : "";
+  };
+  // Refreshes the list, and the editor too unless it holds edits that are not saved yet.
+  async function loadMacros() {
     try {
       const d = await request("/api/macros");
       byId("macros-path").textContent = d.path || "";
@@ -325,15 +341,25 @@
         b.addEventListener("click", () => macroAction(m.running ? "stop" : "run", m.name));
         const end = el("span", "end"); end.append(b); li.append(end);
         return li;
-      }) : [el("li", "muted", "No macros yet. Open “Edit macros.json” below to add one.")]));
-      if (updateEditor && document.activeElement !== editor) editor.value = d.raw || "";
+      }) : [el("li", "muted", "No macros yet. Open “Edit macros” below and choose Add an example.")]));
+      const keep = edited();
+      saved = d.raw || "";
+      if (!keep) editor.value = saved;
+      showEdited();
     } catch (e) { macroMsg.textContent = e.message; }
   }
   async function macroAction(action, name) {
     try { await request("/api/macros", { action, name: name || "" }); macroMsg.textContent = ""; }
     catch (e) { macroMsg.textContent = e.message; }
-    loadMacros(false);
+    loadMacros();
   }
+  editor.addEventListener("input", showEdited);
+  byId("macro-revert").addEventListener("click", () => { editor.value = saved; macroMsg.textContent = ""; showEdited(); });
+  byId("macro-example").addEventListener("click", () => {
+    try { editor.value = withExampleMacro(editor.value); macroMsg.textContent = "Example added. Change it, then choose Check and save."; }
+    catch (e) { macroMsg.textContent = "Fix the text first: " + e.message; }
+    showEdited();
+  });
   byId("reload-btn").addEventListener("click", () => macroAction("reload"));
   byId("stop-all-btn").addEventListener("click", () => macroAction("stop", ""));
   byId("save-btn").addEventListener("click", async () => {
@@ -342,10 +368,11 @@
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error || "Save failed.");
       macroMsg.textContent = "Saved.";
-      loadMacros(true);
+      saved = editor.value;
+      loadMacros();
     } catch (e) { macroMsg.textContent = e.message; }
   });
-  setInterval(() => { if (window.isJobVisible("macros") && !document.hidden) loadMacros(false); }, 5000);
+  setInterval(() => { if (window.isJobVisible("macros") && !document.hidden) loadMacros(); }, 5000);
 
   window.addEventListener("launcher:view", (e) => { if (e.detail === "jobs") showJob(current); });
   setTunnelMode(tunnelMode);

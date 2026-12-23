@@ -98,12 +98,13 @@ func (m *ChatLog) OnServerPacket(_ Ctx, _ *World, pk packet.Packet) (packet.Pack
 		return pk, false
 	}
 	msg := formatTextPacket(p)
-	muted := m.mutes.ShouldMute(p.SourceName, msg, m.mutedWords.Value)
+	sender := social.StripFormatting(p.SourceName) // servers send "Alex§r"
+	muted := m.mutes.ShouldMute(sender, msg, m.mutedWords.Value)
 	entry := social.ChatEntry{
 		Time:    m.now().UTC(),
 		Type:    typeName,
-		Sender:  p.SourceName,
-		Friend:  IsFriend(p.SourceName),
+		Sender:  sender,
+		Friend:  IsFriend(sender),
 		Message: msg,
 		Muted:   muted,
 	}
@@ -188,9 +189,5 @@ func chatTextType(t byte) (string, bool) {
 }
 
 func formatTextPacket(p *packet.Text) string {
-	msg := p.Message
-	if p.TextType == packet.TextTypeTranslation && len(p.Parameters) > 0 {
-		return msg + " [" + strings.Join(p.Parameters, ", ") + "]"
-	}
-	return msg
+	return social.ReadableText(p.Message, p.Parameters)
 }

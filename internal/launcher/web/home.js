@@ -21,6 +21,7 @@
   function updatePlayButton(button, state) {
     button.textContent = state.label;
     button.disabled = state.disabled;
+    button.title = state.disabled ? state.why || "One moment." : "";
     button.dataset.action = state.action;
     button.classList.toggle("is-busy", state.pulse);
   }
@@ -30,7 +31,7 @@
     const state = joinState(h, realm);
     quickPlay.hidden = !realm || inGame || isViewVisible("home") || state.action === "open-hacks";
     updatePlayButton(quickPlay, state);
-    quickPlay.title = state.label;
+    quickPlay.title ||= state.label;
   }
 
   function joinRealm(realm) {
@@ -59,6 +60,9 @@
     updatePlayButton(byId("current-play"), joinState(h, realm));
     renderQuickPlay(h);
     renderChecks(byId("join-faults"), h, true);
+    const fold = byId("worlds-fold"); // what it says is out of date without the proxy
+    if (h && fold.hidden && fold.open) loadWorlds();
+    fold.hidden = !h;
     if (!h) {
       rebuild(byId("realm-list"), "offline", () => [el("li", "muted", "The proxy is not running. Start proxy.exe (or scripts\\start.ps1); this page reconnects by itself.")]);
       return;
@@ -150,7 +154,7 @@
     const dim = DIM[s.dimension] || "overworld";
     const dimTag = el("span", "dim-tag", dim[0].toUpperCase() + dim.slice(1));
     dimTag.dataset.dim = dim;
-    const at = [["x", s.x], ["y", s.y + 0.001], ["z", s.z]].map(([axis, v]) => [axis, Math.floor(v)]);
+    const at = [["x", s.x], ["y", standY(s.y)], ["z", s.z]].map(([axis, v]) => [axis, Math.floor(v)]);
     // Keep the button itself between polls, so a click or keyboard focus is never lost.
     let pos = vitals.querySelector(".pos");
     if (!pos) {
@@ -226,7 +230,7 @@
 
   // Extra buttons for the two jobs you steer by hand.
   function jobPad(j) {
-    if (j.id === "move") {
+    if (j.id === "move" && !j.running) {
       return ["left", "forward", "back", "right"].map((dir) => {
         const b = rowButton(j, "", `.nudge ${dir} 3`, `Nudge ${dir} 3 blocks`, " icon-btn");
         b.setAttribute("aria-label", "Nudge " + dir);
@@ -252,7 +256,7 @@
     open.append(iconWell(j.icon), text);
     const act = el("span", "job-act");
     act.append(...jobPad(j));
-    const stop = j.running || j.id === "move"; // a nudge is over before the next poll, so Move always offers Stop
+    const stop = j.running;
     const line = stop ? j.stop : start;
     if (line) {
       const verb = j.id === "cut" ? (stop ? "Disarm" : "Arm") : stop ? "Stop" : "Start";
@@ -262,7 +266,7 @@
       b.setAttribute("aria-label", verb + " " + j.label);
       b.title = stop ? verb + " " + j.label : !inGame ? "Join a game first." : j.id === "cut" ? "Cut after the next inventory move" : "Start " + j.label + " with its last settings";
       b.disabled = !inGame;
-      b.addEventListener("click", () => runCommand(line, j.id === "cut" || j.id === "move" ? undefined : { toast: (stop ? "Stopping " : "Starting ") + j.label }));
+      b.addEventListener("click", () => runCommand(line, { toast: (stop ? "Stopping " : "Starting ") + j.label }));
       act.append(b);
     }
     row.append(open, act);
@@ -303,8 +307,8 @@
     return tile(m, on, (on || m.state === "Off") && (inGame || !m.transient), () => window.toggleModule?.(m.hack_id, !on));
   }
   function worldTile(m) {
-    const t = worldToggle(m);
-    return tile(m, t.on, inGame && m.available !== false, () => runCommand(t.command));
+    const { on } = worldToggle(m);
+    return tile(m, on, m.available !== false, () => window.toggleModule?.(m.id, !on));
   }
 
   function renderQuick(data) {
@@ -324,27 +328,18 @@
   // ================= X-ray =================
   function renderVisibility(items) {
     const xray = items.find((m) => m.id === "xray");
-    const mode = xrayMode(xray?.state);
+    const mode = xrayMode(xray);
     for (const b of document.querySelectorAll("[data-xray]")) {
       b.setAttribute("aria-pressed", String(b.dataset.xray === mode));
       b.disabled = !inGame;
     }
-    const xrayPreset = byId("xray-preset");
-    xrayPreset.disabled = !inGame;
-    const st = String(xray?.state || "").toLowerCase();
-    if (document.activeElement !== xrayPreset) {
-      if (st.includes("overworld")) xrayPreset.value = "overworld";
-      else if (st.includes("nether")) xrayPreset.value = "nether";
-      else if (st.includes("all")) xrayPreset.value = "all";
-    }
     const xraySearch = byId("xray-search");
     xraySearch.disabled = !inGame;
-    const mSearch = String(xray?.state || "").match(/Search:\s*([^,)]+)/i);
-    if (document.activeElement !== xraySearch) xraySearch.value = mSearch ? mSearch[1].trim() : "";
-    byId("xray-search-clear").hidden = !mSearch;
+    const block = xray?.controls?.find((c) => c.id === "search")?.value || "";
+    if (document.activeElement !== xraySearch) xraySearch.value = block;
+    byId("xray-search-clear").hidden = !block;
   }
-  byId("xray-settings-btn")?.addEventListener("click", () => window.focusModule?.("xray"));
-  byId("xray-preset").addEventListener("change", (e) => runCommand(".xray " + e.target.value));
+  byId("xray-custom").addEventListener("click", () => window.focusModule?.("xray"));
   byId("xray-search-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const q = byId("xray-search").value.trim();

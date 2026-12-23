@@ -138,7 +138,7 @@ function strataBlock(dim, y, col, row) {
       for (const li of marks.children) li.classList.toggle("near", Boolean(near) && Number(li.dataset.y) === near.y);
     }
     if (!state) return;
-    const y = Math.floor(state.y + 0.001);
+    const y = standY(state.y);
     you.style.top = depthFraction(state.dimension, state.y) * 100 + "%";
     byId("core-y").textContent = y;
     you.setAttribute("aria-label", "You are at height " + y);

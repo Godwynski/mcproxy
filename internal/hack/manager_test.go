@@ -30,6 +30,7 @@ type mgrTestMod struct {
 	clientCalls int
 	serverCalls int
 	disableCnt  int
+	enableErr   error
 	onClient    func(pk packet.Packet) (packet.Packet, bool)
 	onServer    func(pk packet.Packet) (packet.Packet, bool)
 }
@@ -44,6 +45,8 @@ func newMgrTestMod(id, name, cat string) *mgrTestMod {
 		flag:  b.Bool("flag", "Flag", false),
 	}
 }
+
+func (m *mgrTestMod) OnEnable(Ctx, *World) error { return m.enableErr }
 
 func (m *mgrTestMod) OnDisable(Ctx, *World) error {
 	m.disableCnt++
@@ -172,6 +175,156 @@ func TestManagerCommands(t *testing.T) {
 	handled, err = m.Command(".definitelynotacommand")
 	if handled || err != nil {
 		t.Fatalf("unknown command: handled=%v err=%v, want false, nil", handled, err)
+	}
+}
+
+func TestModuleCommandTakesOnAndOff(t *testing.T) {
+	ctx := &fakeCtx{}
+	as := NewAutoSprint()
+	m := NewManager(ctx, testWorld(), "", []Module{as})
+	for _, step := range []struct {
+		line string
+		on   bool
+		said string
+	}{
+		{".autosprint on", true, "AutoSprint §aON"},
+		{".autosprint ON", true, "AutoSprint is already ON."},
+		{".t autosprint off", false, "AutoSprint §cOFF"},
+		{".t auto sprint off", false, "AutoSprint is already OFF."},
+		{".t auto sprint", true, "AutoSprint §aON"},
+		{".autosprint maybe", true, "Usage: .autosprint [on|off], or .autosprint <setting> <value>   (see .info autosprint)"},
+		{".t nothere on", true, `unknown module "nothere"`},
+	} {
+		ctx.said = nil
+		if handled, err := m.Command(step.line); !handled || err != nil {
+			t.Fatalf("%s: handled=%v err=%v", step.line, handled, err)
+		}
+		if as.Enabled() != step.on || len(ctx.said) != 1 || ctx.said[0] != step.said {
+			t.Errorf("%s: on=%v said=%q, want on=%v said=%q", step.line, as.Enabled(), ctx.said, step.on, step.said)
+		}
+	}
+}
+
+// Modules with commands of their own answered ".blockesp on" with their usage text.
+func TestOnAndOffWorkForModulesWithTheirOwnCommands(t *testing.T) {
+	ctx := &fakeCtx{}
+	m := NewManager(ctx, testWorld(), "", []Module{NewBlockESP(), NewAutoTunnel(), NewSurface()})
+	say := func(line string) string {
+		t.Helper()
+		ctx.said = nil
+		if handled, err := m.Command(line); !handled || err != nil {
+			t.Fatalf("%s: handled=%v err=%v", line, handled, err)
+		}
+		return strings.Join(ctx.said, "\n")
+	}
+	if got := say(".blockesp on"); got != "BlockESP §aON" {
+		t.Errorf(".blockesp on: %q", got)
+	}
+	if got := say(".blockesp off"); got != "BlockESP §cOFF" {
+		t.Errorf(".blockesp off: %q", got)
+	}
+	for _, line := range []string{".blockesp off", ".autotunnel off", ".surface off"} {
+		if got := say(line); !strings.HasSuffix(got, "is already OFF.") {
+			t.Errorf("%s: %q", line, got)
+		}
+	}
+	// Their own commands still reach them.
+	say(".blockesp furnaces")
+	if got := say(".blockesp list"); !strings.Contains(got, "furnaces") {
+		t.Errorf("furnaces are shown but not listed: %q", got)
+	}
+	if got := say(".blockesp what"); !strings.Contains(got, "add <block>") {
+		t.Errorf("unknown word: %q", got)
+	}
+}
+
+func TestSwitchingOnSaysWhenThereIsNothingToTarget(t *testing.T) {
+	ctx := &fakeCtx{}
+	tr, esp := NewTracers(), NewESP()
+	m := NewManager(ctx, testWorld(), "", []Module{tr, esp, NewAutoSprint()})
+	reply := func(id string) string {
+		t.Helper()
+		ctx.said = nil
+		if err := m.SetEnabled(id, true); err != nil {
+			t.Fatal(err)
+		}
+		_ = m.SetEnabled(id, false)
+		return ctx.said[0]
+	}
+	if got := reply("tracers"); got != "Tracers §aON" {
+		t.Errorf("default Tracers said %q", got)
+	}
+	tr.who.players.Value = false
+	if got := reply("tracers"); !strings.Contains(got, "nothing to do") {
+		t.Errorf("Tracers without targets said %q", got)
+	}
+	esp.who.players.Value, esp.who.hostile.Value, esp.who.passive.Value, esp.items.Value = false, false, false, true
+	if got := reply("esp"); got != "ESP §aON" {
+		t.Errorf("ESP for items only said %q", got)
+	}
+	if got := reply("autosprint"); got != "AutoSprint §aON" {
+		t.Errorf("a module without targets said %q", got)
+	}
+}
+
+func TestManagerReportsModulesThatWillNotStart(t *testing.T) {
+	ctx := &fakeCtx{}
+	bad := newMgrTestMod("alpha", "Alpha", CatCombat)
+	bad.enableErr = errors.New("no structure file")
+	path := filepath.Join(t.TempDir(), "hacks.json")
+	m := NewManager(ctx, testWorld(), path, []Module{bad})
+
+	for name, start := range map[string]func() error{
+		"SetEnabled": func() error { return m.SetEnabled("alpha", true) },
+		"Toggle":     func() error { return m.Toggle("alpha") },
+	} {
+		ctx.said = nil
+		if err := start(); err == nil || !strings.Contains(err.Error(), "Alpha: no structure file") {
+			t.Fatalf("%s error = %v", name, err)
+		}
+		if bad.Enabled() || len(ctx.said) != 1 {
+			t.Fatalf("%s: enabled=%v said=%v, want off and told once", name, bad.Enabled(), ctx.said)
+		}
+	}
+	// A typed command replies once and must not return an error: that would end the game session.
+	for _, line := range []string{".alpha", ".t alpha"} {
+		ctx.said = nil
+		if handled, err := m.Command(line); !handled || err != nil || len(ctx.said) != 1 {
+			t.Fatalf("%s: handled=%v err=%v said=%v", line, handled, err, ctx.said)
+		}
+	}
+
+	// Loading a preset reports it as a warning.
+	bad.enableErr = nil
+	if err := m.SetEnabled("alpha", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SavePreset("p"); err != nil {
+		t.Fatal(err)
+	}
+	_ = m.SetEnabled("alpha", false)
+	bad.enableErr = errors.New("no structure file")
+	if warnings, err := m.LoadPreset("p"); err != nil || len(warnings) != 1 || !strings.Contains(warnings[0], "Alpha") {
+		t.Fatalf("LoadPreset warnings=%v err=%v", warnings, err)
+	}
+}
+
+func TestSetCommandRepliesWithTheStoredValue(t *testing.T) {
+	ctx := &fakeCtx{}
+	m := NewManager(ctx, testWorld(), "", []Module{newMgrTestMod("alpha", "Alpha", CatCombat)})
+	for line, want := range map[string]string{
+		".set alpha count 999":  "alpha.count = 20 (0 to 20)",
+		".alpha SPEED 0":        "alpha.speed = 1 (1 to 50)",
+		".set alpha mode safe":  "alpha.mode = Safe",
+		".set alpha count many": "",
+	} {
+		ctx.said = nil
+		if handled, err := m.Command(line); !handled || err != nil || len(ctx.said) != 1 {
+			t.Fatalf("%s: handled=%v err=%v said=%v", line, handled, err, ctx.said)
+		}
+		if want != "" && ctx.said[0] != want {
+			t.Errorf("%s replied %q, want %q", line, ctx.said[0], want)
+		}
 	}
 }
 
@@ -551,28 +704,6 @@ func TestSafeCallLogsPanicStack(t *testing.T) {
 	}
 }
 
-// AutoBuild must not guess 1.5 hardness for storage and ore blocks the shared table leaves out.
-func TestAutoBuilderKnowsHardnessOfCommonPlayerBlocks(t *testing.T) {
-	for name, want := range map[string]float64{
-		"minecraft:furnace": 3.5, "minecraft:ender_chest": 22.5, "minecraft:diamond_block": 5,
-		"minecraft:iron_block": 5, "minecraft:netherite_block": 50, "minecraft:chest": 2.5,
-	} {
-		if got, ok := inferBuilderBlockHardness(name); !ok || got != want {
-			t.Errorf("%s: hardness %v (ok %v), want %v", name, got, ok, want)
-		}
-	}
-	// A diamond pickaxe needs ~2.5x longer on a furnace than the old 1.5 guess allowed.
-	furnace, _ := autobuilderBreakTicks(nil, "minecraft:furnace", protocol.ItemInstance{})
-	stone, _ := autobuilderBreakTicks(nil, "minecraft:stone", protocol.ItemInstance{})
-	if furnace <= stone*2 {
-		t.Fatalf("furnace %d ticks vs stone %d: furnace still treated as soft", furnace, stone)
-	}
-	// AutoTunnel's safety stop on unknown blocks stays: chests remain outside blockHardness.
-	if _, known := blockHardness["chest"]; known {
-		t.Fatal("chest leaked into the shared hardness table")
-	}
-}
-
 // Web handlers (e.g. Proxy.MacroRun) read Enabled without the manager lock while the tick
 // goroutine toggles modules. Run with -race to check.
 func TestEnabledReadableWhileToggled(t *testing.T) {
@@ -916,5 +1047,32 @@ func TestManagerConcurrentSavesKeepLatestState(t *testing.T) {
 	}
 	if got := sf.Modules["persist"].Settings["count"]; got != want {
 		t.Fatalf("disk count = %q, want final in-memory count %q", got, want)
+	}
+}
+
+func TestModuleCommandsSaveSettingsAndAnswerStatus(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hacks.json")
+	ctx := &fakeCtx{}
+	m := NewManager(ctx, testWorld(), path, []Module{NewDiamondMiner(), NewAutoPlacer(), NewPacketMove()})
+	say := func(line string) string {
+		t.Helper()
+		ctx.said = nil
+		if handled, err := m.Command(line); !handled || err != nil || len(ctx.said) == 0 {
+			t.Fatalf("%s: handled=%v err=%v said=%v", line, handled, err, ctx.said)
+		}
+		return strings.Join(ctx.said, "\n")
+	}
+	say(".miner y -20")
+	miner, _ := findInfo(SavedInfos(path), "diamondminer")
+	if miner.Settings["targetY"] != "-20" {
+		t.Fatalf(".miner y was not saved: %+v", miner.Settings)
+	}
+	for _, line := range []string{".miner area status", ".place status"} {
+		if got := say(line); strings.Contains(got, "Usage") {
+			t.Errorf("%s printed usage: %q", line, got)
+		}
+	}
+	if got := say(".goto stop"); !strings.Contains(got, "not walking") {
+		t.Errorf(".goto stop while idle = %q", got)
 	}
 }

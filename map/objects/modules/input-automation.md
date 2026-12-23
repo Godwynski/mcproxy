@@ -19,10 +19,10 @@ Windows hotkeys (`hook_windows.go`) only fire when `keybind.MuMuInFront()` is tr
 ## Shape
 
 - `keybind.Store`: atomic JSON (`%APPDATA%/mcproxy/binds.json`) storing `Keys map[string]string` (defaults: `F12` `.panic`, `F6` `killaura`, `F7` `.xray`, `F8` `treechop`, `F9` `autowalk`) and `SneakDoubleTap` (default `autowalk`). A file that fails to parse is moved to `binds.json.bad`; one that cannot be read or moved is never written this run.
-- `keybind.Matcher` + `SneakDoubleTap`: matches key combos via Windows low-level hook (`cmd/proxy/main.go:211-224`) and observes Bedrock sneak flags in `proxy.session`.
+- `keybind.Matcher` + `SneakDoubleTap`: matches key combos via Windows low-level hook (`cmd/proxy/main.go:212-225`) and observes Bedrock sneak flags in `proxy.session`.
 - `macro.Engine`: stack-based stepper supporting repeats, waits, health-threshold latches, and interval triggers in deterministic round-robin order (`order`/`rr`); bridged via `internal/proxy/macro_bridge.go` and `internal/hack/mod_macro.go`.
 
-Citations: `internal/keybind/store.go:16-68`, `internal/keybind/matcher.go:5`, `internal/keybind/gesture.go:6`, `internal/macro/engine.go:11-60`, `internal/macro/types.go:62-67`, `cmd/proxy/main.go:211-224`.
+Citations: `internal/keybind/store.go:16-68`, `internal/keybind/matcher.go:5`, `internal/keybind/gesture.go:6`, `internal/macro/engine.go:11-60`, `internal/macro/types.go:62-67`, `cmd/proxy/main.go:212-225`.
 
 ## Connected to
 

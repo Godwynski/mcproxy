@@ -8,13 +8,14 @@ type Options struct {
 	AllowStepUp                              bool
 	MinY, MaxY                               int32
 	WalkTicks                                int
-	HeuristicWeight                          float64             // Zero uses 1.0. Values above 1 trade optimality for search speed.
-	HorizontalHeuristic                      bool                // Use only horizontal travel cost as a benchmark baseline.
-	Unsafe                                   bool                // Permit digging next to fluids, under falling blocks, and along unknown edges.
-	CoveredTunnel                            bool                // Only allow enclosed 1x2 tunnel cells (solid floor, ceiling, walls; never enter caves).
-	Walked                                   map[Pos]bool        // Previously walked tunnel body cells allowed as walls/ceiling in CoveredTunnel mode.
-	ReachBelow                               int32               // Extra cells below each target ore to treat as reachable standing goals (e.g. 4 for ceiling blocks).
-	Blocked                                  func(feet Pos) bool // Feet cells a route must never stand in (e.g. a soul sand floor, lava all around).
+	HeuristicWeight                          float64                 // Zero uses 1.0. Values above 1 trade optimality for search speed.
+	HorizontalHeuristic                      bool                    // Use only horizontal travel cost as a benchmark baseline.
+	Unsafe                                   bool                    // Permit digging next to fluids, under falling blocks, and along unknown edges.
+	CoveredTunnel                            bool                    // Only allow enclosed 1x2 tunnel cells (solid floor, ceiling, walls; never enter caves).
+	Walked                                   map[Pos]bool            // Previously walked tunnel body cells allowed as walls/ceiling in CoveredTunnel mode.
+	ReachBelow                               int32                   // Extra cells below each target ore to treat as reachable standing goals (e.g. 4 for ceiling blocks).
+	Blocked                                  func(feet Pos) bool     // Feet cells a route must never stand in (e.g. a soul sand floor, lava all around).
+	Steep                                    func(from, to Pos) bool // Steps between two feet cells that are too high to take.
 }
 
 func DefaultOptions() Options {
@@ -395,7 +396,7 @@ func CheckStep(g Grid, from Pos, s Step, o Options) ([]Pos, bool) {
 
 func move(g *pathGrid, from, to Pos, kind StepKind, o Options) (edge, int, bool) {
 	e := edge{kind: kind}
-	if o.Blocked != nil && o.Blocked(to) {
+	if o.Blocked != nil && o.Blocked(to) || o.Steep != nil && o.Steep(from, to) {
 		return e, 0, false
 	}
 	if !supportsAt(g, to.above(-1), o.Unsafe) {

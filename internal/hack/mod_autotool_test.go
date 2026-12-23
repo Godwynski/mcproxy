@@ -404,3 +404,40 @@ func TestAutoToolCrackBreakAndEfficiencyTiebreak(t *testing.T) {
 		t.Fatalf("after CrackBreak on dirt: HeldSlot = %d, want 5 (diamond shovel)", w.Self.HeldSlot)
 	}
 }
+
+func TestPreferredToolsKnowsBuildingBlocks(t *testing.T) {
+	for tool, blocks := range map[string][]string{
+		"axe": {"oak_stairs", "darkoak_standing_sign", "crimson_fence_gate", "wooden_door", "warped_slab", "bamboo_trapdoor",
+			"acacia_shelf", "ladder", "melon_block", "chiseled_bookshelf"},
+		"pickaxe": {"red_concrete", "brick_stairs", "nether_brick_fence", "quartz_stairs", "purpur_block", "iron_bars", "lantern",
+			"copper_door", "tuff_brick_wall", "packed_mud", "enchanting_table", "diorite_stairs"},
+		"shovel": {"white_concrete_powder", "mud"},
+		"hoe":    {"sculk_catalyst"},
+	} {
+		for _, b := range blocks {
+			if got := preferredTools("minecraft:" + b); len(got) == 0 || got[0] != tool {
+				t.Errorf("preferredTools(%s) = %v, want %s", b, got, tool)
+			}
+		}
+	}
+	for _, b := range []string{"oak_sapling", "warped_fungus", "glass", "torch", "bedrock"} {
+		if got := preferredTools("minecraft:" + b); len(got) != 0 {
+			t.Errorf("preferredTools(%s) = %v, want none", b, got)
+		}
+	}
+}
+
+func TestCopperToolsRankBetweenStoneAndIron(t *testing.T) {
+	stone, copper, iron := toolRank("minecraft:stone_pickaxe", "pickaxe"), toolRank("minecraft:copper_pickaxe", "pickaxe"), toolRank("minecraft:iron_pickaxe", "pickaxe")
+	if stone >= copper || copper >= iron {
+		t.Fatalf("stone %d, copper %d, iron %d", stone, copper, iron)
+	}
+	if copper < minPickaxeTier("iron_ore") || copper >= minPickaxeTier("diamond_ore") {
+		t.Fatalf("a copper pickaxe mines iron ore but not diamond ore (tier %d)", copper)
+	}
+	stoneTicks, _ := vanillaBreakTicks("minecraft:stone", "minecraft:stone_pickaxe")
+	copperTicks, ok := vanillaBreakTicks("minecraft:stone", "minecraft:copper_pickaxe")
+	if !ok || copperTicks >= stoneTicks {
+		t.Fatalf("copper takes %d ticks, stone %d", copperTicks, stoneTicks)
+	}
+}

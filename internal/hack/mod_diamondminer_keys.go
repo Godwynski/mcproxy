@@ -19,7 +19,9 @@ const (
 	keyCentreExit  = 0.06 // ...and stop once this close
 )
 
-func (m *DiamondMiner) keyMode() bool { return m.moveMode != nil && m.moveMode.Value == "keys" }
+func (m *DiamondMiner) keyMode() bool {
+	return m.moveMode != nil && (m.moveMode.Value == "keys" || m.moveMode.Value == "packet" && m.sv.keysFallback)
+}
 
 // holdCamera parks the camera on the nearest cardinal for the whole run.
 func (m *DiamondMiner) holdCamera() {

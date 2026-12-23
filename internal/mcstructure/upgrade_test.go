@@ -86,27 +86,46 @@ func TestParseUpgradesLegacyPalette(t *testing.T) {
 	}
 }
 
-func TestSameIgnoringNeighborShape(t *testing.T) {
+func TestSameWhenPlaced(t *testing.T) {
 	plan := map[string]any{"minecraft:corner": "none", "upside_down_bit": false, "weirdo_direction": int32(2)}
 	inner := HashBlockState("minecraft:birch_stairs", map[string]any{"minecraft:corner": "inner_left", "upside_down_bit": false, "weirdo_direction": int32(2)})
-	if !SameIgnoringNeighborShape(inner, "minecraft:birch_stairs", plan) {
+	if !SameWhenPlaced(inner, "minecraft:birch_stairs", plan) {
 		t.Fatal("a stair the game turned into an inner corner must still count as placed")
 	}
 	turned := HashBlockState("minecraft:birch_stairs", map[string]any{"minecraft:corner": "none", "upside_down_bit": false, "weirdo_direction": int32(1)})
-	if SameIgnoringNeighborShape(turned, "minecraft:birch_stairs", plan) {
+	if SameWhenPlaced(turned, "minecraft:birch_stairs", plan) {
 		t.Fatal("a stair facing the wrong way must not count as placed")
 	}
-	if SameIgnoringNeighborShape(inner, "minecraft:oak_stairs", plan) {
+	if SameWhenPlaced(inner, "minecraft:oak_stairs", plan) {
 		t.Fatal("a different block must not count as placed")
 	}
 	_, pane := UpgradeBlockState("minecraft:black_stained_glass_pane", nil)
 	joined := HashBlockState("minecraft:black_stained_glass_pane", map[string]any{
 		"minecraft:connection_east": uint8(1), "minecraft:connection_north": uint8(0),
 		"minecraft:connection_south": uint8(0), "minecraft:connection_west": uint8(1)})
-	if !SameIgnoringNeighborShape(joined, "minecraft:black_stained_glass_pane", pane) {
+	if !SameWhenPlaced(joined, "minecraft:black_stained_glass_pane", pane) {
 		t.Fatal("a pane connected to its neighbours must count as placed")
 	}
-	if SameIgnoringNeighborShape(0xdeadbeef, "minecraft:birch_stairs", plan) {
+	if SameWhenPlaced(0xdeadbeef, "minecraft:birch_stairs", plan) {
 		t.Fatal("an unknown runtime ID must not count as placed")
+	}
+	repeater := map[string]any{"minecraft:cardinal_direction": "north", "repeater_delay": int32(0)}
+	locked := map[string]any{"locked": uint8(1), "minecraft:cardinal_direction": "north", "repeater_delay": int32(0)}
+	if !SameWhenPlaced(HashBlockState("minecraft:unpowered_repeater", locked), "minecraft:unpowered_repeater", repeater) {
+		t.Fatal("a repeater from an older file must count as placed, locked by its neighbour or not")
+	}
+}
+
+func TestRustedCopperStillCountsAsPlaced(t *testing.T) {
+	for _, tc := range []struct {
+		world, plan string
+		want        bool
+	}{
+		{"exposed_copper", "copper_block", true}, {"oxidized_cut_copper", "cut_copper", true}, {"weathered_cut_copper", "exposed_cut_copper", true},
+		{"cut_copper", "exposed_cut_copper", false}, {"exposed_cut_copper", "copper_block", false}, {"waxed_exposed_copper", "copper_block", false},
+	} {
+		if got := SameWhenPlaced(HashBlockState("minecraft:"+tc.world, nil), "minecraft:"+tc.plan, nil); got != tc.want {
+			t.Errorf("%s where the plan says %s: %v, want %v", tc.world, tc.plan, got, tc.want)
+		}
 	}
 }

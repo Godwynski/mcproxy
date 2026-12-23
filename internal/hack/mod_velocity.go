@@ -16,7 +16,7 @@ func init() { Register(func() Module { return NewVelocity() }) }
 // NewVelocity returns a disabled Velocity module.
 func NewVelocity() *Velocity {
 	b := NewBase("velocity", "Velocity", CatCombat,
-		"Scales or cancels knockback from SetActorMotion (experimental on server-authoritative movement servers).")
+		"Less knockback on your screen (0 = none). Realms and current servers still push you, so you may be pulled back.")
 	return &Velocity{
 		Base:       b,
 		horizontal: b.Float("horizontal", "Horizontal", 0, 0, 100, 1),

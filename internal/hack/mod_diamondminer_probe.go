@@ -103,7 +103,7 @@ func probeSay(ctx Ctx, msg string) {
 
 func (m *DiamondMiner) startProbe(ctx Ctx, w *World) error {
 	if w == nil || w.Self.Dead {
-		return ctx.Say("DiamondMiner: cannot run probe while dead or disconnected.")
+		return ctx.Say("Diamond Miner: cannot run probe while dead or disconnected.")
 	}
 	if m.probe != nil {
 		m.abortProbe(ctx, w, "restarted")
@@ -210,7 +210,7 @@ func (m *DiamondMiner) beginProbeStep(ctx Ctx, w *World) {
 			ticks, known := breakTicksFor(w, name, held)
 			if !known {
 				pr.res.Break = "SKIP"
-				probeSay(ctx, "probe: break=SKIP (unknown hardness for "+strings.TrimPrefix(name, "minecraft:")+")")
+				probeSay(ctx, "probe: break=SKIP ("+strings.TrimPrefix(name, "minecraft:")+" can't be broken)")
 				pr.step = probeStepWall
 				continue
 			}

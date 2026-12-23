@@ -129,8 +129,12 @@ func (m *TreeChop) syncWorldState(w *World) {
 	w.Self.setToolJob(toolJobTreeChop, m.active)
 }
 
-func (m *TreeChop) OnEnable(_ Ctx, w *World) error  { m.resetAll(); m.syncWorldState(w); return nil }
-func (m *TreeChop) OnDisable(_ Ctx, w *World) error { m.resetAll(); m.syncWorldState(w); return nil }
+func (m *TreeChop) OnEnable(_ Ctx, w *World) error { m.resetAll(); m.syncWorldState(w); return nil }
+func (m *TreeChop) OnDisable(_ Ctx, w *World) error {
+	m.cancelJob(true)
+	m.syncWorldState(w)
+	return nil
+}
 
 func (m *TreeChop) OnServerPacket(_ Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
 	switch p := pk.(type) {
@@ -154,10 +158,10 @@ func (m *TreeChop) HandleCommand(ctx Ctx, w *World, _ string, args []string) err
 	}
 	if len(args) == 0 {
 		if !m.Enabled() {
-			return ctx.Say("TreeChop: disabled.")
+			return ctx.Say("TreeChop is off.")
 		}
 		if !m.active {
-			return ctx.Say(fmt.Sprintf("TreeChop: idle (natural=%v, aura=%v, leaves=%v, axe=%v).", m.natural.Value, m.aura.Value, m.leaves.Value, m.axe.Value))
+			return ctx.Say("TreeChop is on. Chop one log and it takes the rest of the tree.")
 		}
 		if m.shearing {
 			left := len(m.leafQueue)
@@ -701,20 +705,6 @@ func anyWoodLog(name string) (string, bool) {
 	return "", false
 }
 
-func init() {
-	// Break times for the extra blocks no-filter mode chops (all hardness 2, like logs).
-	for _, wood := range []string{"oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry", "pale_oak"} {
-		for _, n := range []string{wood + "_wood", "stripped_" + wood + "_log", "stripped_" + wood + "_wood"} {
-			blockHardness[n] = 2.0
-		}
-	}
-	for _, wood := range []string{"crimson", "warped"} {
-		for _, n := range []string{wood + "_hyphae", "stripped_" + wood + "_stem", "stripped_" + wood + "_hyphae"} {
-			blockHardness[n] = 2.0
-		}
-	}
-}
-
 // nearestBaseDistInReach is the distance to the closest reachable bottom log of cluster,
 // falling back to the closest reachable log of any height when the base is out of reach
 // (e.g. player standing on a ledge or on top of the stump) or when anyLog is set.
@@ -978,8 +968,12 @@ func isStrippedLogName(name string) bool {
 func isNaturalMatchingLeaf(name string, states map[string]any, wood string) bool {
 	b := strings.TrimPrefix(name, "minecraft:")
 	matches := b == wood+"_leaves"
-	if !matches && wood == "oak" {
-		matches = b == "azalea_leaves" || b == "azalea_leaves_flowered" || b == "flowering_azalea_leaves"
+	switch {
+	case matches:
+	case wood == "oak":
+		matches = b == "azalea_leaves" || b == "azalea_leaves_flowered"
+	case wood == "poplar": // orange, red and yellow
+		matches = strings.HasSuffix(b, "_poplar_leaves")
 	}
 	if !matches || states == nil {
 		return false
