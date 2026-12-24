@@ -42,7 +42,7 @@ func TestWorldToolsSaveByThemselvesAndComeBackOnJoin(t *testing.T) {
 
 	c1, _, p1 := joinWithStores(t, gd, "realm:5", false, id, profiles, nil)
 	for _, line := range []string{".xray on", ".xray nether", ".daylight on", ".coords on", ".hud"} {
-		chat(t, c1, line)
+		act(t, c1, line)
 	}
 	settle(t, c1)
 	got := profiles.Get("realm:5")
@@ -50,7 +50,7 @@ func TestWorldToolsSaveByThemselvesAndComeBackOnJoin(t *testing.T) {
 		t.Fatalf("not saved by itself: %+v", got)
 	}
 	// A one-block search is temporary: the saved ores stay.
-	chat(t, c1, ".xray search diamond ore")
+	act(t, c1, ".xray search diamond ore")
 	settle(t, c1)
 	if got := profiles.Get("realm:5").XrayPreset; got != "nether" {
 		t.Fatalf("search replaced the saved preset with %q", got)
@@ -64,7 +64,7 @@ func TestWorldToolsSaveByThemselvesAndComeBackOnJoin(t *testing.T) {
 			t.Errorf("%s after joining again = %q, want %q", tool, got, want)
 		}
 	}
-	chat(t, c2, ".panic")
+	act(t, c2, ".panic")
 	settle(t, c2)
 	if got := profiles.Get("realm:5"); got.Xray || got.Daylight || got.HUD {
 		t.Fatalf("panic was not saved: %+v", got)
@@ -138,7 +138,7 @@ func TestPickingAnXrayPresetTurnsItOnAndNamesIt(t *testing.T) {
 		{".xray all", "On (All ores)"},
 		{".xray off", "Off (All ores)"},
 	} {
-		chat(t, c, tc.line)
+		act(t, c, tc.line)
 		settle(t, c)
 		if got := toolState(t, p, "xray"); got != tc.state {
 			t.Errorf("after %s X-ray is %q, want %q", tc.line, got, tc.state)
@@ -150,8 +150,8 @@ func TestXrayAndHUDCommandsAnswerOnceAndDoWhatTheySay(t *testing.T) {
 	gd := minecraft.GameData{UseBlockNetworkIDHashes: true, EntityRuntimeID: 11}
 	c, _, p := joinWithStores(t, gd, "realm:7", false, login.IdentityData{DisplayName: "Tester"}, profileStore(t), nil)
 	for _, tc := range []struct{ line, reply, tool, state string }{
-		{".xray storage", "X-ray §aON§r: Storage. §e.xray all§r brings ores back.", "xray", "On (Storage)"},
-		{".xray storage", "X-ray §aON§r: Storage. §e.xray all§r brings ores back.", "xray", "On (Storage)"},
+		{".xray storage", "X-ray §aON§r: Storage. All ores brings the rest back.", "xray", "On (Storage)"},
+		{".xray storage", "X-ray §aON§r: Storage. All ores brings the rest back.", "xray", "On (Storage)"},
 		{".xray nether", "X-ray §aON§r: Nether.", "xray", "On (Nether)"},
 		{".xray outline", "X-ray §aON§r: Nether.", "xray", "On (Nether)"},
 		{".hud on", "Actionbar HUD §aON", "hud", "On"},
@@ -159,10 +159,10 @@ func TestXrayAndHUDCommandsAnswerOnceAndDoWhatTheySay(t *testing.T) {
 		{".hud off", "Actionbar HUD §cOFF", "hud", "Off"},
 		{".hud off", "Actionbar HUD §cOFF", "hud", "Off"},
 		{".hud", "Actionbar HUD §aON", "hud", "On"},
-		{".hud maybe", "Usage: .hud [on/off]", "hud", "On"},
+		{".hud maybe", "Actionbar HUD: on or off.", "hud", "On"},
 	} {
-		chat(t, c, tc.line)
-		chat(t, c, ".ping")
+		act(t, c, tc.line)
+		act(t, c, ".ping")
 		var got []string
 		for {
 			msg := next[*packet.Text](t, c).Message
@@ -196,7 +196,7 @@ func TestImportingAMissingWaypointFileSaysWhichFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, _, _ := joinWithStores(t, minecraft.GameData{EntityRuntimeID: 11}, "realm:8", false, login.IdentityData{DisplayName: "Tester"}, profileStore(t), store)
-	chat(t, c, ".wp import nosuch")
+	act(t, c, ".wp import nosuch")
 	if msg := next[*packet.Text](t, c).Message; !strings.Contains(msg, "there is no nosuch.json in "+dir) || strings.Contains(msg, "read waypoint import") {
 		t.Fatalf("reply = %q", msg)
 	}
@@ -241,7 +241,7 @@ func TestXrayWithoutBlockHashesSaysWhy(t *testing.T) {
 	if err := p.HackSet("xray", "preset", "nether"); !errors.Is(err, errXrayUnsupported) {
 		t.Fatalf("X-ray setting = %v", err)
 	}
-	chat(t, c, ".xray search no such block")
+	act(t, c, ".xray search no such block")
 	if msg := next[*packet.Text](t, c).Message; !strings.Contains(msg, "block network ID hashes") {
 		t.Fatalf("search reply = %q", msg)
 	}
@@ -254,19 +254,19 @@ func TestUpdateConfigSettingsSavesThenApplies(t *testing.T) {
 	}
 	p := &Proxy{sessions: map[*session]struct{}{}}
 	p.SetConfigPath(path)
-	p.SetAliases(map[string]string{"old": ".hud"})
+	p.SetAutoPresets(map[string]string{"realm:1": "old"})
 
-	if err := p.UpdateConfigSettings(map[string]string{"x": ".xray"}, map[string]string{"bad id": "mining"}); err == nil {
+	if err := p.UpdateConfigSettings(map[string]string{"realm:2": "mining", "bad id": "mining"}); err == nil {
 		t.Fatal("bad auto-preset accepted")
 	}
-	if p.Aliases()["old"] != ".hud" || len(p.AutoPresets()) != 0 {
-		t.Fatalf("refused settings were applied: %v %v", p.Aliases(), p.AutoPresets())
+	if got := p.AutoPresets(); len(got) != 1 || got["realm:1"] != "old" {
+		t.Fatalf("refused settings were applied: %v", got)
 	}
-	if err := p.UpdateConfigSettings(map[string]string{"x": ".xray"}, nil); err != nil {
+	if err := p.UpdateConfigSettings(map[string]string{"realm:2": "mining"}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := config.Load(path)
-	if err != nil || c.Aliases["x"] != ".xray" || c.Realm != "R" || p.Aliases()["x"] != ".xray" || p.Aliases()["old"] != "" {
-		t.Fatalf("saved=%+v live=%v err=%v", c, p.Aliases(), err)
+	if err != nil || c.AutoPresets["realm:2"] != "mining" || c.Realm != "R" || len(p.AutoPresets()) != 1 || p.AutoPresets()["realm:2"] != "mining" {
+		t.Fatalf("saved=%+v live=%v err=%v", c, p.AutoPresets(), err)
 	}
 }

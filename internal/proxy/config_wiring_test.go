@@ -3,7 +3,6 @@ package proxy
 import (
 	"errors"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"mcproxy/internal/config"
@@ -79,38 +78,6 @@ func TestAutoPresetAppliedOnJoin(t *testing.T) {
 	p.applyAutoPreset(s3)
 	if fb3.Enabled() {
 		t.Fatalf("missing preset should leave state unchanged")
-	}
-}
-
-func TestProxyAliasExpansionAndHotUpdate(t *testing.T) {
-	hacksPath := filepath.Join(t.TempDir(), "hacks.json")
-	w := hack.NewWorld(minecraft.GameData{EntityRuntimeID: 1, EntityUniqueID: 1})
-	hctx := &stubHackCtx{}
-	mgr := hack.NewManager(hctx, w, hacksPath, hack.All())
-	defer mgr.Stop()
-
-	p := &Proxy{hacksPath: hacksPath, sessions: map[*session]struct{}{}}
-	p.SetAliases(map[string]string{
-		"fb":   ".t fullbright",
-		"loop": ".loop",
-	})
-	s := &session{hacks: mgr, expandAlias: p.expandAlias}
-
-	if err := s.command(".fb"); err != nil {
-		t.Fatalf(".fb command: %v", err)
-	}
-	fb, _ := mgr.Module("fullbright")
-	if !fb.Enabled() {
-		t.Fatalf("alias .fb did not toggle fullbright")
-	}
-
-	// Hot-update aliases: rebind .fb to turn it back off via .preset save/list.
-	p.SetAliases(map[string]string{"pl": ".preset list"})
-	if err := s.command(".pl"); err != nil {
-		t.Fatalf(".pl command: %v", err)
-	}
-	if len(hctx.said) == 0 || !strings.Contains(hctx.said[len(hctx.said)-1], "No presets") {
-		t.Fatalf("hot-updated alias output = %v", hctx.said)
 	}
 }
 

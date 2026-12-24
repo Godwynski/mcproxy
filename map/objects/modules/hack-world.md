@@ -3,7 +3,7 @@ type: object
 cluster: modules
 universe: live
 status: verified
-verified_date: 2026-12-23
+verified_date: 2026-12-24
 entity: internal/hack/world.go
 description: Live packet-tracked mirror of player state, entities, inventory, containers, and cooperative slot/break locks
 ---
@@ -26,7 +26,7 @@ Every module needs consistent player coordinates, health, entity positions, and 
 
 - Digging: block actions (`blockBreaker`, `world_actions.go`) go on `PlayerAuthInput` only. BDS 1.26.70 kicks "for exploiting" when an abort arrives as a `PlayerAction` packet. A module turned off mid-block still owes the abort: the manager sends it for every `digger` (`manager.go`), so a new module that owns a `blockBreaker` must implement `digging()`.
 
-Citations: `internal/hack/world.go:18-39`, `internal/hack/world.go:102-186`, `internal/hack/world.go:364`, `internal/hack/livestate.go`, `internal/hack/world_actions.go`, `internal/hack/invscreen.go`.
+Citations: `internal/hack/world.go:18-42`, `internal/hack/world.go:102-189`, `internal/hack/world.go:369`, `internal/hack/livestate.go`, `internal/hack/world_actions.go`, `internal/hack/invscreen.go`.
 
 ## Connected to
 

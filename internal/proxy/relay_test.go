@@ -161,6 +161,7 @@ func startProxyTarget(t *testing.T, target Target) *Proxy {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { p.Close() })
+	proxies.Store(t.Name(), p)
 	go p.Serve()
 	return p
 }

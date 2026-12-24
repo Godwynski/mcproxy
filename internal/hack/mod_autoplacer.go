@@ -231,7 +231,7 @@ func (m *AutoPlacer) OnDisable(_ Ctx, w *World) error {
 	return nil
 }
 
-const placerUsage = "Usage: .place select | pos1 [x y z] | pos2 [x y z] | wall <len> <height> | floor <width> <len> | chunk [y] | block [name|held] | mode <bottom|side|nearest|top|hollow|brush> | start [mode] | stop | status | clear"
+const placerUsage = "Place: unknown action."
 
 func (m *AutoPlacer) HandleCommand(ctx Ctx, w *World, _ string, args []string) error {
 	if len(args) == 0 {
@@ -266,7 +266,7 @@ func (m *AutoPlacer) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 			}
 			pos = protocol.BlockPos{c[0], c[1], c[2]}
 		default:
-			return ctx.Say("Usage: .place " + args[0] + " [x y z]")
+			return ctx.Say("Place: a corner needs X, Y and Z.")
 		}
 		if strings.EqualFold(args[0], "pos1") {
 			m.box.set, m.box.corner, m.box.cornerDim, m.box.selecting = false, pos, dim, 1
@@ -281,7 +281,7 @@ func (m *AutoPlacer) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 			return ctx.Say("Place: world unavailable.")
 		}
 		if len(args) != 3 {
-			return ctx.Say("Usage: .place wall <length> <height>")
+			return ctx.Say("Place: a wall needs a length and a height.")
 		}
 		length, err1 := strconv.Atoi(args[1])
 		height, err2 := strconv.Atoi(args[2])
@@ -303,7 +303,7 @@ func (m *AutoPlacer) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 			return ctx.Say("Place: world unavailable.")
 		}
 		if len(args) != 3 {
-			return ctx.Say("Usage: .place floor <width> <length>")
+			return ctx.Say("Place: a floor needs a width and a length.")
 		}
 		width, err1 := strconv.Atoi(args[1])
 		length, err2 := strconv.Atoi(args[2])
@@ -389,7 +389,7 @@ func (m *AutoPlacer) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 		mode := m.currentMode()
 		if mode != placerModeBrush {
 			if !m.box.set {
-				return ctx.Say("Place: no area selected (use .place select, .place wall, .place floor, or .place start brush).")
+				return ctx.Say("Place: no area selected. Choose one in Jobs > Auto Place, or use the brush.")
 			}
 			if v := m.box.volume(); v > placerMaxVolume {
 				return ctx.Say(fmt.Sprintf("Place: %s is %d cells; limit is %d.", m.box.size(), v, placerMaxVolume))
@@ -442,7 +442,7 @@ func (m *AutoPlacer) finishBox(ctx Ctx, w *World, p protocol.BlockPos) error {
 	if v := m.box.volume(); v > placerMaxVolume {
 		return ctx.Say(fmt.Sprintf("Place: %s is %d cells; limit is %d. Pick a smaller area.", m.box.size(), v, placerMaxVolume))
 	}
-	return ctx.Say(m.statusText(w) + ". Say .place start to fill it.")
+	return ctx.Say(m.statusText(w) + ". Press Start to fill it.")
 }
 
 func (m *AutoPlacer) statusText(w *World) string {

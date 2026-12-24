@@ -215,20 +215,12 @@ body.dragging { cursor: col-resize; user-select: none; }
 .conn[data-state="err"] { background: #fff; color: var(--redstone); font-weight: 600; }
 .conn[data-state="err"] > .dot { background: var(--redstone); }
 #quick-play { max-width: 240px; overflow: hidden; text-overflow: ellipsis; background: #fff; color: var(--lapis); }
-.cmd { position: relative; flex: 1 1 160px; min-width: 0; }
-.cmd input {
-  width: 100%; height: 36px; padding: 0 12px; border: 1px solid #6d727d; border-radius: var(--r);
-  background: #1c1d22; color: #fff; font: 14px var(--code);
+.find {
+  flex: 1 1 160px; min-width: 0; height: 36px; padding: 0 12px; overflow: hidden; white-space: nowrap;
+  border: 1px solid #6d727d; border-radius: var(--r); background: #1c1d22; color: #a9afb9; text-align: left; cursor: pointer;
 }
-.cmd input::placeholder { color: #a9afb9; }
-.suggest {
-  position: absolute; left: 0; right: 0; bottom: calc(100% + 10px); z-index: 30; max-height: 320px; overflow: auto;
-  background: var(--quartz); color: var(--deepslate); border: 2px solid var(--deepslate);
-}
-.suggest li { display: flex; gap: 12px; padding: 6px 10px; cursor: pointer; }
-.suggest li:is([aria-selected="true"], :hover) { background: var(--calcite); }
-.suggest .s-label { font: 13px/20px var(--code); }
-.suggest .s-hint { margin-left: auto; color: var(--muted); font-size: 13px; text-align: right; }
+.find:hover { color: #fff; }
+.find kbd { margin-left: 8px; }
 .panes-pick { display: flex; }
 .panes-pick button { display: grid; place-items: center; width: 34px; color: #a9afb9; }
 .panes-pick button[aria-pressed="true"] { color: #fff; }
@@ -276,7 +268,7 @@ body.dragging { cursor: col-resize; user-select: none; }
   .deck { flex-wrap: wrap; gap: 6px; padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); }
   .conn { flex: 1 1 0 !important; max-width: none; min-width: 0; }
   #quick-play { max-width: 150px; }
-  .cmd { order: 1; flex: 1 0 100%; }
+  .find { order: 1; flex: 1 0 100%; }
   .toasts { bottom: 104px; }
   .popover { bottom: 102px; }
 }

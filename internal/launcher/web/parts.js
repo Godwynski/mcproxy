@@ -1,4 +1,4 @@
-// Small DOM pieces every view shares: el, iconWell, placeRow, showAbove and addLine.
+// Small DOM pieces every view shares: el, iconWell, placeRow, fillActions, showAbove and addLine.
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -24,6 +24,24 @@ function placeRow(icon, open) {
   row.append(main);
   li.append(row);
   return { li, row, main, name, far, where };
+}
+
+// Fills a select with actions in groups (see actionGroups). A saved action that is not among them stays
+// selectable, so opening the list never changes it.
+function fillActions(select, groups, value, first) {
+  const option = (line, label) => { const o = el("option", "", label); o.value = line; o.selected = line === value; return o; };
+  const known = !value || groups.some((g) => g.actions.some((a) => a.line === value));
+  select.replaceChildren(
+    ...(first === undefined ? [] : [option("", first)]),
+    ...(known ? [] : [option(value, actionLabel(value))]),
+    ...groups.map((g) => {
+      const og = el("optgroup");
+      og.label = g.group;
+      og.append(...g.actions.map((a) => option(a.line, a.label)));
+      return og;
+    }),
+  );
+  select.value = value || "";
 }
 
 // Scrolls a tile just far enough to stay in sight above the tray docked under it.

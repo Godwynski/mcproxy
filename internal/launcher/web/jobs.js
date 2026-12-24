@@ -16,6 +16,7 @@
     miner: { hide: ["move", "unsafe", "areaMode", "areaFillFloor", "areaPlugFluids", "areaUnsafe"] },
     area: { only: ["move", "minHealth", "minHunger", "pickReserve", "allowStepUp", "retreatOnMob", "plugLava"] },
     place: { hide: ["mode"] },
+    automine: { hide: ["types"] },
     tunnel: { hide: ["mode", "direction", "length", "walk_mode", "pace", "slope", "dig_interior", "build_floor", "build_walls", "build_ceiling", "clear_lava", "mend_pick", "quit_on_stop", "food_reserve"] },
   };
 
@@ -97,7 +98,6 @@
     renderStrip();
     if (!isViewVisible("jobs")) showView("jobs");
     window.dispatchEvent(new CustomEvent("launcher:job", { detail: id }));
-    if (id === "macros") loadMacros();
     renderSettings();
   }
   window.showJob = showJob;
@@ -109,7 +109,7 @@
     const note = byId("jobs-note");
     note.hidden = inGame;
     if (!inGame) note.textContent = health ? "Join a game to run jobs. Options you change now are kept." : "The proxy is not running. Start proxy.exe to run jobs.";
-    for (const b of document.querySelectorAll("#view-jobs .job-panel :is(.job-go button, button[data-cmd], .area-picker .together button, button[type=submit], .nudge-pad button, #place-block-btn, #cut-arm, #cut-idle, #t3-here, #goto-here)")) {
+    for (const b of document.querySelectorAll("#view-jobs .job-panel :is(.job-go button, button[data-cmd], .area-picker .together button, button[type=submit], .nudge-pad button, #place-block-btn, #cut-arm, #cut-idle, #t3-here, #goto-here, #am-tap, #am-here, #miner-yaw-test, [data-am])")) {
       if (b.closest("#job-build") || b.closest("#job-macros")) continue;
       if (b.dataset.title0 === undefined) b.dataset.title0 = b.title || "";
       b.disabled = !inGame;
@@ -142,6 +142,7 @@
     applyRunning();
     line("miner-line", s.miner, "");
     line("area-line", s.area, "No area selected. Choose one below.");
+    line("automine-line", s.automine, "Nothing chosen yet. Pick blocks below.");
     line("place-line", s.placer, "No area selected. Choose one below.");
     line("tunnel-line", s.tunnel || s.tunnel3x3, "");
     line("move-line", s.moving, "");
@@ -212,7 +213,7 @@
 
   // ---------- panel actions ----------
   const clampInt = (id, lo, hi, def) => Math.max(lo, Math.min(hi, Math.floor(Number(byId(id).value) || def)));
-  // An option is a module setting, saved at once, in game or not. These four also have a command that
+  // An option is a module setting, saved at once, in game or not. For these four an action
   // tells a job already running about the change.
   const LIVE_OPTIONS = { "diamondminer unsafe": ".miner unsafe", "diamondminer areaMode": ".miner area mode", "diamondminer areaUnsafe": ".miner area unsafe", "autoplacer mode": ".place mode" };
   function option(controlId, module, setting, read = (n) => (n.type === "checkbox" ? n.checked : n.value)) {
@@ -232,6 +233,19 @@
   byId("area-start").addEventListener("click", () => runCommand(".miner area start " + (byId("area-mode").value || "top")));
   byId("area-down-1").addEventListener("click", () => runCommand(".miner area down 1"));
   byId("area-down-2").addEventListener("click", () => runCommand(".miner area down 2"));
+  byId("area-chunk").addEventListener("click", () => runCommand(".miner area chunk " + clampInt("area-chunk-depth", 1, 384, 15)));
+  byId("place-chunk").addEventListener("click", () => {
+    const y = intOr(byId("place-chunk-y").value.trim(), null);
+    runCommand(".place chunk" + (y === null ? "" : " " + y));
+  });
+  byId("miner-yaw-test").addEventListener("click", () => runCommand(`.miner yawtest ${byId("miner-yaw-mode").value} ${clampInt("miner-yaw", -180, 180, 0)}`));
+  // "nether wart" and "Nether_Wart" are both the item nether_wart.
+  const itemId = (id) => byId(id).value.trim().toLowerCase().replace(/\s+/g, "_");
+  byId("tunnel-drop-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (itemId("tunnel-drop")) runCommand(".autotunnel drop " + itemId("tunnel-drop"));
+  });
+  byId("t3-block-form").addEventListener("submit", (e) => { e.preventDefault(); runCommand(".autotunnel block " + (itemId("t3-block") || "auto")); });
   option("place-mode", "autoplacer", "mode");
   byId("place-mode").addEventListener("change", applyRunning);
   byId("place-wall-btn").addEventListener("click", () => runCommand(`.place wall ${clampInt("place-wall-len", 1, 500, 16)} ${clampInt("place-wall-h", 1, 256, 4)}`));
@@ -312,67 +326,6 @@
     const b = e.target.closest("button[data-nudge]");
     if (b) runCommand(`.nudge ${b.dataset.nudge} ${clampInt("nudge-blocks", 1, 64, 1)}`);
   });
-
-  // ---------- macros ----------
-  const macroMsg = byId("macros-msg");
-  const editor = byId("macros-editor");
-  let saved = "";      // the file as last loaded; the editor differs from it while you are editing
-  const edited = () => editor.value !== saved;
-  const showEdited = () => {
-    const revert = byId("macro-revert");
-    revert.disabled = !edited();
-    revert.title = revert.disabled ? "There are no edits to undo." : "";
-  };
-  // Refreshes the list, and the editor too unless it holds edits that are not saved yet.
-  async function loadMacros() {
-    try {
-      const d = await request("/api/macros");
-      byId("macros-path").textContent = d.path || "";
-      const macros = d.macros || [];
-      byId("macro-list").replaceChildren(...(macros.length ? macros.map((m) => {
-        const li = el("li");
-        li.append(el("span", "name", m.name));
-        const parts = [m.trigger || "manual", `${m.steps} steps`];
-        if (m.running) parts.push("running");
-        if (m.last_error) parts.push("error: " + m.last_error);
-        li.append(el("span", "muted small" + (m.last_error ? " err" : ""), parts.join(", ")));
-        const b = el("button", "btn sm" + (m.running ? " danger" : " primary"), m.running ? "Stop" : "Run");
-        b.type = "button";
-        b.addEventListener("click", () => macroAction(m.running ? "stop" : "run", m.name));
-        const end = el("span", "end"); end.append(b); li.append(end);
-        return li;
-      }) : [el("li", "muted", "No macros yet. Open “Edit macros” below and choose Add an example.")]));
-      const keep = edited();
-      saved = d.raw || "";
-      if (!keep) editor.value = saved;
-      showEdited();
-    } catch (e) { macroMsg.textContent = e.message; }
-  }
-  async function macroAction(action, name) {
-    try { await request("/api/macros", { action, name: name || "" }); macroMsg.textContent = ""; }
-    catch (e) { macroMsg.textContent = e.message; }
-    loadMacros();
-  }
-  editor.addEventListener("input", showEdited);
-  byId("macro-revert").addEventListener("click", () => { editor.value = saved; macroMsg.textContent = ""; showEdited(); });
-  byId("macro-example").addEventListener("click", () => {
-    try { editor.value = withExampleMacro(editor.value); macroMsg.textContent = "Example added. Change it, then choose Check and save."; }
-    catch (e) { macroMsg.textContent = "Fix the text first: " + e.message; }
-    showEdited();
-  });
-  byId("reload-btn").addEventListener("click", () => macroAction("reload"));
-  byId("stop-all-btn").addEventListener("click", () => macroAction("stop", ""));
-  byId("save-btn").addEventListener("click", async () => {
-    try {
-      const res = await fetch("/api/macros/file", { method: "PUT", headers: { "Content-Type": "application/json" }, body: editor.value });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(d.error || "Save failed.");
-      macroMsg.textContent = "Saved.";
-      saved = editor.value;
-      loadMacros();
-    } catch (e) { macroMsg.textContent = e.message; }
-  });
-  setInterval(() => { if (window.isJobVisible("macros") && !document.hidden) loadMacros(); }, 5000);
 
   window.addEventListener("launcher:view", (e) => { if (e.detail === "jobs") showJob(current); });
   setTunnelMode(tunnelMode);

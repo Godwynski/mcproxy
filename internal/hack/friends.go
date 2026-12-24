@@ -119,7 +119,7 @@ func init() { Register(func() Module { return NewFriendsModule() }) }
 // NewFriendsModule returns a FriendsModule. Its `.friend` command works whether enabled or not.
 func NewFriendsModule() *FriendsModule {
 	return &FriendsModule{
-		Base: NewBase("friends", "Friends", CatOther, "Manages the friend list via .friend add|remove|list <name>."),
+		Base: NewBase("friends", "Friends", CatOther, "Keeps the friend list. Friends are never attacked. Add them under Players in Chat."),
 	}
 }
 
@@ -140,13 +140,13 @@ func (m *FriendsModule) Commands() []string { return []string{".friend"} }
 
 func (m *FriendsModule) HandleCommand(ctx Ctx, _ *World, _ string, args []string) error {
 	if len(args) == 0 {
-		return ctx.Say("Usage: .friend add <name> | remove <name> | list")
+		return ctx.Say("Friends: choose what to do with which player.")
 	}
 	switch strings.ToLower(args[0]) {
 	case "add":
 		name := strings.TrimSpace(strings.Join(args[1:], " "))
 		if name == "" {
-			return ctx.Say("Usage: .friend add <name>")
+			return ctx.Say("Friends: which player?")
 		}
 		if !AddFriend(name) {
 			return ctx.Say(fmt.Sprintf("%s is already a friend.", name))
@@ -158,7 +158,7 @@ func (m *FriendsModule) HandleCommand(ctx Ctx, _ *World, _ string, args []string
 	case "remove", "rm", "del":
 		name := strings.TrimSpace(strings.Join(args[1:], " "))
 		if name == "" {
-			return ctx.Say("Usage: .friend remove <name>")
+			return ctx.Say("Friends: which player?")
 		}
 		if !RemoveFriend(name) {
 			return ctx.Say(fmt.Sprintf("%s is not in your friends list.", name))
@@ -174,6 +174,6 @@ func (m *FriendsModule) HandleCommand(ctx Ctx, _ *World, _ string, args []string
 		}
 		return ctx.Say(fmt.Sprintf("Friends (%d): %s", len(list), strings.Join(list, ", ")))
 	default:
-		return ctx.Say("Usage: .friend add <name> | remove <name> | list")
+		return ctx.Say("Friends: choose what to do with which player.")
 	}
 }

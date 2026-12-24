@@ -204,7 +204,7 @@ func TestPresetChatCommands(t *testing.T) {
 	if got := run(".preset delete night"); !strings.Contains(got, `Deleted preset "night"`) {
 		t.Fatalf("delete: %q", got)
 	}
-	if got := run(".preset bogus"); !strings.Contains(got, "Usage:") {
+	if got := run(".preset bogus"); !strings.Contains(got, "unknown action") {
 		t.Fatalf("bogus: %q", got)
 	}
 }

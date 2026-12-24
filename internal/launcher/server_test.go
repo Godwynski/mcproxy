@@ -85,7 +85,7 @@ func TestLauncherShowsRealmsAndLocalWorlds(t *testing.T) {
 		{"/", `<title>mcproxy</title>`},
 		{"/api/realms", `"active_id":1`},
 		{"/api/worlds", "My local save"},
-		{"/api/status", `"menu_command":".mods"`},
+		{"/api/status", `"active_target_id":"realm:1"`},
 		{"/api/modules", `"id":"xray"`},
 	} {
 		r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8787"+tt.path, nil)
@@ -220,7 +220,7 @@ func TestLauncherRecoversFromOfflineMuMu(t *testing.T) {
 	}
 }
 
-func TestLauncherListsHacksWithSettingsAndCommandGuide(t *testing.T) {
+func TestLauncherListsHacksWithSettingsAndActions(t *testing.T) {
 	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -255,14 +255,14 @@ func TestLauncherListsHacksWithSettingsAndCommandGuide(t *testing.T) {
 		t.Fatalf("killaura settings not exposed: %+v", ka.Settings)
 	}
 
-	// The page carries every view's anchors; Help is generated from core.js COMMANDS by system.js.
+	// The page carries every view's anchors.
 	page := get("/").Body.String()
-	for _, want := range []string{`id="help-commands"`, `id="panel"`, `id="log-viewport"`, `id="current-play"`, `id="job-strip"`, `id="running"`, `data-job="build"`} {
+	for _, want := range []string{`id="open-palette"`, `id="panel"`, `id="log-viewport"`, `id="current-play"`, `id="job-strip"`, `id="running"`, `data-job="build"`} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("index page missing %q", want)
 		}
 	}
-	for path, want := range map[string]string{"/core.js": `cmd: ".panic"`, "/system.js": "helpSections(COMMANDS)"} {
+	for path, want := range map[string]string{"/core.js": `line: ".panic"`, "/binds.js": "actionGroups("} {
 		if js := get(path); js.Code != http.StatusOK || !strings.Contains(js.Body.String(), want) {
 			t.Fatalf("%s missing %q (code %d)", path, want, js.Code)
 		}

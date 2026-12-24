@@ -40,7 +40,7 @@ func init() { Register(func() Module { return NewPacketMove() }) }
 // NewPacketMove returns a disabled PacketMove module. Its commands enable it as needed.
 func NewPacketMove() *PacketMove {
 	b := NewBase("packetmove", "Move", CatMovement,
-		"Walk by packets: .goto x y z (pathfinds), .nudge north|south|east|west|forward|back|left|right [blocks], .goto stop. Mouse and touch can't steer it.")
+		"Walks to a place by itself, around obstacles, or nudges you a few blocks. Mouse and touch can't steer it.")
 	return &PacketMove{Base: b, pup: newPuppet(),
 		sync: b.Enum("sync", "Client view sync", "correct", "correct", "reset", "none")}
 }
@@ -99,7 +99,7 @@ func (m *PacketMove) HandleCommand(ctx Ctx, w *World, cmd string, args []string)
 	switch cmd {
 	case ".goto":
 		if len(args) != 3 {
-			return ctx.Say("Usage: .goto <x> <y> <z> (~ for relative) | .goto <waypoint> | .goto stop")
+			return ctx.Say("Walk to: a place needs X, Y and Z.")
 		}
 		start := footCell(w, feet)
 		at := [3]float32{feet[0], float32(start.Y), feet[2]}
@@ -125,7 +125,7 @@ func (m *PacketMove) HandleCommand(ctx Ctx, w *World, cmd string, args []string)
 		}
 	case ".nudge":
 		if len(args) < 1 || len(args) > 2 {
-			return ctx.Say("Usage: .nudge north|south|east|west|forward|back|left|right [blocks]")
+			return ctx.Say("Nudge: choose a direction and a number of blocks.")
 		}
 		n := 1.0
 		if len(args) == 2 {

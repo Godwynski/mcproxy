@@ -1,7 +1,7 @@
 ---
 type: process
 status: verified
-verified_date: 2026-12-22
+verified_date: 2026-12-24
 description: Boot sequence from CLI flags and config.json through OAuth, listener, stores, keybinds, and World Launcher
 consumes: [../objects/relay/config.md, ../objects/relay/target.md]
 produces: [../objects/relay/proxy.md, ../objects/surfaces/world-launcher.md, ../objects/relay/mumu-bridge.md]
@@ -22,13 +22,13 @@ Signing in and checking port availability before starting background goroutines 
 ## Steps
 
 1. Parse CLI flags (`-config`, `-target`, `-debug`, `-version`, `-doctor` read-only preflight checks, `-log-file`, `-log-level`, `-log-json`, `-launcher`, `-control`, `-mumu-*`, `-keybinds`, `-autoreconnect`), initialize rotating `slog` + `LogBuffer` tee, and route fatal runtime crashes to `crash.log` beside the log file via `logging.CaptureCrashes` (`cmd/proxy/main.go:32-88`, `internal/logging/crash.go:18-34`).
-2. Load and validate `config.json` (including `remote_transport`) and select the active target (`cmd/proxy/main.go:93-106`, `internal/config/config.go:38-133`).
-3. Probe UDP4 listen port and TCP4 launcher port to fail fast on duplicate instances (`cmd/proxy/main.go:107-110`, `cmd/proxy/main.go:376-394`).
+2. Load and validate `config.json` (including `remote_transport`) and select the active target (`cmd/proxy/main.go:93-106`, `internal/config/config.go:37-129`).
+3. Probe UDP4 listen port and TCP4 launcher port to fail fast on duplicate instances (`cmd/proxy/main.go:107-110`, `cmd/proxy/main.go:374-392`).
 4. Load or refresh Microsoft OAuth token from `token.json` (`cmd/proxy/main.go:112-121`, `internal/auth/token.go:21-39`).
 5. Resolve upstream `Target` or open `RealmDirectory` when `-launcher` is enabled (`cmd/proxy/main.go:123-144`).
-6. Open NetherNet (`nethernet.pem`) or RakNet listener (`cmd/proxy/main.go:153-166`) and attach `ProfileStore`, `WaypointStore`, `hacks.json`, `binds.json`, aliases, and auto-presets (`cmd/proxy/main.go:168-189`).
-7. Start optional `config.Watch` hot-reloader (`cmd/proxy/main.go:196-211`), Windows hotkey listener (`cmd/proxy/main.go:212-225`), `MuMu` walker (`cmd/proxy/main.go:226`), World Launcher + `BridgeWatchdog` (`cmd/proxy/main.go:228-275`), `-control` endpoint bound via `listenControl` (`cmd/proxy/main.go:276-303`), and emergency shutdown hook (`cmd/proxy/main.go:304-307`).
-8. Run graceful shutdown goroutine (`ctl`, `launcherServer`, `device`, 5s `p.Shutdown`) while blocking in `p.Serve()` until `SIGINT`/`SIGTERM` or `/api/shutdown` (`cmd/proxy/main.go:301-330`). `scripts/start.ps1` launches the exe with `CREATE_BREAKAWAY_FROM_JOB` so closing the launching terminal/agent job does not kill it.
+6. Open NetherNet (`nethernet.pem`) or RakNet listener (`cmd/proxy/main.go:153-166`) and attach `ProfileStore`, `WaypointStore`, `hacks.json`, `binds.json`, and auto-presets (`cmd/proxy/main.go:168-189`).
+7. Start optional `config.Watch` hot-reloader (`cmd/proxy/main.go:195-208`), Windows hotkey listener (`cmd/proxy/main.go:210-223`), `MuMu` walker (`cmd/proxy/main.go:224`), World Launcher + `BridgeWatchdog` (`cmd/proxy/main.go:226-273`), `-control` endpoint bound via `listenControl` (`cmd/proxy/main.go:274-301`), and emergency shutdown hook (`cmd/proxy/main.go:302-305`).
+8. Run graceful shutdown goroutine (`ctl`, `launcherServer`, `device`, 5s `p.Shutdown`) while blocking in `p.Serve()` until `SIGINT`/`SIGTERM` or `/api/shutdown` (`cmd/proxy/main.go:299-328`). `scripts/start.ps1` launches the exe with `CREATE_BREAKAWAY_FROM_JOB` so closing the launching terminal/agent job does not kill it.
 
 ## If you change this
 

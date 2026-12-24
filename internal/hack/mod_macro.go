@@ -49,7 +49,7 @@ func NewMacroWithClock(clock func() time.Time) *MacroMod {
 		clock = time.Now
 	}
 	return &MacroMod{
-		Base:   NewBase("macro", "Macro", CatOther, "Runs automated step macros from macros.json (.macro run|stop|list|reload)."),
+		Base:   NewBase("macro", "Macro", CatOther, "Runs the macros you made in Jobs > Macros."),
 		engine: macro.NewEngine(clock),
 		clock:  clock,
 	}
@@ -150,7 +150,7 @@ func (m *MacroMod) OnTick(ctx Ctx, w *World) error {
 
 func (m *MacroMod) HandleCommand(ctx Ctx, _ *World, _ string, args []string) error {
 	if len(args) == 0 {
-		return ctx.Say("Usage: .macro <run <name>|stop [name]|list|reload>")
+		return ctx.Say("Macro: unknown action.")
 	}
 	switch strings.ToLower(args[0]) {
 	case "list":
@@ -170,7 +170,7 @@ func (m *MacroMod) HandleCommand(ctx Ctx, _ *World, _ string, args []string) err
 		return ctx.Say(b.String())
 	case "run":
 		if len(args) < 2 {
-			return ctx.Say("Usage: .macro run <name>")
+			return ctx.Say("Macro: which one?")
 		}
 		if !m.Enabled() && m.mgr != nil {
 			if err := m.mgr.setEnabledLocked(m, true, false); err != nil {
@@ -199,7 +199,7 @@ func (m *MacroMod) HandleCommand(ctx Ctx, _ *World, _ string, args []string) err
 		}
 		return ctx.Say("Reloaded " + Count(len(m.engine.Status()), "macro") + ".")
 	default:
-		return ctx.Say("Usage: .macro <run <name>|stop [name]|list|reload>")
+		return ctx.Say("Macro: unknown action.")
 	}
 }
 

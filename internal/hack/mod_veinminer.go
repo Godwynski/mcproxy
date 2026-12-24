@@ -42,7 +42,7 @@ func init() { Register(func() Module { return NewVeinMiner() }) }
 // NewVeinMiner returns a disabled VeinMiner module.
 func NewVeinMiner() *VeinMiner {
 	return &VeinMiner{
-		Base: NewBase("veinminer", "VeinMiner", CatWorld, "Mines ore veins (.vein) or 1x2 tunnels (.tunnel <len>) at vanilla speed."),
+		Base: NewBase("veinminer", "VeinMiner", CatWorld, "Mines the whole ore vein you hit, or digs a 1×2 tunnel ahead, at vanilla speed."),
 	}
 }
 
@@ -124,11 +124,11 @@ func (m *VeinMiner) HandleCommand(ctx Ctx, w *World, cmd string, args []string) 
 		return m.startVein(ctx, w)
 	case ".tunnel":
 		if len(args) != 1 {
-			return ctx.Say("Usage: .tunnel <1-32> | .tunnel stop")
+			return ctx.Say("Tunnel: 1 to 32 blocks.")
 		}
 		n, err := strconv.Atoi(args[0])
 		if err != nil || n < 1 {
-			return ctx.Say("Usage: .tunnel <1-32> | .tunnel stop")
+			return ctx.Say("Tunnel: 1 to 32 blocks.")
 		}
 		if n > maxMineBlocks {
 			n = maxMineBlocks
@@ -140,7 +140,7 @@ func (m *VeinMiner) HandleCommand(ctx Ctx, w *World, cmd string, args []string) 
 
 func (m *VeinMiner) startVein(ctx Ctx, w *World) error {
 	if !m.hasLastBreak {
-		return ctx.Say("VeinMiner: start breaking a block first, then run .vein.")
+		return ctx.Say("VeinMiner: hit a block of the vein first, then press Mine this vein.")
 	}
 	name, ok := w.Block(m.lastBreak.X(), m.lastBreak.Y(), m.lastBreak.Z())
 	if !ok || name == "" || isAirBlock(name) {

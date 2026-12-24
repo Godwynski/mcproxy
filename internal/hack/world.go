@@ -126,6 +126,7 @@ const (
 	breakOwnerAutoTunnel
 	breakOwnerAutoBuilder
 	breakOwnerSurface
+	breakOwnerAutoMine
 )
 
 type toolJob uint8
@@ -136,6 +137,7 @@ const (
 	toolJobMiner
 	toolJobAutoTunnel
 	toolJobSurface
+	toolJobAutoMine
 )
 
 type moveOwner uint8
@@ -277,6 +279,9 @@ func (s *Self) setToolJob(owner toolJob, on bool) {
 func (s *Self) ToolJobActive() bool {
 	return s.toolJobs != 0
 }
+
+// ToolJobByOther reports whether another tool-dependent module has an active job.
+func (s *Self) ToolJobByOther(self toolJob) bool { return s.toolJobs&^self != 0 }
 
 // MinerActive reports whether DiamondMiner is running: it eats and manages the hotbar itself.
 func (s *Self) MinerActive() bool { return s.toolJobs&toolJobMiner != 0 }

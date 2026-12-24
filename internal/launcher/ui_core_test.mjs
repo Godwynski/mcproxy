@@ -71,7 +71,7 @@ test("category helpers, search matching, and category counts", () => {
   assert.equal(core.moduleMatches(hacks[0], "range"), true);
   assert.equal(core.moduleMatches(hacks[1], "range"), false);
   assert.equal(core.moduleMatches(hacks[1], "walls"), true);
-  assert.equal(core.moduleMatches(hacks[0], ".t killaura"), true);
+  assert.equal(core.moduleMatches(hacks[0], ".t killaura"), false, "nobody types these");
 
   const counts = core.categoryCounts(hacks);
   assert.deepEqual(norm(counts.Combat), { on: 1, total: 1 });
@@ -107,32 +107,7 @@ test("bindConflict and groupBinds", () => {
   assert.equal(grouped[2].isModule, false);
 });
 
-test("suggest and paletteMatches", () => {
-  const hacks = [
-    {
-      hack_id: "killaura",
-      name: "KillAura",
-      controls: [
-        { id: "range", name: "Range", type: "float", value: "3.6", min: 1, max: 6 },
-        { id: "cps", name: "CPS", type: "int", value: "10", min: 1, max: 20 },
-      ],
-    },
-    { hack_id: "fly", name: "Fly", controls: [] },
-  ];
-
-  const cmdSug = core.suggest(".xr", hacks);
-  assert.ok(cmdSug.some((s) => s.insert.startsWith(".xray")));
-
-  const modSug = core.suggest(".t ki", hacks);
-  assert.equal(modSug[0].insert, ".t killaura");
-
-  const setSug = core.suggest(".killaura ra", hacks);
-  assert.equal(setSug[0].insert, ".killaura range ");
-  assert.ok(setSug[0].hint.includes("3.6"));
-  assert.equal(core.suggest(".set ki", hacks)[0].insert, ".set killaura ");
-  assert.equal(core.suggest(".set killaura ra", hacks)[0].insert, ".set killaura range ");
-  assert.deepEqual(core.suggest(".set bogus ", hacks), []);
-
+test("paletteMatches ranks names before keywords", () => {
   const items = [
     { label: "Toggle Xray", keywords: "xray" },
     { label: "Fly", keywords: "fly" },
@@ -241,15 +216,6 @@ test("session readout distinguishes the first second, idle proxy, and unavailabl
   assert.equal(core.sessionReadout(null).state, "err");
 });
 
-test("the palette accepts complete dot commands and rejects partial examples and chat", () => {
-  assert.equal(core.paletteCommand("  .wp add Home Base  "), ".wp add Home Base");
-  assert.equal(core.paletteCommand(".hud"), ".hud");
-  assert.equal(core.paletteCommand(".t"), "");
-  assert.equal(core.paletteCommand(".t <id>"), "");
-  assert.equal(core.paletteCommand("say hello"), "");
-  assert.equal(core.paletteCommand(".unknown"), ".unknown");
-});
-
 test("numeric settings reject blank, fractional integers, and out-of-range input", () => {
   const bounds = { type: "int", min: 1, max: 6 };
   assert.deepEqual(core.numericSetting(bounds, "6"), { value: "6" });
@@ -316,37 +282,6 @@ test("clampMarkerToEdge and formatMapDistance clamp off-screen markers accuratel
 
   assert.equal(core.formatMapDistance(100, 0, 100, 420), "420m");
   assert.equal(core.formatMapDistance(1800, 0, 0, 0), "1.8km");
-});
-
-test("autotunnel command suggestions, subcommands, and palette validation", () => {
-  const hacks = [
-    { hack_id: "autotunnel", name: "Tunnel", controls: [{ id: "direction", name: "Direction", type: "enum", options: ["facing", "north"], value: "facing" }] },
-  ];
-
-  const topSug = core.suggest(".auto", hacks);
-  assert.ok(topSug.some((s) => s.insert === ".autotunnel " && s.label.includes(".autotunnel")));
-
-  const subSug = core.suggest(".autotunnel ", hacks);
-  assert.deepEqual(
-    norm(subSug.map((s) => s.label)),
-    [".autotunnel start", ".autotunnel to", ".autotunnel block", ".autotunnel home", ".autotunnel drop", ".autotunnel stop", ".autotunnel status"]
-  );
-
-  const filteredSub = core.suggest(".autotunnel st", hacks);
-  assert.deepEqual(
-    norm(filteredSub.map((s) => s.insert)),
-    [".autotunnel start ", ".autotunnel stop ", ".autotunnel status "]
-  );
-
-  const staSub = core.suggest(".autotunnel sta", hacks);
-  assert.deepEqual(
-    norm(staSub.map((s) => s.insert)),
-    [".autotunnel start ", ".autotunnel status "]
-  );
-
-  assert.equal(core.paletteCommand(".autotunnel start facing 64"), ".autotunnel start facing 64");
-  assert.equal(core.paletteCommand(".autotunnel stop"), ".autotunnel stop");
-  assert.equal(core.paletteCommand(".autotunnel"), "");
 });
 
 test("pinnedModules, activeModules, dimensionBadge, and starterPins helpers", () => {
@@ -455,7 +390,6 @@ test("feedLevel flags messages a player must not miss", () => {
   assert.equal(core.feedLevel("Miner: stuck, retreating"), "warn");
   assert.equal(core.feedLevel("Freecam ON"), "");
   assert.equal(core.feedLevel("Surface: not started, need a usable pickaxe on the hotbar"), "warn", "a start that did not happen");
-  assert.equal(core.feedLevel("Navigation: .pos .ping .death .wp"), "", "a command's name is not bad news");
   assert.equal(core.feedLevel("Pos: 200, 69, 200 (OW · E) · Last death: 0, -59, 0 (OW)"), "", "where you last died is a place, not news");
   assert.equal(core.feedLevel("Death at 1 2 3"), "err");
   assert.equal(core.feedLevel(""), "");
@@ -664,18 +598,6 @@ test("unreadCount, gotoCommand and cornerCommand", () => {
   assert.equal(core.cornerCommand("nope", 1, 2, 3), "");
 });
 
-test("helpSections lists every command exactly once", () => {
-  const sections = core.helpSections(core.COMMANDS);
-  const all = sections.flatMap((s) => s.items.map((c) => c.cmd));
-  assert.equal(all.length, core.COMMANDS.length);
-  assert.equal(new Set(all).size, all.length);
-  assert.ok(sections.some((s) => s.title === "Jobs" && s.items.some((c) => c.cmd === ".surface")));
-  const extra = core.helpSections([...core.COMMANDS, { cmd: ".new", args: "", hint: "x" }]);
-  assert.equal(extra.at(-1).title, "Other");
-  assert.equal(extra.at(-1).items[0].cmd, ".new");
-  assert.deepEqual(core.helpSections(null), []);
-});
-
 test("setPaneCount and dragSizes stay in bounds", () => {
   const three = core.normalizeLayout({ count: 3, focus: 2 });
   const one = core.setPaneCount(three, 1);
@@ -717,7 +639,6 @@ test("optionLabel turns a setting's choices into words", () => {
 test("replyLine is the first thing a command said, short enough for a toast", () => {
   assert.equal(core.replyLine(["[hacks] Fly on"]), "Fly on");
   assert.equal(core.replyLine(["", "Position: 1 2 3\nFacing north", "more"]), "Position: 1 2 3");
-  assert.equal(core.replyLine(["Miner commands, each after .miner:\nDiamonds: start"]), "Miner commands, each after .miner. Listed under Activity on Home.");
   assert.equal(core.replyLine([]), "");
   assert.equal(core.replyLine(undefined), "");
   const long = core.replyLine(["x".repeat(500)]);
@@ -742,27 +663,6 @@ test("switchedOn lists modules and world tools that are on, marks jobs, and leav
   assert.deepEqual(norm(core.switchedOn(null)), []);
 });
 
-test("actionLabel names modules and well-known commands, and leaves the rest as typed", () => {
-  const hacks = [{ hack_id: "fly", name: "Fly" }];
-  assert.equal(core.actionLabel("fly", hacks), "Fly");
-  assert.equal(core.actionLabel(".t fly", hacks), "Fly");
-  assert.equal(core.actionLabel(".panic", hacks), "Panic");
-  assert.equal(core.actionLabel(".CUT now", hacks), "Cut the connection");
-  assert.equal(core.actionLabel(".wp add Base", hacks), ".wp add Base");
-  assert.equal(core.actionLabel("", null), "");
-  assert.equal(core.groupBinds({ F12: ".panic" }, hacks)[0].label, "Panic");
-});
-
-test("withExampleMacro adds a macro to the text without losing any, and refuses broken JSON", () => {
-  const first = JSON.parse(core.withExampleMacro(""));
-  assert.deepEqual([first.macros.length, first.macros[0].name, first.macros[0].trigger.type], [1, "example", "manual"]);
-  const mine = { version: 3, macros: [{ name: "mine", steps: [{ type: "cmd", cmd: ".pos" }] }] };
-  const twice = JSON.parse(core.withExampleMacro(core.withExampleMacro(JSON.stringify(mine))));
-  assert.deepEqual(twice.macros.map((m) => m.name), ["mine", "example", "example 2"]);
-  assert.deepEqual([twice.version, twice.macros[0]], [3, mine.macros[0]]);
-  assert.throws(() => core.withExampleMacro("{oops"));
-});
-
 test("worldChoices offers where you are, your Realms and your servers once each", () => {
   const targets = { current: { id: "realm:7", name: "Realm Home" }, items: [{ name: "main", remote_addr: " Play.Example.net:19132 " }, { name: "friends", realm: "Friends" }] };
   assert.deepEqual(norm(core.worldChoices(targets, { items: [{ id: 7, name: "Home" }, { id: 9, name: "Friends" }] })), [
@@ -770,13 +670,6 @@ test("worldChoices offers where you are, your Realms and your servers once each"
   ]);
   assert.deepEqual(norm(core.worldChoices({ current: { id: "server:127.0.0.1:19132", name: "" } }, null)), [{ id: "server:127.0.0.1:19132", name: "server:127.0.0.1:19132" }]);
   assert.deepEqual(norm(core.worldChoices(null, null)), []);
-});
-
-test("suggest includes newly exposed world, nav, and automation commands", () => {
-  for (const cmd of [".daylight", ".weather", ".nightvision", ".coords", ".goto", ".nudge", ".blockesp", ".vein", ".chop", ".build", ".unmute"]) {
-    const hits = core.suggest(cmd, []);
-    assert.ok(hits.some((h) => h.label.startsWith(cmd)), `expected ${cmd} in suggest()`);
-  }
 });
 
 test("jobStartCommand repeats each job's last settings", () => {
@@ -809,8 +702,8 @@ test("jobLogMatch routes proxy messages to the right job log", () => {
   assert.ok(!core.jobLogMatch("cut", "TreeChop: cutting oak"), "word boundary: 'cutting' is not packet cut");
   assert.ok(!core.jobLogMatch("build", "anything"), "AutoBuild keeps its own activity list");
   assert.ok(!core.jobLogMatch("nope", "x"));
-  assert.ok(!core.jobLogMatch("cut", "Commands (.help <word> narrows this)\n.cut .dropcut"), "help names every job");
-  assert.ok(!core.jobLogMatch("miner", "Unknown command .minr. Type .help for the list."));
+  assert.ok(core.jobLogMatch("automine", "Auto Mine: marked stone at 1 2 3 (4 marks)."));
+  assert.ok(!core.jobLogMatch("miner", "Auto Mine: marked stone at 1 2 3 (4 marks)."));
 });
 
 test("pips draws health the way the game does: ten pips, halves rounded up, clamped", () => {
@@ -888,10 +781,8 @@ test("Elytra is a switch in Modules, and its flights are a job with their own pa
   assert.equal(core.jobStatus("elytra", { elytra: "Flying to 600 0, 420 blocks left" }), "Flying to 600 0, 420 blocks left");
   assert.equal(core.jobStartCommand("elytra", []), "", "a flight needs a target first");
   assert.ok(core.jobLogMatch("elytra", "Elytra: landed at 598 0 (1 rocket used)."));
-  assert.ok(core.jobLogMatch("elytra", "> .efly 600 0"));
   assert.ok(!core.jobLogMatch("elytra", "VoidRescue: falling into the void at Y=-50, opening elytra and boosting up."), "VoidRescue keeps out of the flight log");
-  const nav = core.helpSections(core.COMMANDS).find((s) => s.title === "Navigation");
-  assert.ok(nav.items.some((x) => x.cmd === ".efly"), ".efly is listed in Help under Navigation");
+  assert.ok(core.ACTIONS.some((a) => a.line === ".efly" && a.group === "Travel"), "a key or a macro can start it");
 });
 
 test("background services are hidden from switches, tunnel3x3 normalizes to tunnel, and target_name appears in connSummary", () => {
@@ -921,4 +812,56 @@ test("agoText names the largest unit that fits, and a date after a month", () =>
   assert.equal(ago("2026-12-23T12:00:20Z"), "just now", "a clock that runs ahead is not the future");
   assert.equal(ago("2026-06-01T12:00:00Z"), new Date("2026-06-01T12:00:00Z").toLocaleDateString());
   assert.deepEqual([ago(""), ago(undefined), ago("soon"), ago("0001-01-01T00:00:00Z")], ["", "", "", ""]);
+});
+
+test("every action has a plain label, one group and appears once", () => {
+  const { ACTIONS } = core;
+  assert.equal(new Set(ACTIONS.map((a) => a.line)).size, ACTIONS.length);
+  assert.equal(new Set(ACTIONS.map((a) => a.label)).size, ACTIONS.length);
+  for (const a of ACTIONS) assert.ok(a.group && a.label && !/(^|\s)\.[a-z]/.test(a.label), a.label);
+  for (const j of core.JOBS) assert.ok(ACTIONS.some((a) => a.line === j.stop), j.id + " can be stopped with a key");
+});
+
+test("actionLabel never shows the line behind an action", () => {
+  const hacks = [{ hack_id: "fly", name: "Fly" }];
+  const cases = {
+    "fly": "Fly", ".t fly": "Fly", ".panic": "Panic", ".CUT  now": "Cut the connection", ".macro run Night Shift": "Run macro Night Shift",
+    ".preset load pvp": "Load preset pvp", ".goto 1 64 -3": "Walk to a place: 1 64 -3", ".wp add Base": "Wp add Base", "": "",
+  };
+  for (const [line, label] of Object.entries(cases)) assert.equal(core.actionLabel(line, hacks), label, line);
+  assert.equal(core.actionLabel(undefined, null), "");
+  assert.equal(core.groupBinds({ F12: ".panic" }, hacks)[0].label, "Panic");
+});
+
+test("actionGroups adds your switches, macros and presets, and leaves jobs and services out", () => {
+  const hacks = [{ hack_id: "fly", name: "Fly" }, { hack_id: "diamondminer", name: "Diamond Miner" }, { hack_id: "friends", name: "Friends", service: true }];
+  const groups = core.actionGroups({ hacks, macros: ["dig"], presets: ["pvp"] });
+  const of = (name) => norm(groups.find((g) => g.group === name)?.actions);
+  assert.deepEqual(of("Modules, on or off"), [{ line: "fly", label: "Fly" }]);
+  assert.deepEqual(of("Macros"), [{ line: ".macro run dig", label: "Run macro dig" }]);
+  assert.deepEqual(of("Presets"), [{ line: ".preset load pvp", label: "Load preset pvp" }]);
+  assert.equal(core.actionGroups().flatMap((g) => g.actions).length, core.ACTIONS.length);
+});
+
+test("actionForm reads the numbers of an action and picks the longest match", () => {
+  assert.deepEqual(norm(core.actionForm(".cut idle 12")).values, ["12"]);
+  assert.equal(core.actionForm(".cut idle 12").form.prefix, ".cut idle");
+  assert.equal(core.actionForm(".cut 500").form.prefix, ".cut");
+  assert.equal(core.actionForm(".goto 1 2"), null, "a number is missing");
+  assert.equal(core.actionForm(".goto home"), null);
+  assert.equal(core.actionForm(undefined), null);
+});
+
+test("new macro steps are complete and read back as the kind they were made as", () => {
+  for (const [kind] of core.STEP_KINDS) assert.equal(core.stepKind(core.newStep(kind, "fly")), kind);
+  assert.equal(core.newMacro(["My macro", "my MACRO 2"]).name, "My macro 3");
+});
+
+test("a layer cell click marks blocks, unmarks marks and does nothing on air or outside", () => {
+  const layer = { x: 0, y: 5, z: 0, size: 2, names: ["minecraft:stone", "minecraft:air"], cells: [0, 1, -1, 0] };
+  const view = { layer, marks: [{ x: 1, y: 5, z: 1 }] };
+  assert.equal(core.autoMineToggle(view, 0, 0), ".mark at 0 5 0");
+  assert.equal(core.autoMineToggle(view, 1, 1), ".mark remove 1 5 1");
+  for (const [c, r] of [[1, 0], [0, 1], [2, 0], [-1, 0], [0, NaN]]) assert.equal(core.autoMineToggle(view, c, r), "");
+  assert.equal(core.autoMineToggle(null, 0, 0), "");
 });

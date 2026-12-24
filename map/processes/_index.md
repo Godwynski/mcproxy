@@ -3,7 +3,7 @@
 
 - [autobuild-workflow](autobuild-workflow.md) - Importing .mcstructure files, binding session scope, previewing holograms, and executing survival AutoBuild (verified)
 - [build-and-deploy](build-and-deploy.md) - Vetting, testing, building proxy.exe and linux/amd64 mumu-relay atomically, and managing background startup (verified)
-- [command-and-bind-dispatch](command-and-bind-dispatch.md) - Routing dot-commands, web commands, PC hotkeys, and double-tap-sneak gestures into session and hack.Manager (verified)
+- [command-and-bind-dispatch](command-and-bind-dispatch.md) - Routing launcher buttons, macros, PC hotkeys, and double-tap-sneak gestures into session and hack.Manager (verified)
 - [mumu-bridge-launch](mumu-bridge-launch.md) - World Launcher Play flow, ADB TCP reverse + mumu-relay UDP bridge setup, deep-link launch, and watchdog recovery (verified)
 - [session-join-and-relay](session-join-and-relay.md) - Client accept, upstream dial, private-access check, bidirectional packet relay, and auto-reconnect (verified)
 - [startup-and-auth](startup-and-auth.md) - Boot sequence from CLI flags and config.json through OAuth, listener, stores, keybinds, and World Launcher (verified)

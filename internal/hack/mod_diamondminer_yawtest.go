@@ -22,12 +22,12 @@ type minerYawTest struct {
 
 func (m *DiamondMiner) startYawTest(ctx Ctx, w *World, args []string) error {
 	if w == nil || len(args) < 2 {
-		return ctx.Say("Usage: .miner yawtest <mode 0-3> <yaw>")
+		return ctx.Say("Diamond Miner: the turn test needs a method from 0 to 3 and an angle.")
 	}
 	mode, err1 := strconv.Atoi(args[0])
 	yaw, err2 := strconv.ParseFloat(args[1], 32)
 	if err1 != nil || err2 != nil || mode < 0 || mode > 3 {
-		return ctx.Say("Usage: .miner yawtest <mode 0-3> <yaw>")
+		return ctx.Say("Diamond Miner: the turn test needs a method from 0 to 3 and an angle.")
 	}
 	m.cancelPlan()
 	m.setForward(ctx, w, false)

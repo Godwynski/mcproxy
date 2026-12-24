@@ -271,12 +271,9 @@
     byId("mod-sheet-key").textContent = key ? "Key: " + key : "Set key";
     byId("mod-sheet-default").hidden = m.id !== "coordinates";
     byId("mod-sheet-default").disabled = !data.in_game;
-    const cmd = byId("mod-sheet-cmd");
-    cmd.hidden = !m.command;
-    cmd.querySelector(".cmd-ref").textContent = m.command || "";
 
     // The settings are rebuilt only when they changed, and never while one of them is in use.
-    const sig = JSON.stringify([m.id, isLive(), m.available, m.reason, (m.controls || []).map((c) => [c.id, c.value]), data.defaults?.[m.hack_id]]);
+    const sig = JSON.stringify([m.id, isLive(), m.available, m.reason, (m.controls || []).map((c) => [c.id, c.value]), data.defaults?.[m.hack_id], data.in_game]);
     const sameModule = sheet.dataset.id === m.id;
     if (sig === bodySig || (sameModule && (settingWrites || sheetBody.contains(document.activeElement)))) return;
     bodySig = sig;
@@ -291,6 +288,8 @@
       parts.push(line);
     }
     if (m.available === false && m.reason) parts.push(el("p", "err", m.reason));
+    const once = MODULE_ACTIONS[m.hack_id];
+    if (once) parts.push(actionButtons(once));
     if (moduleKind(m) === "job") parts.push(el("p", "muted", "Its settings are in Jobs, under " + jobById(jobForModule(m.hack_id)).label + "."));
     else if ((m.controls || []).length) {
       const grid = el("div", "settings");
@@ -299,6 +298,27 @@
     }
     sheetBody.replaceChildren(...parts);
     if (!sameModule) sheetBody.scrollTop = 0;
+  }
+  // The module's one-off actions, such as "Mine this vein".
+  function actionButtons(actions) {
+    const row = el("div", "btn-row");
+    for (const a of actions) {
+      const b = el("button", "btn sm", a.label);
+      let n = null;
+      b.type = "button";
+      b.disabled = !data.in_game;
+      b.title = data.in_game ? a.title || "" : "Join a game first.";
+      if (a.number) {
+        const fl = el("label", "fl", a.number.label + " ");
+        n = el("input", "num sm");
+        Object.assign(n, { type: "number", min: a.number.min, max: a.number.max, value: a.number.value });
+        fl.append(n);
+        row.append(fl);
+      }
+      b.addEventListener("click", () => runCommand(n ? `${a.line} ${Math.max(a.number.min, Math.min(a.number.max, Math.floor(Number(n.value)) || a.number.value))}` : a.line));
+      row.append(b);
+    }
+    return row;
   }
   function openSheet(id) {
     openId = id;

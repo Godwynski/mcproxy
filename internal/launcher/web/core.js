@@ -66,6 +66,7 @@ const MODULE_LOOK = {
   lavaguard: ["bucket", "Warns of hidden lava"],
   nametags: ["tag", "Names through walls"],
   tracers: ["tracer", "Lines to mobs"],
+  trajectory: ["arc", "Where throws land"],
   antiafk: ["clock", "Avoids idle kicks"],
   autoarmor: ["armor", "Wears best armor"],
   autoeat: ["food", "Eats when hungry"],
@@ -79,6 +80,7 @@ const MODULE_LOOK = {
   vitalshud: ["heart", "Warns at low health"],
   airplace: ["float", "Places blocks in air"],
   autobuilder: ["house", "Builds a structure"],
+  automine: ["crosshair", "Mines what you pick"],
   autofarm: ["wheat", "Harvests, replants"],
   autoplacer: ["wall", "Fills walls, floors"],
   autotool: ["shovel", "Best tool to dig"],
@@ -114,7 +116,6 @@ function moduleMatches(mod, query) {
     categoryOf(mod),
     mod.description,
     moduleLook(mod).hint,
-    mod.command,
   ];
   if (Array.isArray(mod.controls)) {
     for (const c of mod.controls) {
@@ -175,19 +176,139 @@ function bindConflict(keys, combo, action) {
   return null;
 }
 
-// Plain names for the commands people bind, so a key list reads "Panic", not ".panic".
-const COMMAND_NAMES = {
-  ".panic": "Panic", ".xray": "X-ray", ".daylight": "Local Daylight", ".weather": "Clear Weather", ".nightvision": "Fullbright",
-  ".coords": "Coordinates", ".hud": "Actionbar HUD", ".gui": "Modules menu in the game", ".mods": "Main menu in the game", ".cut now": "Cut the connection",
-  ".dropcut": "Drop and cut", ".rescue": "Void rescue",
-};
-// What a bound action is called: a module's name, a known command's name, or the command itself.
-function actionLabel(action, hacks) {
-  const a = String(action || "").trim();
-  const id = a.toLowerCase().replace(/^\.t(oggle)?\s+/, "");
-  const mod = (hacks || []).find((m) => String(m.hack_id || "").toLowerCase() === id);
-  return mod ? mod.name || mod.hack_id : COMMAND_NAMES[a.toLowerCase()] || a;
+// ---------- actions ----------
+// Everything a key, a macro or Find anything can do with one press, in plain words. `line` is what the
+// page sends to the proxy for it; it is never shown.
+const ACTIONS = [
+  { group: "Safety", line: ".panic", label: "Panic" },
+  { group: "Safety", line: ".cut now", label: "Cut the connection" },
+  { group: "Safety", line: ".dropcut", label: "Drop and cut" },
+  { group: "Safety", line: ".cut off", label: "Disarm Packet Cut" },
+  { group: "Safety", line: ".rescue", label: "Void rescue" },
+  { group: "Safety", line: ".rescue stop", label: "Stop Void rescue" },
+  { group: "See", line: ".xray", label: "X-ray" },
+  { group: "See", line: ".xray all", label: "X-ray: all ores" },
+  { group: "See", line: ".xray overworld", label: "X-ray: Overworld ores" },
+  { group: "See", line: ".xray nether", label: "X-ray: Nether ores" },
+  { group: "See", line: ".xray storage", label: "X-ray: storage" },
+  { group: "See", line: ".daylight", label: "Local Daylight" },
+  { group: "See", line: ".weather", label: "Clear Weather" },
+  { group: "See", line: ".nightvision", label: "Fullbright" },
+  { group: "See", line: ".coords", label: "Coordinates" },
+  { group: "See", line: ".hud", label: "Actionbar HUD" },
+  { group: "See", line: ".wp beacons", label: "Waypoint labels in the game" },
+  { group: "Auto Mine", line: ".mark look", label: "Mark the block I look at" },
+  { group: "Auto Mine", line: ".mark vein", label: "Mark the vein I look at" },
+  { group: "Auto Mine", line: ".mark ore", label: "Mark ore behind walls" },
+  { group: "Auto Mine", line: ".mark type look", label: "Mine every block like the one I look at" },
+  { group: "Auto Mine", line: ".mark tap", label: "Tap to mark, on or off" },
+  { group: "Auto Mine", line: ".mark undo", label: "Unmark the last block" },
+  { group: "Auto Mine", line: ".mark start", label: "Start Auto Mine" },
+  { group: "Auto Mine", line: ".mark stop", label: "Stop Auto Mine" },
+  { group: "Mining", line: ".miner start", label: "Start Diamond Miner" },
+  { group: "Mining", line: ".miner stop", label: "Stop Diamond Miner" },
+  { group: "Mining", line: ".miner home", label: "Diamond Miner: walk home" },
+  { group: "Mining", line: ".miner sethome", label: "Diamond Miner: set home here" },
+  { group: "Mining", line: ".miner area select", label: "Area Mine: tap 2 corners" },
+  { group: "Mining", line: ".miner area chunk", label: "Area Mine: this chunk" },
+  { group: "Mining", line: ".miner area start", label: "Start Area Mine" },
+  { group: "Mining", line: ".miner area stop", label: "Stop Area Mine" },
+  { group: "Mining", line: ".autotunnel start", label: "Start Tunnel" },
+  { group: "Mining", line: ".autotunnel stop", label: "Stop Tunnel" },
+  { group: "Mining", line: ".autotunnel home", label: "Tunnel: walk home" },
+  { group: "Mining", line: ".autotunnel drop junk", label: "Tunnel: drop junk" },
+  { group: "Mining", line: ".surface", label: "Dig up to the surface" },
+  { group: "Mining", line: ".surface stop", label: "Stop digging up" },
+  { group: "Mining", line: ".vein", label: "Mine the vein I just hit" },
+  { group: "Mining", line: ".vein stop", label: "Stop VeinMiner" },
+  { group: "Mining", line: ".chop stop", label: "Stop TreeChop" },
+  { group: "Building", line: ".place select", label: "Auto Place: tap 2 corners" },
+  { group: "Building", line: ".place start", label: "Start Auto Place" },
+  { group: "Building", line: ".place stop", label: "Stop Auto Place" },
+  { group: "Building", line: ".build start", label: "Start AutoBuild" },
+  { group: "Building", line: ".build stop", label: "Pause AutoBuild" },
+  { group: "Building", line: ".build look", label: "AutoBuild: which block goes here" },
+  { group: "Travel", line: ".goto stop", label: "Stop walking" },
+  { group: "Travel", line: ".nudge forward 3", label: "Nudge forward 3" },
+  { group: "Travel", line: ".nudge back 3", label: "Nudge back 3" },
+  { group: "Travel", line: ".nudge left 3", label: "Nudge left 3" },
+  { group: "Travel", line: ".nudge right 3", label: "Nudge right 3" },
+  { group: "Travel", line: ".efly", label: "Elytra: fly where I look" },
+  { group: "Travel", line: ".efly land", label: "Elytra: land here" },
+  { group: "Travel", line: ".efly stop", label: "Elytra: stop" },
+  { group: "In the game", line: ".gui", label: "Modules menu in the game" },
+  { group: "In the game", line: ".mods", label: "Main menu in the game" },
+  { group: "In the game", line: ".pos", label: "Say where I am" },
+  { group: "In the game", line: ".death", label: "Say where I last died" },
+  { group: "In the game", line: ".ping", label: "Say my ping" },
+  { group: "In the game", line: ".players", label: "Say who is online" },
+  { group: "In the game", line: ".macro stop", label: "Stop all macros" },
+];
+
+// Actions that need numbers, for macro steps.
+const ACTION_FORMS = [
+  { prefix: ".goto", label: "Walk to a place", fields: ["X", "Y", "Z"] },
+  { prefix: ".efly", label: "Fly to a place", fields: ["X", "Z"] },
+  { prefix: ".mark at", label: "Mark a block for Auto Mine", fields: ["X", "Y", "Z"] },
+  { prefix: ".autotunnel to", label: "Dig a 3×3 tunnel to a place", fields: ["X", "Y", "Z"] },
+  { prefix: ".tunnel", label: "Dig a short 1×2 tunnel", fields: ["Blocks"] },
+  { prefix: ".surface", label: "Dig up to a height", fields: ["Y"] },
+  { prefix: ".cut idle", label: "Cut the connection when idle", fields: ["Seconds"] },
+  { prefix: ".cut", label: "Cut after the next item move", fields: ["Milliseconds"] },
+];
+// The form a line was made with and its numbers, or null: ".goto 1 2 3" -> { form, values: ["1","2","3"] }.
+function actionForm(line) {
+  const text = String(line || "").trim();
+  for (const form of ACTION_FORMS) {
+    if (!text.toLowerCase().startsWith(form.prefix + " ")) continue;
+    const values = text.slice(form.prefix.length).trim().split(/\s+/);
+    if (values.length === form.fields.length && values.every((v) => /^-?\d+$/.test(v))) return { form, values };
+  }
+  return null;
 }
+
+// What an action is called: a module's name, its label above, or, for one saved long ago that has no
+// button, its words without the punctuation.
+function actionLabel(action, hacks) {
+  const a = String(action || "").trim(), low = a.toLowerCase().replace(/\s+/g, " ");
+  const id = low.replace(/^\.t(oggle)?\s+/, "");
+  const mod = (hacks || []).find((m) => String(m.hack_id || "").toLowerCase() === id);
+  if (mod) return mod.name || mod.hack_id;
+  const known = ACTIONS.find((x) => x.line === low);
+  if (known) return known.label;
+  const form = actionForm(a);
+  if (form) return `${form.form.label}: ${form.values.join(" ")}`;
+  const named = /^\.(macro run|preset load) (.+)$/i.exec(a);
+  if (named) return (named[1].toLowerCase() === "macro run" ? "Run macro " : "Load preset ") + named[2];
+  const words = a.replace(/^\./, "");
+  return words && words[0].toUpperCase() + words.slice(1);
+}
+
+// Every action to choose from, in groups: the fixed ones, then your modules, macros and presets.
+function actionGroups({ hacks, macros, presets } = {}) {
+  const out = [];
+  const add = (group, line, label) => {
+    let g = out.find((x) => x.group === group);
+    if (!g) out.push(g = { group, actions: [] });
+    g.actions.push({ line, label });
+  };
+  for (const a of ACTIONS) add(a.group, a.line, a.label);
+  for (const m of hacks || []) if (m.hack_id && moduleKind(m) === "switch") add("Modules, on or off", m.hack_id, m.name || m.hack_id);
+  for (const name of macros || []) add("Macros", ".macro run " + name, "Run macro " + name);
+  for (const name of presets || []) add("Presets", ".preset load " + name, "Load preset " + name);
+  return out;
+}
+
+// Buttons in a module's settings for what it does once, on request. `number` adds a box for a value.
+const MODULE_ACTIONS = {
+  veinminer: [
+    { line: ".vein", label: "Mine this vein", title: "Hit one block of the vein first, then press this" },
+    { line: ".tunnel", label: "Dig a 1×2 tunnel", title: "Digs straight ahead of you", number: { label: "Blocks", value: 16, min: 1, max: 32 } },
+    { line: ".vein stop", label: "Stop" },
+  ],
+  treechop: [{ line: ".chop stop", label: "Stop chopping" }],
+  voidrescue: [{ line: ".rescue", label: "Rescue me now", title: "Opens your elytra and boosts you up out of the void" }, { line: ".rescue stop", label: "Stop rescue" }],
+};
 
 function groupBinds(keys, hacks) {
   const modules = new Set((hacks || []).map((m) => String(m.hack_id || "").toLowerCase()).filter(Boolean));
@@ -215,232 +336,6 @@ function groupBinds(keys, hacks) {
   return list;
 }
 
-const COMMANDS = [
-  { cmd: ".gui", args: "", hint: "Hacks menu in game (close chat first)" },
-  { cmd: ".mods", args: "", hint: "World tools menu in game" },
-  { cmd: ".hacks", args: "", hint: "List every module and its state in chat" },
-  { cmd: ".help", args: "", hint: "List the commands in chat" },
-  { cmd: ".t", args: "<module>", hint: "Switch a module on or off" },
-  { cmd: ".info", args: "<module>", hint: "Show a module's settings" },
-  { cmd: ".set", args: "<module> <setting> <value>", hint: "Change a module setting" },
-  { cmd: ".preset", args: "<save|load|list> [name]", hint: "Save or load what is switched on" },
-  { cmd: ".friend", args: "<add|del|list> [player]", hint: "Players your combat modules leave alone" },
-  { cmd: ".xray", args: "[on|off|outline|storage|search|all|overworld|nether]", hint: "Frames around ores, containers or one kind of block" },
-  { cmd: ".daylight", args: "[on|off]", hint: "Always noon, for you only" },
-  { cmd: ".weather", args: "[on|off]", hint: "No rain or storms, for you only" },
-  { cmd: ".nightvision", args: "[on|off]", hint: "Light everywhere (the Fullbright module)" },
-  { cmd: ".coords", args: "[on|off|default]", hint: "Show your coordinates on screen" },
-  { cmd: ".hud", args: "[on|off]", hint: "Position, speed, ping and tracked waypoint above the hotbar" },
-  { cmd: ".pos", args: "", hint: "Say where you are" },
-  { cmd: ".ping", args: "", hint: "Measure your ping to the server" },
-  { cmd: ".death", args: "", hint: "Say where you last died" },
-  { cmd: ".wp", args: "<add|list|del|select|near|beacons|export|import> [name]", hint: "Save, list and point to waypoints" },
-  { cmd: ".find", args: "<item>", hint: "Which chest you opened holds an item" },
-  { cmd: ".blockesp", args: "<add|remove|clear|list|lava|chests|furnaces|ores|spawners>", hint: "Outline the blocks you choose through walls" },
-  { cmd: ".goto", args: "<x> <y> <z>|<waypoint>|stop", hint: "Walk to a place or a waypoint" },
-  { cmd: ".nudge", args: "<forward|back|left|right|north|south|east|west> [blocks]", hint: "Step a few blocks one way" },
-  { cmd: ".efly", args: "[<x> <z>|<waypoint>|land|stop]", hint: "Elytra: fly where you look, to a place or a waypoint, land, or stop" },
-  { cmd: ".vein", args: "[stop]", hint: "Mine the rest of the vein you last broke" },
-  { cmd: ".tunnel", args: "<1-32|stop>", hint: "Dig a short 1×2 tunnel ahead" },
-  { cmd: ".chop", args: "[stop]", hint: "Show or stop TreeChop" },
-  { cmd: ".build", args: "<status|start|stop|pause|resume|preview|look|help>", hint: "Control AutoBuild" },
-  { cmd: ".macro", args: "<list|run|stop|reload> [name]", hint: "List, run or stop macros" },
-  { cmd: ".players", args: "", hint: "Who is online" },
-  { cmd: ".seen", args: "<player>", hint: "When a player was last online" },
-  { cmd: ".mute", args: "<player>", hint: "Hide a player's chat, on your side only" },
-  { cmd: ".unmute", args: "<player>", hint: "Show a player's chat again" },
-  { cmd: ".panic", args: "", hint: "Turn everything off now" },
-  { cmd: ".cut", args: "[0-5000|now|idle|off]", hint: "Drop the connection now, after your next item move, or when idle" },
-  { cmd: ".dropcut", args: "", hint: "Throw out the stack you hold, then drop the connection" },
-  { cmd: ".autotunnel", args: "<start|to|block|home|drop|stop|status> [regular|debris|3x3] [dir|x y z] [len]", hint: "Dig Nether tunnels or go for Ancient Debris" },
-  { cmd: ".miner", args: "<start|area|stop|status|home|sethome|y|unsafe>", hint: "Mine diamonds, or a whole area" },
-  { cmd: ".place", args: "<select|pos1|pos2|wall|floor|chunk|mode|block|start|stop|clear>", hint: "Fill walls, floors and boxes with blocks" },
-  { cmd: ".surface", args: "[targetY|stop|status]", hint: "Dig straight up to the surface" },
-  { cmd: ".rescue", args: "[stop]", hint: "Fly up out of the void with elytra and rockets" },
-];
-
-const SUBCOMMANDS = {
-  ".xray": [
-    { sub: "on", hint: "Enable X-ray frames" },
-    { sub: "off", hint: "Disable X-ray" },
-    { sub: "outline", hint: "Frames around ores and containers" },
-    { sub: "storage", hint: "Containers and spawners only" },
-    { sub: "search", hint: "One kind of block only (<block>)" },
-    { sub: "all", hint: "Show all ores" },
-    { sub: "overworld", hint: "Overworld ore set" },
-    { sub: "nether", hint: "Nether ore set" },
-  ],
-  ".wp": [
-    { sub: "add", hint: "Save a waypoint at current position" },
-    { sub: "list", hint: "List waypoints in this dimension" },
-    { sub: "list all", hint: "List waypoints in every dimension" },
-    { sub: "del", hint: "Delete a waypoint" },
-    { sub: "select", hint: "Point HUD at waypoint" },
-    { sub: "near", hint: "List nearby waypoints" },
-    { sub: "beacons", hint: "Toggle waypoint beacons (on|off)" },
-    { sub: "export", hint: "Export waypoints JSON" },
-    { sub: "import", hint: "Import waypoints JSON (<file>)" },
-  ],
-  ".blockesp": [
-    { sub: "add", hint: "Add custom block (<block>)" },
-    { sub: "remove", hint: "Remove custom block (<block>)" },
-    { sub: "clear", hint: "Clear custom blocks" },
-    { sub: "list", hint: "Show BlockESP status" },
-    { sub: "lava", hint: "Toggle lava highlights" },
-    { sub: "chests", hint: "Toggle chest highlights" },
-    { sub: "furnaces", hint: "Toggle furnace highlights" },
-    { sub: "ores", hint: "Toggle ore highlights" },
-    { sub: "spawners", hint: "Toggle spawner highlights" },
-  ],
-  ".cut": [
-    { sub: "now", hint: "Drop the connection right away" },
-    { sub: "idle", hint: "Drop it after idle seconds (1-60)" },
-    { sub: "off", hint: "Disarm packet cut" },
-  ],
-  ".preset": [
-    { sub: "save", hint: "Save current hacks as preset" },
-    { sub: "load", hint: "Load saved preset" },
-    { sub: "list", hint: "List saved presets" },
-    { sub: "delete", hint: "Delete saved preset" },
-  ],
-  ".macro": [
-    { sub: "list", hint: "List macros" },
-    { sub: "run", hint: "Start macro by name" },
-    { sub: "stop", hint: "Stop macro" },
-    { sub: "reload", hint: "Reload macros.json" },
-  ],
-  ".friend": [
-    { sub: "add", hint: "Add player to friends" },
-    { sub: "del", hint: "Remove player from friends" },
-    { sub: "list", hint: "List friends" },
-  ],
-  ".autotunnel": [
-    { sub: "start", hint: "Start tunneling ([regular|debris|3x3] [auto|manual] [walk|sprint|sprint_jump] [flat|up|down] [dir] [length])" },
-    { sub: "to", hint: "Tunnel 3×3 to target coordinates (<x> [y] <z>)" },
-    { sub: "block", hint: "Set 3×3 filler block (auto|held|<item>)" },
-    { sub: "home", hint: "Walk back to the start of the saved tunnel (digs out only fallen blocks)" },
-    { sub: "drop", hint: "Drop junk or specific items/slots (junk|<item>|<slot>)" },
-    { sub: "stop", hint: "Stop auto-tunneling" },
-    { sub: "status", hint: "Show tunnel status" },
-  ],
-  ".miner": [
-    { sub: "start", hint: "Start diamond mining" },
-    { sub: "area", hint: "Area mining (select|pos1|pos2|chunk|down|mode|unsafe|start|stop|clear)" },
-    { sub: "stop", hint: "Stop mining" },
-    { sub: "status", hint: "Show miner status" },
-    { sub: "home", hint: "Return to saved home" },
-    { sub: "sethome", hint: "Set home at current position" },
-    { sub: "unsafe", hint: "Toggle hazard checks for diamond mining (on|off)" },
-  ],
-  ".efly": [
-    { sub: "land", hint: "Land on dry, level ground near you" },
-    { sub: "stop", hint: "Take over; you keep gliding" },
-  ],
-  ".place": [
-    { sub: "select", hint: "Tap two opposite corner blocks" },
-    { sub: "pos1", hint: "Set corner 1 ([x y z] or here)" },
-    { sub: "pos2", hint: "Set corner 2 ([x y z] or here)" },
-    { sub: "wall", hint: "Select a wall in front of you (<length> <height>)" },
-    { sub: "floor", hint: "Select a floor under you (<width> <length>)" },
-    { sub: "chunk", hint: "Select 16×16 chunk floor ([y])" },
-    { sub: "mode", hint: "Set method (bottom|side|nearest|top|hollow|brush)" },
-    { sub: "block", hint: "Pin block item or 'held'" },
-    { sub: "start", hint: "Start placing ([mode])" },
-    { sub: "stop", hint: "Stop placing (keeps selection)" },
-    { sub: "clear", hint: "Clear placement area" },
-  ],
-};
-
-function suggest(input, hacks) {
-  const raw = String(input || "");
-  const trimmedStart = raw.replace(/^\s+/, "");
-  const limit = 8;
-
-  if (!trimmedStart || !trimmedStart.includes(" ")) {
-    const q = trimmedStart.toLowerCase();
-    const out = [];
-    for (const c of COMMANDS) {
-      if (!q || c.cmd.startsWith(q)) {
-        out.push({
-          insert: c.args ? c.cmd + " " : c.cmd,
-          label: c.args ? c.cmd + " " + c.args : c.cmd,
-          hint: c.hint,
-        });
-      }
-    }
-    for (const m of hacks || []) {
-      const cmd = "." + m.hack_id;
-      if (q && cmd.startsWith(q)) {
-        out.push({
-          insert: cmd + " ",
-          label: cmd,
-          hint: m.name + " settings",
-        });
-      }
-    }
-    return out.slice(0, limit);
-  }
-
-  const spaceIdx = trimmedStart.indexOf(" ");
-  const head = trimmedStart.slice(0, spaceIdx).toLowerCase();
-  const rest = trimmedStart.slice(spaceIdx + 1).toLowerCase();
-
-  if (head === ".set") {
-    const [id, ...args] = rest.split(/\s+/);
-    if (!rest.includes(" ")) {
-      return suggest(".info " + id, hacks).map((item) => ({
-        ...item, insert: item.insert.replace(".info", ".set") + " ", label: item.label.replace(".info", ".set"),
-      }));
-    }
-    if (!(hacks || []).some((mod) => mod.hack_id === id)) return [];
-    return suggest("." + id + " " + args.join(" "), hacks).map((item) => ({
-      ...item, insert: ".set " + item.insert.slice(1),
-    }));
-  }
-
-  if (head === ".t" || head === ".info") {
-    return (hacks || [])
-      .filter((m) => !rest || m.hack_id.toLowerCase().includes(rest) || (m.name || "").toLowerCase().includes(rest))
-      .slice(0, limit)
-      .map((m) => ({
-        insert: head + " " + m.hack_id,
-        label: head + " " + m.hack_id,
-        hint: m.name + (m.state ? " (" + m.state + ")" : ""),
-      }));
-  }
-
-  if (SUBCOMMANDS[head]) {
-    return SUBCOMMANDS[head]
-      .filter((s) => !rest || s.sub.startsWith(rest))
-      .slice(0, limit)
-      .map((s) => ({
-        insert: head + " " + s.sub + " ",
-        label: head + " " + s.sub,
-        hint: s.hint,
-      }));
-  }
-
-  const modId = head.startsWith(".") ? head.slice(1) : "";
-  const mod = (hacks || []).find((m) => m.hack_id && m.hack_id.toLowerCase() === modId);
-  if (mod && Array.isArray(mod.controls)) {
-    return mod.controls
-      .filter((c) => !rest || c.id.toLowerCase().includes(rest) || (c.name || "").toLowerCase().includes(rest))
-      .slice(0, limit)
-      .map((c) => {
-        const rangeHint = typeof c.min === "number" && typeof c.max === "number" && c.max > c.min
-          ? `${c.type} ${c.min}–${c.max}`
-          : (Array.isArray(c.options) && c.options.length ? c.options.join("|") : c.type);
-        return {
-          insert: "." + mod.hack_id + " " + c.id + " ",
-          label: c.id,
-          hint: `${c.name} (${rangeHint}, now ${c.value})`,
-        };
-      });
-  }
-
-  return [];
-}
-
 function paletteMatches(query, items, limit = 24) {
   const list = Array.isArray(items) ? items : [];
   const q = String(query || "").trim().toLowerCase();
@@ -460,14 +355,6 @@ function paletteMatches(query, items, limit = 24) {
   }
   scored.sort((a, b) => a.rank - b.rank || a.idx - b.idx);
   return scored.slice(0, limit).map((s) => s.item);
-}
-
-function paletteCommand(input) {
-  const line = String(input || "").trim();
-  if (!/^\.[\w-]+(?:\s|$)/.test(line) || /<[^>]*>/.test(line)) return "";
-  const [head, ...args] = line.split(/\s+/);
-  if (!args.length && COMMANDS.some((c) => c.cmd === head.toLowerCase() && c.args.startsWith("<"))) return "";
-  return line;
 }
 
 // A setting's choice as words: "sprint_jump" -> "Sprint jump". What it stands for is still sent as it was.
@@ -1027,11 +914,9 @@ function xrayMode(xray) {
   return value("search") ? "search" : value("preset") || "all";
 }
 
-// What a command said back, for a toast: its first line, short. "" when it said nothing. A heading
-// ("Miner commands, each after .miner:") says nothing alone, so it points at the full text.
+// What the proxy said back, for a toast: its first line, short. "" when it said nothing.
 function replyLine(replies) {
   const first = String((Array.isArray(replies) ? replies : []).join("\n")).split("\n").map((l) => l.replace(/^\[hacks\]\s*/, "").trim()).find(Boolean) || "";
-  if (first.endsWith(":")) return first.slice(0, -1) + ". Listed under Activity on Home.";
   return first.length > 160 ? first.slice(0, 159) + "…" : first;
 }
 
@@ -1052,7 +937,7 @@ function compass(yaw) {
 
 // Proxy feed lines are chat text; flag the ones a player must not miss.
 function feedLevel(text) {
-  const t = String(text || "").toLowerCase().replace(/\.[a-z]\w*|\blast death\b/g, ""); // ".death" is a command and "Last death: x, y, z" a place
+  const t = String(text || "").toLowerCase().replace(/\blast death\b/g, ""); // "Last death: x, y, z" is a place
   if (/\b(error|failed|failure|kicked|died|death|disconnect(ed)?|refus|cannot|can't|denied)\b/.test(t)) return "err";
   if (/\b(low|not started|warning|warn|danger|stuck|retreat|hungry|lava|threat|heal up|leaves)\b/.test(t)) return "warn";
   return "";
@@ -1111,7 +996,7 @@ function quickChips(hacks, pinIds) {
 }
 
 // What a running job says it is doing right now, from /api/live; "" when it does not report.
-const JOB_LIVE_FIELD = { miner: "miner", area: "area", place: "placer", tunnel: "tunnel", tunnel3x3: "tunnel3x3", move: "moving", elytra: "elytra", cut: "cut" };
+const JOB_LIVE_FIELD = { miner: "miner", area: "area", place: "placer", tunnel: "tunnel", tunnel3x3: "tunnel3x3", move: "moving", elytra: "elytra", cut: "cut", automine: "automine" };
 function jobStatus(id, live) {
   const text = live?.[JOB_LIVE_FIELD[id]] || (id === "tunnel" && live?.tunnel3x3) || "";
   return String(text).trim();
@@ -1132,6 +1017,7 @@ function chestItems(items) {
 const JOBS = [
   { id: "miner", icon: "gem", label: "Diamond Miner", stop: ".miner stop", module: "diamondminer", panel: true, group: "Mining" },
   { id: "area", icon: "area", label: "Area Mine", stop: ".miner area stop", module: "diamondminer", panel: true, group: "Mining" },
+  { id: "automine", icon: "crosshair", label: "Auto Mine", stop: ".mark stop", module: "automine", panel: true, group: "Mining" },
   { id: "tunnel", icon: "tunnel", label: "Tunnel", stop: ".autotunnel stop", module: "autotunnel", panel: true, group: "Mining" },
   { id: "surface", icon: "up", label: "Surface", stop: ".surface stop", module: "surface", panel: true, group: "Mining" },
   { id: "place", icon: "wall", label: "Auto Place", stop: ".place stop", module: "autoplacer", panel: true, group: "Building" },
@@ -1195,6 +1081,7 @@ function jobStartCommand(id, hacks) {
       return `.autotunnel start regular ${t.direction || "facing"} ${len}`;
     }
     case "surface": return ".surface";
+    case "automine": return ".mark start";
     case "build": return ".build start";
     default: return "";
   }
@@ -1204,17 +1091,17 @@ function jobStartCommand(id, hacks) {
 const JOB_LOG_PATTERNS = {
   miner: /diamond miner|\bminer\b(?! area)/i,
   area: /\barea\b/i,
+  automine: /\bauto mine\b/i,
   place: /\bplace[rd]?\b|auto place\b/i,
   tunnel: /tunnel|3[×x]3|debris/i,
   surface: /surface|mineup/i,
   move: /\bgoto\b|\bnudge|^move:|walking/i,
-  elytra: /(^|\s)Elytra:|\.efly\b/,
+  elytra: /(^|\s)Elytra:/,
   macros: /macro/i,
   cut: /\bcut\b|dropcut/i,
 };
 function jobLogMatch(id, text) {
   const re = JOB_LOG_PATTERNS[id];
-  if (/^(Commands\b|Unknown command\b)/.test(String(text || ""))) return false; // .help names every job
   return Boolean(re && re.test(String(text || "")));
 }
 
@@ -1299,12 +1186,13 @@ function groupControls(controls) {
   return out;
 }
 
-// Corner targets a map click can fill. Returns the command for a target, or "".
+// Corner targets a map click can fill. Returns the action for a target, or "".
 const CORNER_TARGETS = [
   { id: "area1", label: "Area Mine corner 1", job: "area", cmd: ".miner area pos1" },
   { id: "area2", label: "Area Mine corner 2", job: "area", cmd: ".miner area pos2" },
   { id: "place1", label: "Auto Place corner 1", job: "place", cmd: ".place pos1" },
   { id: "place2", label: "Auto Place corner 2", job: "place", cmd: ".place pos2" },
+  { id: "mark", label: "Auto Mine block", job: "automine", cmd: ".mark at" },
   { id: "tunnel3x3", label: "3×3 Tunnel target", job: "tunnel", cmd: "" },
   { id: "build", label: "AutoBuild anchor", job: "build", cmd: "" },
 ];
@@ -1315,14 +1203,55 @@ function cornerCommand(targetId, x, y, z) {
   return `${t.cmd} ${c[0]} ${c[1]} ${c[2]}`;
 }
 
-// Adds a small working macro to macros.json text, so there is something to change. Throws when the text is not valid JSON.
-function withExampleMacro(raw) {
-  const file = String(raw || "").trim() ? JSON.parse(raw) : {};
-  const macros = Array.isArray(file.macros) ? file.macros : [];
-  let name = "example";
-  for (let n = 2; macros.some((m) => m.name === name); n++) name = "example " + n;
-  const steps = [{ type: "cmd", cmd: ".pos" }, { type: "wait", ms: 2000 }, { type: "enable", module: "autoeat" }];
-  return JSON.stringify({ ...file, macros: [...macros, { name, trigger: { type: "manual" }, steps }] }, null, 2) + "\n";
+// One cell of the Auto Mine layer view: where it is and which block is there ("" when not loaded).
+function autoMineCell(layer, col, row) {
+  if (!layer || !(col >= 0 && row >= 0 && col < layer.size && row < layer.size)) return null;
+  return { x: layer.x + col, y: layer.y, z: layer.z + row, name: layer.names[layer.cells[row * layer.size + col]] || "" };
+}
+// What a click on that cell does: mark the block, or unmark it. "" when there is nothing to mark.
+function autoMineToggle(view, col, row) {
+  const at = autoMineCell(view?.layer, col, row);
+  if (!at) return "";
+  const pos = `${at.x} ${at.y} ${at.z}`;
+  if (view.marks.some((m) => m.x === at.x && m.y === at.y && m.z === at.z)) return ".mark remove " + pos;
+  return !at.name || /^minecraft:(cave_|void_)?air$/.test(at.name) ? "" : ".mark at " + pos;
+}
+
+// ---------- macros ----------
+// The kinds of step the macro editor offers. "form" and "setting" are actions too, with boxes to fill in.
+const STEP_KINDS = [
+  ["action", "Do an action"], ["form", "Do an action with numbers"], ["setting", "Change a setting"], ["chat", "Say in chat"], ["wait", "Wait"],
+  ["enable", "Turn a module on"], ["disable", "Turn a module off"], ["toggle", "Switch a module"], ["repeat", "Repeat"], ["if", "Only if"],
+];
+const TRIGGER_KINDS = [
+  ["manual", "Only when I run it"], ["on_join", "When I join"], ["on_health_below", "When my health drops below"],
+  ["interval", "Every few seconds"], ["on_chat_match", "When chat matches"],
+];
+const CONDITION_KINDS = [
+  ["health_below", "health is below"], ["hunger_below", "hunger is below"], ["has_item", "I carry"], ["module_on", "module is on"],
+  ["module_off", "module is off"], ["within_radius", "I am near"],
+];
+function stepKind(step) {
+  if (step?.type !== "cmd") return step?.type || "action";
+  if (/^\.set \S+ \S+ /.test(String(step.cmd))) return "setting";
+  return actionForm(step.cmd) ? "form" : "action";
+}
+function newStep(kind, moduleId = "") {
+  switch (kind) {
+    case "form": return { type: "cmd", cmd: ".goto 0 64 0" };
+    case "setting": return { type: "cmd", cmd: `.set ${moduleId || "module"} setting value` };
+    case "chat": return { type: "chat", message: "" };
+    case "wait": return { type: "wait", ms: 1000 };
+    case "enable": case "disable": case "toggle": return { type: kind, module: moduleId };
+    case "repeat": return { type: "repeat", count: 3, steps: [newStep("wait")] };
+    case "if": return { type: "if", condition: { type: "health_below", value: 10 }, steps: [newStep("action")] };
+    default: return { type: "cmd", cmd: "" }; // the form asks for a choice; the first action is Panic
+  }
+}
+function newMacro(names) {
+  let name = "My macro";
+  for (let n = 2; (names || []).some((x) => x.toLowerCase() === name.toLowerCase()); n++) name = "My macro " + n;
+  return { name, trigger: { type: "manual" }, steps: [newStep("action")] };
 }
 
 // Worlds a preset can be tied to, as {id, name}: where you are now, your Realms, then the servers in config.json.
@@ -1332,31 +1261,6 @@ function worldChoices(targets, realms) {
   add(targets?.current?.id, String(targets?.current?.name || "").replace(/^Realm /, ""));
   for (const r of realms?.items || []) if (r.id > 0) add("realm:" + r.id, r.name);
   for (const t of targets?.items || []) if (t.remote_addr) add("server:" + t.remote_addr.trim().toLowerCase(), t.name);
-  return out;
-}
-
-// ---------- generated Help ----------
-const HELP_GROUPS = [
-  ["Menus", [".gui", ".mods", ".hacks", ".help"]],
-  ["Modules", [".t", ".info", ".set", ".preset", ".friend"]],
-  ["Render", [".xray", ".daylight", ".weather", ".nightvision", ".coords", ".hud", ".blockesp"]],
-  ["Navigation", [".pos", ".ping", ".death", ".wp", ".find", ".goto", ".nudge", ".efly"]],
-  ["Jobs", [".miner", ".place", ".autotunnel", ".surface", ".vein", ".tunnel", ".chop", ".build", ".macro"]],
-  ["Social", [".players", ".seen", ".mute", ".unmute"]],
-  ["Emergency", [".panic", ".cut", ".dropcut", ".rescue"]],
-];
-// Groups every COMMANDS entry exactly once; unlisted commands land in "Other".
-function helpSections(commands) {
-  const list = Array.isArray(commands) ? commands : [];
-  const used = new Set();
-  const out = [];
-  for (const [title, cmds] of HELP_GROUPS) {
-    const items = cmds.map((c) => list.find((x) => x.cmd === c)).filter(Boolean);
-    items.forEach((x) => used.add(x.cmd));
-    if (items.length) out.push({ title, items });
-  }
-  const rest = list.filter((x) => !used.has(x.cmd));
-  if (rest.length) out.push({ title: "Other", items: rest });
   return out;
 }
 
@@ -1472,10 +1376,13 @@ if (typeof globalThis !== "undefined") {
     groupControls,
     CORNER_TARGETS,
     cornerCommand,
-    withExampleMacro,
+    STEP_KINDS,
+    TRIGGER_KINDS,
+    CONDITION_KINDS,
+    stepKind,
+    newStep,
+    newMacro,
     worldChoices,
-    HELP_GROUPS,
-    helpSections,
     PANE_VIEWS,
     VIEW_ALIASES,
     viewName,
@@ -1496,7 +1403,11 @@ if (typeof globalThis !== "undefined") {
     replyLine,
     switchedOn,
     actionLabel,
-    COMMAND_NAMES,
+    ACTIONS,
+    ACTION_FORMS,
+    actionForm,
+    actionGroups,
+    MODULE_ACTIONS,
     compass,
     feedLevel,
     feedParts,
@@ -1508,6 +1419,8 @@ if (typeof globalThis !== "undefined") {
     quickChips,
     jobStatus,
     areaBlocker,
+    autoMineCell,
+    autoMineToggle,
     itemLabel,
     chestItems,
     RISK,
@@ -1520,11 +1433,7 @@ if (typeof globalThis !== "undefined") {
     presetDiff,
     bindConflict,
     groupBinds,
-    COMMANDS,
-    SUBCOMMANDS,
-    suggest,
     paletteMatches,
-    paletteCommand,
     optionLabel,
     numericSetting,
     standY,

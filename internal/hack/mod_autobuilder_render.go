@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"mcproxy/internal/mcstructure"
+	"mcproxy/internal/miner"
 	"mcproxy/internal/xray"
 
 	"github.com/go-gl/mathgl/mgl32"
@@ -257,55 +258,28 @@ func (m *AutoBuilder) lookAtBlueprintCell(w *World) (mcstructure.PlacedBlock, bu
 	if w == nil || m.blueprint == nil || w.Self.Dimension != m.originDim {
 		return mcstructure.PlacedBlock{}, cellUnloaded, false
 	}
-	eye := w.Self.Pos
-	dir := LookVector(w.Self.Yaw, w.Self.Pitch)
-	cell := builderFloor(eye)
-	start := cell
 	minY, maxY := m.activeLayerRange()
-
-	coords := [3]*int32{&cell.X, &cell.Y, &cell.Z}
-	var velocity [3]int32
-	var next, stride [3]float64
-	for i := range coords {
-		d := float64(dir[i])
-		switch {
-		case d > 1e-6:
-			velocity[i], next[i], stride[i] = 1, (float64(*coords[i]+1)-float64(eye[i]))/d, 1/d
-		case d < -1e-6:
-			velocity[i], next[i], stride[i] = -1, (float64(*coords[i])-float64(eye[i]))/d, -1/d
-		default:
-			next[i] = 1e9
-		}
-	}
-
-	for step := 0; step < 32; step++ {
+	var hit mcstructure.PlacedBlock
+	state, found, first := cellUnloaded, false, true
+	walkRay(w.Self.Pos, LookVector(w.Self.Yaw, w.Self.Pitch), builderLookRange, func(p miner.Pos) bool {
+		cell := mcstructure.Pos{X: p.X, Y: p.Y, Z: p.Z}
 		if idx, ok := m.blueprint.ByPos[cell]; ok {
 			b := m.blueprint.Blocks[idx]
 			if b.Layer >= minY && b.Layer <= maxY && m.scoped(b) && !m.skipCells[b.Pos] && m.matchesFilter(w, b) {
-				cs, _, _ := m.classifyWorldCell(w, b)
-				if cs != cellDone && cs != cellUnloaded {
-					return b, cs, true
+				if cs, _, _ := m.classifyWorldCell(w, b); cs != cellDone && cs != cellUnloaded {
+					hit, state, found = b, cs, true
+					return false
 				}
 			}
 		}
-		if cell != start {
-			loaded, rid, name := m.blockInfoAt(w, cell)
-			if loaded && !replaceableBlockHashes[rid] && !mcstructure.IsReplaceableBlock(name) && !mcstructure.IsNonSolidBlock(name) {
-				return mcstructure.PlacedBlock{}, cellUnloaded, false
-			}
+		if first { // the head is in this cell
+			first = false
+			return true
 		}
-		t := min(next[0], next[1], next[2])
-		if t > builderLookRange {
-			return mcstructure.PlacedBlock{}, cellUnloaded, false
-		}
-		for axis := range coords {
-			if next[axis] == t {
-				*coords[axis] += velocity[axis]
-				next[axis] += stride[axis]
-			}
-		}
-	}
-	return mcstructure.PlacedBlock{}, cellUnloaded, false
+		loaded, rid, name := m.blockInfoAt(w, cell)
+		return !loaded || replaceableBlockHashes[rid] || mcstructure.IsReplaceableBlock(name) || mcstructure.IsNonSolidBlock(name)
+	})
+	return hit, state, found
 }
 
 func makeBuilderLabelShape(id uint64, dim int32, pos mgl32.Vec3, text string, col color.RGBA, maxDist float32) protocol.PrimitiveShape {

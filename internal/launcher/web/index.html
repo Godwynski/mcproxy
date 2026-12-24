@@ -16,6 +16,8 @@
   <script src="/strata.js" defer></script>
   <script src="/home.js" defer></script>
   <script src="/jobs.js" defer></script>
+  <script src="/automine.js" defer></script>
+  <script src="/macros.js" defer></script>
   <script src="/mods.js" defer></script>
   <script src="/binds.js" defer></script>
   <script src="/end-cities.js" defer></script>
@@ -185,7 +187,7 @@
       <section id="view-modules" class="view" data-view="modules" aria-label="Modules" hidden>
         <div class="filters">
           <label for="mod-search" class="sr-only">Search modules</label>
-          <input id="mod-search" class="txt" type="search" placeholder="Search modules" title="Press / to jump here. Searches names, settings and commands. Enter toggles a single match." autocomplete="off">
+          <input id="mod-search" class="txt" type="search" placeholder="Search modules" title="Press / to jump here. Searches names and settings. Enter toggles a single match." autocomplete="off">
           <div id="mod-chips" class="tabs" role="group" aria-label="Filter"></div>
         </div>
         <p id="mods-note" class="note" hidden></p>
@@ -214,7 +216,6 @@
             <button id="mod-sheet-pin" class="btn sm pin" type="button"></button>
             <button id="mod-sheet-key" class="btn sm" type="button"></button>
             <button id="mod-sheet-default" class="btn sm" type="button">World default</button>
-            <span id="mod-sheet-cmd" class="tray-cmd">Command <button class="cmd-ref" type="button" title="Put in the command box"></button></span>
           </footer>
         </section>
       </section>
@@ -242,6 +243,18 @@
             <details class="fold job-adv"><summary>All settings</summary>
               <div class="job-settings" data-settings-for="diamondminer"><p class="muted small">Start proxy.exe to load these settings.</p></div>
             </details>
+            <details class="fold"><summary>Steering tests</summary>
+              <p class="muted small">Checks that the miner can turn and walk you. Stand in an open spot; the results are written to the log below.</p>
+              <div class="btn-row">
+                <button class="btn sm" type="button" data-cmd=".miner probe">Test steering</button>
+                <button class="btn sm" type="button" data-cmd=".miner walktest">Test walking</button>
+                <button class="btn sm" type="button" data-cmd=".miner selftest">Full self-test</button>
+                <button class="btn sm" type="button" data-cmd=".miner start force" title="Starts mining even after a steering test failed">Start anyway</button>
+              </div>
+              <div class="btn-row"><label class="fl">Turn method <select id="miner-yaw-mode" class="sel sm"><option>0</option><option>1</option><option>2</option><option>3</option></select></label>
+                <label class="fl">to angle <input id="miner-yaw" class="num sm" type="number" min="-180" max="180" value="0"></label>
+                <button id="miner-yaw-test" class="btn sm" type="button">Test one turn</button></div>
+            </details>
             <ol class="feed job-log" data-log="miner" aria-label="Diamond Miner log"></ol>
           </section>
           <section id="job-area" class="job-panel" data-job="area" aria-labelledby="job-area-h" hidden>
@@ -250,7 +263,8 @@
               <button class="btn sm" type="button" data-cmd=".miner area select" title="Tap two opposite corner blocks in game">Tap 2 corners</button>
               <button class="btn sm" type="button" data-cmd=".miner area pos1" title="Set corner 1 where you stand">Corner 1 here</button>
               <button class="btn sm" type="button" data-cmd=".miner area pos2" title="Set corner 2 where you stand">Corner 2 here</button>
-              <button class="btn sm" type="button" data-cmd=".miner area chunk" title="Select the 16×16 chunk you are standing in">This chunk</button>
+              <span class="together"><button id="area-chunk" class="btn sm" type="button" title="Select the 16×16 chunk you are standing in">This chunk</button>
+              <label class="fl">down <input id="area-chunk-depth" class="num sm" type="number" min="1" max="384" value="15" aria-label="Blocks below your feet"> blocks</label></span>
               <button class="btn sm" type="button" data-pick-map="area1" title="Open the Map, click a spot, then Use it as a corner">Pick on map</button>
               <button class="btn sm" type="button" data-cmd=".miner area clear" title="Forget the selected box">Clear</button>
             </div>
@@ -274,13 +288,67 @@
             </details>
             <ol class="feed job-log" data-log="area" aria-label="Area Mine log"></ol>
           </section>
+          <section id="job-automine" class="job-panel" data-job="automine" aria-labelledby="job-automine-h" hidden>
+            <header class="job-head"><h2 id="job-automine-h">Auto Mine</h2><span id="automine-line" class="task-state" role="status">Nothing chosen yet. Pick blocks below.</span></header>
+            <p class="muted small">Choose blocks, then walk near them. Each is mined as soon as you can reach it, and stays on the list until the server says it is gone.</p>
+            <div class="job-sec"><span class="lbl"><b>1</b> In game</span>
+              <button id="am-tap" class="btn sm" type="button" aria-pressed="false" title="While this is on, each block you tap is marked. Tap it again to unmark it.">Tap to mark</button>
+              <button class="btn sm" type="button" data-am=".mark look" title="Marks the block your crosshair is on, up to 32 blocks away">Block I look at</button>
+              <button class="btn sm" type="button" data-am=".mark vein" title="Marks that block and up to 63 touching blocks of its kind">Its whole vein</button>
+              <button class="btn sm" type="button" data-am=".mark ore" title="Marks the first ore in the direction you look, even behind walls">Ore behind walls</button>
+              <span class="together">
+                <button class="btn sm" type="button" data-am-key=".mark look" data-am-name="Mark the block I look at" title="Press a PC key to mark blocks without leaving the game">Key: look</button>
+                <button class="btn sm" type="button" data-am-key=".mark vein" data-am-name="Mark the vein I look at">Key: vein</button>
+                <button class="btn sm" type="button" data-am-key=".mark ore" data-am-name="Mark ore behind walls">Key: ore</button>
+              </span>
+            </div>
+            <div id="am-pick" class="am-pick" hidden>
+              <div class="am-map">
+                <canvas id="am-layer" width="340" height="340" tabindex="0" aria-label="Blocks around you, seen from above. Click a block to mark or unmark it. Arrow keys move, Enter marks, Page Up and Page Down change the level."></canvas>
+                <div class="am-levels">
+                  <button id="am-down" class="ib ic-minus" type="button" aria-label="One level down" title="One level down"></button>
+                  <button id="am-feet" class="btn sm" type="button" title="Back to the level of your feet"><span id="am-level" class="num-text"></span></button>
+                  <button id="am-up" class="ib ic-plus" type="button" aria-label="One level up" title="One level up"></button>
+                  <span class="muted small">North is up</span>
+                </div>
+                <p id="am-hover" class="muted small num-text"></p>
+              </div>
+              <div class="am-kinds">
+                <h3>Mine every</h3>
+                <div id="am-types" class="chips"></div>
+                <h3>Around you</h3>
+                <div id="am-nearby" class="chips"></div>
+              </div>
+            </div>
+            <form id="am-form" class="job-sec"><span class="lbl"><b>2</b> By position</span>
+              <label class="fl">X <input id="am-x" class="num sm" inputmode="numeric" autocomplete="off"></label>
+              <label class="fl">Y <input id="am-y" class="num sm" inputmode="numeric" autocomplete="off"></label>
+              <label class="fl">Z <input id="am-z" class="num sm" inputmode="numeric" autocomplete="off"></label>
+              <button id="am-here" class="btn sm" type="button">Here</button>
+              <button class="btn sm primary" type="submit">Mark block</button>
+              <button class="btn sm" type="button" data-pick-map="mark" title="Open the Map, click a spot, then Set it">Pick on map</button>
+            </form>
+            <div class="job-sec job-go"><span class="lbl"><b>3</b> Start</span>
+              <button id="am-start" class="btn primary big when-idle" type="button">Start mining</button>
+              <button id="am-stop" class="btn danger big when-running" type="button">Stop mining</button>
+            </div>
+            <div class="block-h"><h3>Marked blocks</h3><span id="am-other" class="muted small"></span>
+              <button id="am-undo" class="btn sm" type="button">Undo last</button>
+              <button id="am-clear" class="btn sm" type="button">Clear all</button></div>
+            <ul id="am-marks" class="rows am-marks"></ul>
+            <details class="fold job-adv"><summary>Settings</summary>
+              <div class="job-settings" data-settings-for="automine"><p class="muted small">Start proxy.exe to load these settings.</p></div>
+            </details>
+            <ol class="feed job-log" data-log="automine" aria-label="Auto Mine log"></ol>
+          </section>
           <section id="job-place" class="job-panel" data-job="place" aria-labelledby="job-place-h" hidden>
             <header class="job-head"><h2 id="job-place-h">Auto Place</h2><span id="place-line" class="task-state" role="status">No area selected. Choose one below.</span></header>
             <div class="job-sec area-picker"><span class="lbl"><b>1</b> Area</span>
               <button class="btn sm" type="button" data-cmd=".place select" title="Tap two opposite corner blocks in game">Tap 2 corners</button>
               <button class="btn sm" type="button" data-cmd=".place pos1" title="Set corner 1 where you stand">Corner 1 here</button>
               <button class="btn sm" type="button" data-cmd=".place pos2" title="Set corner 2 where you stand">Corner 2 here</button>
-              <button class="btn sm" type="button" data-cmd=".place chunk" title="Select the 16×16 chunk you are standing in">This chunk</button>
+              <span class="together"><button id="place-chunk" class="btn sm" type="button" title="Select the 16×16 chunk you are standing in">This chunk</button>
+              <label class="fl">at Y <input id="place-chunk-y" class="num sm" type="number" min="-64" max="320" placeholder="floor" aria-label="Height, or empty for the floor under you"></label></span>
               <button class="btn sm" type="button" data-pick-map="place1" title="Open the Map, click a spot, then Use it as a corner">Pick on map</button>
               <button class="btn sm" type="button" data-cmd=".place clear" title="Forget the selected box">Clear</button>
               <span class="together"><label class="fl">Wall <input id="place-wall-len" class="num sm" type="number" min="1" max="500" value="16" aria-label="Wall length"> by <input id="place-wall-h" class="num sm" type="number" min="1" max="256" value="4" aria-label="Wall height"></label>
@@ -338,6 +406,14 @@
               <label class="fl" title="Leave the game whenever the tunnel stops: pickaxe worn down, food reserve, lava, mobs. For unattended runs."><input id="tunnel-quit" type="checkbox"> Leave the game when it stops</label>
               <button class="btn sm" type="button" data-cmd=".autotunnel drop junk" title="Throw Nether junk out right now. One netherrack stack is kept for blocking lava.">Drop junk now</button>
             </div>
+            <form id="tunnel-drop-form" class="job-sec" autocomplete="off"><span class="lbl sub">Drop</span>
+              <label class="fl">Item <input id="tunnel-drop" class="txt sm" placeholder="netherrack" spellcheck="false" required></label>
+              <button class="btn sm" type="submit" title="Throws out every stack of that item">Drop all of it</button>
+            </form>
+            <form id="t3-block-form" class="job-sec" data-tmode="3x3" hidden autocomplete="off"><span class="lbl sub">Fill with</span>
+              <label class="fl">Block <input id="t3-block" class="txt sm" placeholder="automatic" spellcheck="false" title="A block name, held for the one in your hand, or empty to choose by itself"></label>
+              <button class="btn sm" type="submit">Use it</button>
+            </form>
             <div class="job-sec job-go"><span class="lbl"><b>3</b> Start</span>
               <button id="tunnel-debris-start" class="btn primary big when-idle" type="button" data-tmode="debris" title="Nether only. Goes to the nearest safe Ancient Debris in any direction through covered tunnels.">Mine Ancient Debris</button>
               <button id="tunnel-start" class="btn primary big when-idle" type="button" data-tmode="regular" hidden title="Dig a straight covered 1×2 tunnel in the chosen direction">Dig 1×2 tunnel</button>
@@ -403,6 +479,7 @@
             <div class="build-controls">
               <button class="btn" type="button" data-build-action="preview">Show hologram</button>
               <button class="btn" type="button" data-build-action="peek_solid" id="build-peek-solid">Peek solid build</button>
+              <button class="btn" type="button" data-cmd=".build look" title="Look at a spot of the outline in game, then press this">Which block goes here</button>
               <button class="btn primary" type="button" data-build-action="start">Start build</button>
               <button class="btn danger build-job-only" type="button" data-build-action="stop">Stop</button>
             </div>
@@ -622,16 +699,18 @@
           </section>
           <section id="job-macros" class="job-panel" data-job="macros" aria-labelledby="macros-h" hidden>
             <header class="job-head"><h2 id="macros-h">Macros</h2><span id="macros-line" class="task-state" role="status"></span>
-              <button id="reload-btn" class="btn sm" type="button" title="Read macros.json again after you changed it in another program">Reload file</button><button id="stop-all-btn" class="btn sm danger when-running" type="button">Stop all</button></header>
+              <button id="reload-btn" class="btn sm" type="button" title="Read the saved macros again">Reload</button><button id="stop-all-btn" class="btn sm danger when-running" type="button">Stop all</button></header>
             <ul id="macro-list" class="rows"></ul>
-            <details id="macros-edit" class="fold"><summary>Edit macros</summary>
-              <textarea id="macros-editor" class="code" rows="14" spellcheck="false" aria-label="macros.json"></textarea>
-              <div class="btn-row"><button id="save-btn" class="btn sm primary" type="button">Check and save</button>
-              <button id="macro-example" class="btn sm" type="button" title="Adds a small macro to the text above that you can change">Add an example</button>
-              <button id="macro-revert" class="btn sm" type="button" title="There are no edits to undo." disabled>Undo my edits</button></div>
-              <p class="muted small">Steps: cmd, chat, wait, toggle, enable, disable, repeat, if. Triggers: manual, on_join, on_health_below, interval, on_chat_match.</p>
-              <p class="muted small">File: <span id="macros-path"></span></p>
-            </details>
+            <button id="macro-new" class="btn sm primary" type="button">New macro</button>
+            <form id="macro-form" class="macro-form" autocomplete="off" hidden>
+              <h3 id="macro-form-h">Edit macro</h3>
+              <label class="fl">Name <input id="macro-name" class="txt sm" maxlength="64" required></label>
+              <div id="macro-trigger" class="macro-row"></div>
+              <h4>Steps</h4>
+              <ol id="macro-steps" class="macro-steps"></ol>
+              <div class="btn-row"><button id="macro-save" class="btn sm primary" type="submit">Save</button>
+              <button id="macro-cancel" class="btn sm" type="button">Cancel</button></div>
+            </form>
             <p id="macros-msg" class="muted small" role="status"></p>
           </section>
           <section id="job-cut" class="job-panel" data-job="cut" aria-labelledby="job-cut-h" hidden>
@@ -708,6 +787,7 @@
               <form id="chest-search-form" class="inline-form">
                 <input id="chest-search-input" class="txt sm" type="search" placeholder="diamond" aria-label="Search indexed chests for an item" title="Searches every chest the proxy has indexed">
                 <button class="btn sm" type="submit">Search chests</button>
+                <button id="chest-forget" class="btn sm" type="button" title="Forget what every chest you opened held">Forget all</button>
               </form>
               <p id="chest-search-status" class="muted small" role="status"></p>
               <ul id="chest-search-list" class="place-list"></ul>
@@ -834,11 +914,11 @@
           <div class="block-h"><h3 id="binds-h">Keys</h3></div>
           <p id="binds-note" class="muted small">These PC keys work while the MuMu window is focused.</p>
           <div id="binds-list" class="rows"></div>
-          <form id="bind-cmd-form" class="inline-form">
-            <input id="bind-cmd-action" class="txt sm" list="bind-cmd-list" placeholder="Module or .command" aria-label="Action to bind">
-            <datalist id="bind-cmd-list"></datalist>
-            <button id="bind-cmd-key" class="btn sm" type="submit">Set key</button>
+          <form id="bind-form" class="inline-form">
+            <label class="fl">A key for <select id="bind-action" class="sel sm"><option value="">Choose an action</option></select></label>
+            <button id="bind-set" class="btn sm" type="submit">Set key</button>
           </form>
+          <p class="muted small">For anything not in the list, make a macro in Jobs and give that a key.</p>
           <label class="fl">Double-tap sneak runs
             <select id="bind-sneak" class="sel sm"><option value="">nothing</option></select>
           </label>
@@ -855,15 +935,6 @@
               <label class="fl">When I join <select id="ap-target" class="sel sm"></select></label>
               <label class="fl">load <select id="ap-preset" class="sel sm"></select></label>
               <button id="ap-add" class="btn sm" type="submit">Add</button>
-            </form>
-          </section>
-          <section class="set-sec" aria-labelledby="set-al-h">
-            <h4 id="set-al-h">Short commands</h4>
-            <ul id="settings-aliases" class="rows"></ul>
-            <form id="alias-form" class="inline-form">
-              <label class="fl">Typing <input id="alias-name" class="txt sm" placeholder=".n" spellcheck="false" autocomplete="off"></label>
-              <label class="fl">runs <input id="alias-cmd" class="txt sm" placeholder=".xray nether" list="bind-cmd-list" spellcheck="false" autocomplete="off"></label>
-              <button class="btn sm" type="submit">Add</button>
             </form>
           </section>
           <section class="set-sec" aria-labelledby="set-tg-h">
@@ -883,13 +954,9 @@
         </section>
 
         <section id="sec-help" aria-labelledby="guide-heading">
-          <div class="block-h"><h3 id="guide-heading">Commands</h3></div>
-          <p class="muted small">Click a command to put it in the command box.</p>
-          <div id="help-commands" class="guide"></div>
-          <h3>Shortcuts while this page is focused</h3>
+          <div class="block-h"><h3 id="guide-heading">Shortcuts while this page is focused</h3></div>
           <dl class="keys">
             <div><dt><kbd>Ctrl K</kbd></dt><dd>Find anything</dd></div>
-            <div><dt><kbd>.</kbd></dt><dd>Command box</dd></div>
             <div><dt><kbd>/</kbd></dt><dd>Search modules</dd></div>
             <div><dt><kbd>Alt 1</kbd> to <kbd>5</kbd></dt><dd>Home, Modules, Jobs, Map, System</dd></div>
             <div><dt><kbd>Alt Shift 1</kbd> to <kbd>3</kbd></dt><dd>Number of panes</dd></div>
@@ -906,11 +973,7 @@
       <span class="dot" aria-hidden="true"></span><span id="conn-text">Connecting…</span>
     </button>
     <button id="quick-play" class="btn primary" type="button" hidden>Play</button>
-    <form id="cmd-form" class="cmd" autocomplete="off" role="search">
-      <label for="cmd-input" class="sr-only">Proxy command</label>
-      <input id="cmd-input" type="text" spellcheck="false" placeholder="Type a .command, or Ctrl+K to find anything" title="Tab completes, the up arrow recalls history, Ctrl+K finds anything." role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="cmd-suggest">
-      <ul id="cmd-suggest" class="suggest" role="listbox" aria-label="Command suggestions" hidden></ul>
-    </form>
+    <button id="open-palette" class="find" type="button" title="Search every view, job, module and action (Ctrl+K)">Find anything <kbd>Ctrl K</kbd></button>
     <div class="panes-pick" role="group" aria-label="Number of panes">
       <button type="button" data-panes="1" aria-label="One pane" title="One pane"><svg viewBox="0 0 18 12" width="18" height="12" aria-hidden="true"><path d="M0 0h18v12H0z" fill="currentColor"/></svg></button>
       <button type="button" data-panes="2" aria-label="Two panes" title="Two panes"><svg viewBox="0 0 18 12" width="18" height="12" aria-hidden="true"><path d="M0 0h8v12H0zM10 0h8v12h-8z" fill="currentColor"/></svg></button>
@@ -933,7 +996,7 @@
 
   <div id="palette" class="backdrop" role="dialog" aria-modal="true" aria-label="Find anything" hidden>
     <div class="modal">
-      <input id="palette-input" class="txt" type="text" aria-label="Find a module, view, or command" placeholder="Find a module, job, view or .command" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="palette-list">
+      <input id="palette-input" class="txt" type="text" aria-label="Find a module, job, view or action" placeholder="Find a module, job, view or action" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="palette-list">
       <ul id="palette-list" class="palette-list" role="listbox" aria-label="Results"></ul>
     </div>
   </div>

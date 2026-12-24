@@ -27,7 +27,7 @@ func (m *DiamondMiner) HandleCommand(ctx Ctx, w *World, _ string, args []string)
 		}
 		force := len(args) >= 2 && strings.EqualFold(args[1], "force")
 		if m.lastProbe.HasRun && m.lastProbe.Yaw == "FAIL" && !force {
-			return ctx.Say("Diamond Miner: last probe yaw FAILED; refusing to start (use .miner start force to override).")
+			return ctx.Say("Diamond Miner: the last steering test failed, so it will not start. Start anyway is under Steering tests in Jobs > Diamond Miner.")
 		}
 		if why := m.cannotStart(w, false); why != "" {
 			return ctx.Say("Diamond Miner: not started, " + why + ".")
@@ -68,7 +68,7 @@ func (m *DiamondMiner) HandleCommand(ctx Ctx, w *World, _ string, args []string)
 		return ctx.Say(fmt.Sprintf("Diamond Miner home set to (%d, %d, %d).", m.home.X, m.home.Y, m.home.Z))
 	case "home":
 		if !m.hasHome {
-			return ctx.Say("Diamond Miner: no home set (use .miner sethome first).")
+			return ctx.Say("Diamond Miner: no home set yet. Press Set home first.")
 		}
 		if m.probe != nil {
 			m.abortProbe(ctx, w, "replaced by home")
@@ -85,7 +85,7 @@ func (m *DiamondMiner) HandleCommand(ctx Ctx, w *World, _ string, args []string)
 		return ctx.Say(fmt.Sprintf("Diamond Miner returning home to (%d, %d, %d).", m.home.X, m.home.Y, m.home.Z))
 	case "y":
 		if len(args) < 2 {
-			return ctx.Say("Usage: .miner y <level>")
+			return ctx.Say("Diamond Miner: which Y level?")
 		}
 		if err := m.targetY.Set(args[1]); err != nil {
 			return ctx.Say("Diamond Miner: " + err.Error())
@@ -98,7 +98,7 @@ func (m *DiamondMiner) HandleCommand(ctx Ctx, w *World, _ string, args []string)
 		if len(args) < 2 {
 			m.unsafeMode.Value = !m.unsafeMode.Value
 		} else if err := m.unsafeMode.Set(args[1]); err != nil {
-			return ctx.Say("Usage: .miner unsafe [on|off]")
+			return ctx.Say("Diamond Miner: unsafe is on or off.")
 		}
 		if m.unsafeMode.Value {
 			clear(m.targetFails)

@@ -401,7 +401,7 @@ func (m *Manager) DeletePreset(name string) error {
 
 func (m *Manager) handlePresetCommand(args []string) error {
 	if len(args) == 0 {
-		return m.ctx.Say("Usage: .preset <save|load|list|delete> [name]")
+		return m.ctx.Say("Presets: unknown action.")
 	}
 	sub, name := strings.ToLower(args[0]), presetName(args[1:])
 	switch sub {
@@ -416,7 +416,7 @@ func (m *Manager) handlePresetCommand(args []string) error {
 		return m.ctx.Say("Presets: " + strings.Join(names, ", "))
 	case "save":
 		if name == "" {
-			return m.ctx.Say("Usage: .preset save <name>")
+			return m.ctx.Say("Presets: which one?")
 		}
 		if err := m.SavePreset(name); err != nil {
 			return m.ctx.Say(err.Error())
@@ -424,7 +424,7 @@ func (m *Manager) handlePresetCommand(args []string) error {
 		return m.ctx.Say(fmt.Sprintf("Saved preset %q.", name))
 	case "load":
 		if name == "" {
-			return m.ctx.Say("Usage: .preset load <name>")
+			return m.ctx.Say("Presets: which one?")
 		}
 		warnings, err := m.LoadPreset(name)
 		if err != nil {
@@ -436,13 +436,13 @@ func (m *Manager) handlePresetCommand(args []string) error {
 		return m.ctx.Say(fmt.Sprintf("Loaded preset %q.", name))
 	case "delete", "del":
 		if name == "" {
-			return m.ctx.Say("Usage: .preset delete <name>")
+			return m.ctx.Say("Presets: which one?")
 		}
 		if err := m.DeletePreset(name); err != nil {
 			return m.ctx.Say(err.Error())
 		}
 		return m.ctx.Say(fmt.Sprintf("Deleted preset %q.", name))
 	default:
-		return m.ctx.Say("Usage: .preset <save|load|list|delete> [name]")
+		return m.ctx.Say("Presets: unknown action.")
 	}
 }

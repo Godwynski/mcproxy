@@ -8,13 +8,11 @@ const src = (name) => readFile(new URL("./web/" + name, import.meta.url), "utf8"
 const [coreSrc, partsSrc, modsSrc] = await Promise.all(["core.js", "parts.js", "mods.js"].map(src));
 
 function modulesDom() {
-  const { document, get, Element } = makeDom();
-  document.body.append(get("view-modules"), get("cmd-input"));
+  const { document, get } = makeDom();
+  document.body.append(get("view-modules"), get("open-palette"));
   get("view-modules").append(get("mod-search"), get("mod-chips"), get("panel"), get("mod-sheet"));
   get("mod-sheet").hidden = true;
-  const ref = new Element(); ref.className = "cmd-ref";
-  get("mod-sheet-cmd").append(ref);
-  get("mod-sheet").append(...["icon", "name", "go", "close", "body", "pin", "key", "default", "cmd"].map((n) => get("mod-sheet-" + n)));
+  get("mod-sheet").append(...["icon", "name", "go", "close", "body", "pin", "key", "default"].map((n) => get("mod-sheet-" + n)));
   return { document, get };
 }
 
@@ -101,7 +99,7 @@ test("the same gear, the close button and Esc close the tray and hand focus back
     assert.equal(p.gear("hack_killaura").getAttribute("aria-expanded"), "false");
   }
   p.gear("hack_killaura").click();
-  p.key("Escape", p.get("cmd-input"));
+  p.key("Escape", p.get("open-palette"));
   assert.equal(p.sheet.hidden, false, "Esc in the command box is not for the tray");
 });
 
@@ -180,18 +178,18 @@ test("loading a preset can be undone, world tools included, and names what would
 
 test("the tray shows the description, a plain risk note, the settings and only the actions that apply", () => {
   const p = load();
-  const shown = () => ["pin", "key", "default", "cmd"].filter((n) => !p.get("mod-sheet-" + n).hidden);
+  const shown = () => ["pin", "key", "default"].filter((n) => !p.get("mod-sheet-" + n).hidden);
   const body = p.get("mod-sheet-body");
   p.gear("hack_killaura").click();
   assert.match(body.textContent, /Attacks nearby mobs\.Not proven in a live game yet\./);
   assert.equal(body.all().filter((n) => n.className.split(" ").includes("setting")).length, 2);
-  assert.deepEqual(shown(), ["pin", "key", "cmd"]);
+  assert.deepEqual(shown(), ["pin", "key"]);
   assert.equal(p.get("mod-sheet-key").textContent, "Key: F6");
   p.get("mod-sheet-key").click();
   assert.deepEqual(p.captured.map((a) => [a[0], a[2]]), [["killaura", "KillAura"]]);
 
   p.gear("coordinates").click();
-  assert.deepEqual(shown(), ["pin", "key", "default", "cmd"]);
+  assert.deepEqual(shown(), ["pin", "key", "default"]);
 
   p.gear("hack_diamondminer").click();
   assert.deepEqual(shown(), ["key"]);

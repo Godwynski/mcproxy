@@ -34,7 +34,7 @@ func newChatLogWithClock(now func() time.Time, maxLogBytes int64) *ChatLog {
 	if now == nil {
 		now = time.Now
 	}
-	b := NewBase("chatlog", "ChatLog", CatOther, "Logs chat/system messages daily, buffers recent chat, and supports .mute/.unmute.")
+	b := NewBase("chatlog", "ChatLog", CatOther, "Logs chat and system messages daily, keeps recent chat, and hides players you muted.")
 	mw := &StringSetting{id: "muted_words", name: "Muted words"}
 	b.add(mw)
 	return &ChatLog{
@@ -123,7 +123,7 @@ func (m *ChatLog) HandleCommand(ctx Ctx, _ *World, cmd string, args []string) er
 			players := m.mutes.Players()
 			words := strings.TrimSpace(m.mutedWords.Value)
 			if len(players) == 0 && words == "" {
-				return ctx.Say("No muted players or words. Usage: .mute <player>")
+				return ctx.Say("No muted players or words.")
 			}
 			var parts []string
 			if len(players) > 0 {
@@ -146,7 +146,7 @@ func (m *ChatLog) HandleCommand(ctx Ctx, _ *World, cmd string, args []string) er
 
 	case ".unmute":
 		if len(args) == 0 {
-			return ctx.Say("Usage: .unmute <player>")
+			return ctx.Say("Which player should be heard again?")
 		}
 		target := strings.Join(args, " ")
 		removed, err := m.mutes.Unmute(target)

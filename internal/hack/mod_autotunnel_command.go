@@ -12,11 +12,7 @@ import (
 // The .autotunnel command and the status line.
 
 func (m *AutoTunnel) HandleCommand(ctx Ctx, w *World, _ string, args []string) error {
-	const usage = "AutoTunnel commands, each after .autotunnel:\n" +
-		"start [length], stop, status, to <x> [y] <z>, home\n" +
-		"block <auto|held|item>, drop <junk|item|slot>\n" +
-		"After start you can add a shape (regular, debris, 3x3), a slope (flat, up, down), a direction " +
-		"(facing, facing8, follow, north, ne ...), a pace (walk, sprint, sprint_jump) and auto or manual."
+	const usage = "Tunnel: unknown action or option."
 	if len(args) == 0 {
 		if m.Enabled() {
 			return ctx.Say(m.statusLine(w))
@@ -196,7 +192,7 @@ func (m *AutoTunnel) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 			return ctx.Say("Tunnel: join a world first.")
 		}
 		if len(args) != 3 && len(args) != 4 {
-			return ctx.Say("Usage: .autotunnel to <x> [y] <z>")
+			return ctx.Say("Tunnel: a place needs X and Z, with Y between them if you want one.")
 		}
 		xVal, errX := strconv.Atoi(args[1])
 		var yVal, zVal int
@@ -210,7 +206,7 @@ func (m *AutoTunnel) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 			hasY = true
 		}
 		if errX != nil || errY != nil || errZ != nil {
-			return ctx.Say("Usage: .autotunnel to <x> [y] <z>")
+			return ctx.Say("Tunnel: a place needs X and Z, with Y between them if you want one.")
 		}
 		from := selfFeetPos(w)
 		target := miner.Pos{X: int32(xVal), Y: int32(yVal), Z: int32(zVal)}

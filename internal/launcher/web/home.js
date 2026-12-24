@@ -402,7 +402,6 @@
     if (isViewVisible("home")) window.markChatRead?.();
   });
   setInterval(renderAlerts, 15000);
-  window.addEventListener("launcher:sent", (e) => addLine(feed, { text: "> " + e.detail, cls: "me" }));
   byId("feed-clear").addEventListener("click", () => feed.replaceChildren());
   function syncChatChip() {
     chatChip.setAttribute("aria-pressed", String(showChat));

@@ -66,7 +66,7 @@ func init() { Register(func() Module { return NewElytra() }) }
 // NewElytra returns a disabled Elytra module.
 func NewElytra() *Elytra {
 	b := NewBase("elytra", "Elytra", CatMovement,
-		"Flies for you, without rockets once it is up: .efly flies where you look, .efly <x> <z> flies to a place and lands (Jobs → Elytra flight). While you fly yourself it shows speed, height and the best glide angle, and warns before walls and hard landings.")
+		"Flies for you, without rockets once it is up: where you look, or to a place where it lands (Jobs → Elytra flight). While you fly yourself it shows speed, height and the best glide angle, and warns before walls and hard landings.")
 	m := &Elytra{Base: b, backSlot: -1}
 	b.Section("Flying for you (Jobs → Elytra flight)")
 	m.flyAbove = b.Int("fly_above", "Stay above Y on the way to a place", 100, 0, 300)
@@ -490,7 +490,7 @@ func (m *Elytra) clearHUD(w *World) {
 
 // HandleCommand: .efly | .efly <x> <z> | .efly land | .efly stop. The session turns a waypoint's name into x and z.
 func (m *Elytra) HandleCommand(ctx Ctx, w *World, _ string, args []string) error {
-	const usage = "Usage: .efly (fly where you look, again to stop) | .efly <x> <z> or .efly <waypoint> (fly there and land) | .efly land | .efly stop"
+	const usage = "Elytra: choose a place with X and Z."
 	pl := &elytraPilot{pup: newPuppet()}
 	feet := m.feet(w)
 	word := ""
@@ -523,7 +523,7 @@ func (m *Elytra) HandleCommand(ctx Ctx, w *World, _ string, args []string) error
 		x, errX := parseCoord(args[0], feet.X())
 		z, errZ := parseCoord(args[1], feet.Z())
 		if errX != nil || errZ != nil {
-			return ctx.Say("Elytra: bad coordinates. " + usage)
+			return ctx.Say(usage)
 		}
 		pl.x, pl.z = float32(x)+0.5, float32(z)+0.5
 	default:
@@ -560,10 +560,10 @@ func (m *Elytra) HandleCommand(ctx Ctx, w *World, _ string, args []string) error
 	case pl.down:
 		return ctx.Say("Elytra: landing.")
 	case pl.free:
-		return ctx.Say("Elytra: flying where you look. Look up to climb, down to sink. .efly land to land, .efly to take over.")
+		return ctx.Say("Elytra: flying where you look. Look up to climb, down to sink. Press Land to land, Stop to take over.")
 	}
 	d := float32(math.Hypot(float64(pl.x-feet.X()), float64(pl.z-feet.Z())))
-	return ctx.Say(fmt.Sprintf("Elytra: flying to %d %d, %.0f blocks, %s. .efly stop to take over.",
+	return ctx.Say(fmt.Sprintf("Elytra: flying to %d %d, %.0f blocks, %s. Press Stop to take over.",
 		int(floorF(pl.x)), int(floorF(pl.z)), d, flightTime(d)))
 }
 

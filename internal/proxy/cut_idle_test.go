@@ -26,7 +26,7 @@ func TestCutIdleFiresAfterLastItemMove(t *testing.T) {
 	p, client, conns := joinFake(t)
 	srv := within(t, conns, "upstream join")
 
-	chat(t, client, ".cut idle 1")
+	act(t, client, ".cut idle 1")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "idle-armed (1s)") {
 		t.Fatalf("arm reply = %q", msg)
 	}
@@ -75,15 +75,15 @@ func TestCutIdleOffAndReplaceDisarm(t *testing.T) {
 	for _, disarm := range []string{".cut off", ".cut 5000"} {
 		t.Run(disarm, func(t *testing.T) {
 			client, srv := join(t, minecraft.GameData{})
-			chat(t, client, ".cut idle 1")
+			act(t, client, ".cut idle 1")
 			next[*packet.Text](t, client)
 			itemMove(t, client, -1)
 			next[*packet.ItemStackRequest](t, srv)
 
-			chat(t, client, disarm) // pending countdown must be cancelled
+			act(t, client, disarm) // pending countdown must be cancelled
 			next[*packet.Text](t, client)
 			if disarm == ".cut 5000" {
-				chat(t, client, ".cut off")
+				act(t, client, ".cut off")
 				next[*packet.Text](t, client)
 			}
 			time.Sleep(1500 * time.Millisecond)
@@ -98,24 +98,24 @@ func TestCutIdleOffAndReplaceDisarm(t *testing.T) {
 func TestCutIdleValidationAndStatus(t *testing.T) {
 	client, _ := join(t, minecraft.GameData{})
 	for _, bad := range []string{"0", "61", "-1", "abc"} {
-		chat(t, client, ".cut idle "+bad)
+		act(t, client, ".cut idle "+bad)
 		if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Invalid idle time") {
 			t.Fatalf(".cut idle %s reply = %q", bad, msg)
 		}
 	}
-	chat(t, client, ".cut")
+	act(t, client, ".cut")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Cut: off") {
 		t.Fatalf("rejected idle arm left state armed: %q", msg)
 	}
-	chat(t, client, ".cut idle")
+	act(t, client, ".cut idle")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "idle-armed (12s)") {
 		t.Fatalf("default idle reply = %q", msg)
 	}
-	chat(t, client, ".cut")
+	act(t, client, ".cut")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "idle-armed (12s after your last item move)") {
 		t.Fatalf("status = %q", msg)
 	}
-	chat(t, client, ".cut off")
+	act(t, client, ".cut off")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "disarmed") {
 		t.Fatalf("off reply = %q", msg)
 	}
@@ -123,7 +123,7 @@ func TestCutIdleValidationAndStatus(t *testing.T) {
 
 func TestCutIdleRefusedWithoutPrivateAccess(t *testing.T) {
 	c, srv, _ := joinWithStores(t, minecraft.GameData{}, "", false, login.IdentityData{DisplayName: "Tester"}, nil, nil)
-	chat(t, c, ".cut idle 1")
+	act(t, c, ".cut idle 1")
 	if msg := next[*packet.Text](t, c).Message; !strings.Contains(msg, "Private modules disabled") {
 		t.Fatalf("reply = %q, want private modules disabled", msg)
 	}
@@ -140,7 +140,7 @@ func TestCutIdleDisarmedOnSessionTeardown(t *testing.T) {
 	p, client, conns := joinFake(t)
 	srv := within(t, conns, "upstream join")
 
-	chat(t, client, ".cut idle 1")
+	act(t, client, ".cut idle 1")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "idle-armed (1s)") {
 		t.Fatalf("arm reply = %q", msg)
 	}

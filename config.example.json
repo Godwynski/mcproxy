@@ -13,10 +13,6 @@
       "realm": "Example Realm"
     }
   ],
-  "aliases": {
-    "x": ".xray",
-    "night": ".preset load night"
-  },
   "auto_presets": {
     "server:play.example.net:19132": "mining"
   }

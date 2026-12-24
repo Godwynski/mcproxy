@@ -34,7 +34,7 @@ function load({ section = "sec-settings", routes = {} } = {}) {
 }
 
 const settingsRoutes = (over) => ({
-  "/api/config/settings": (body) => ({ aliases: body?.aliases || { n: ".xray nether" }, auto_presets: body?.auto_presets || { "realm:7": "mining" } }),
+  "/api/config/settings": (body) => ({ auto_presets: body?.auto_presets || { "realm:7": "mining" } }),
   "/api/targets": { active: "main", items: [{ name: "main", remote_addr: "play.example.net:19132" }], current: { id: "realm:7", name: "Realm Home" } },
   "/api/realms": { items: [{ id: 7, name: "Home" }] },
   ...over,
@@ -48,7 +48,6 @@ test("Settings offers known worlds and presets by name and saves the choice", as
   assert.deepEqual(options("ap-target"), [["", "a world"], ["realm:7", "Home"], ["server:play.example.net:19132", "main"]]);
   assert.deepEqual(options("ap-preset"), [["", "a preset"], ["mining", "mining"], ["pvp", "pvp"]]);
   assert.match(s.get("settings-autopresets").textContent, /^Homeloads mining/, "a saved world reads by its name, not its id");
-  assert.match(s.get("settings-aliases").textContent, /^\.nruns \.xray nether/);
 
   s.submit("autopreset-form");
   assert.deepEqual([s.posts, s.toasts], [[], [["Choose a world and a preset first.", true]]]);
@@ -58,12 +57,6 @@ test("Settings offers known worlds and presets by name and saves the choice", as
   await settle();
   assert.deepEqual(s.posts, [["/api/config/settings", { auto_presets: { "realm:7": "mining", "server:play.example.net:19132": "pvp" } }]]);
   assert.deepEqual(s.toasts.at(-1), ["pvp now loads when you join main", false]);
-
-  s.get("alias-name").value = ".h";
-  s.get("alias-cmd").value = ".hud";
-  s.submit("alias-form");
-  await settle();
-  assert.deepEqual(s.posts.at(-1), ["/api/config/settings", { aliases: { n: ".xray nether", h: ".hud" } }]);
 });
 
 test("Settings still lists servers when signed out, and says why it could not load or save", async () => {
@@ -90,7 +83,7 @@ test("chat and friend buttons say why they are off outside a game", async () => 
   assert.deepEqual([s.get("social-mute-btn").disabled, s.get("social-mute-btn").title], [false, "Hide this player's chat on your side only"]);
 });
 
-test("setting a key for a typed command empties the box, a refused one keeps it", async () => {
+test("setting a key for a picked action clears the choice, a refused one keeps it", async () => {
   let refuse = "";
   const s = load({ section: "sec-binds", routes: { "/api/binds": (body) => (refuse && body ? new Error(refuse) : { keys: body ? { [body.key]: body.action } : {}, supported: true }) } });
   await settle();
@@ -99,29 +92,42 @@ test("setting a key for a typed command empties the box, a refused one keeps it"
     s.ctx.document.dispatchEvent(Object.assign(new Event("keydown"), { key: code, code, stopPropagation() {}, preventDefault() {} }));
     await settle();
   };
-  s.get("bind-cmd-action").value = ".pos";
-  s.submit("bind-cmd-form");
+  s.get("bind-action").value = ".pos";
+  s.submit("bind-form");
   await press("F4");
   assert.deepEqual(s.posts.at(-1), ["/api/binds", { action: ".pos", key: "F4" }]);
-  assert.deepEqual([s.get("bind-overlay").hidden, s.get("bind-cmd-action").value], [true, ""]);
+  assert.deepEqual([s.get("bind-overlay").hidden, s.get("bind-action").value], [true, ""]);
   refuse = "That key is taken by the game.";
-  s.get("bind-cmd-action").value = ".wp";
-  s.submit("bind-cmd-form");
+  s.get("bind-action").value = ".death";
+  s.submit("bind-form");
   await press("F5");
-  assert.deepEqual([s.get("bind-overlay").hidden, s.get("bind-cmd-action").value], [false, ".wp"]);
+  assert.deepEqual([s.get("bind-overlay").hidden, s.get("bind-action").value], [false, ".death"]);
 });
 
-test("Help says what every command does, and Keys use names", async () => {
-  const s = load({ section: "sec-help", routes: { "/api/binds": { keys: { F12: ".panic", F6: "fly" }, sneak_double_tap: ".rescue", supported: true } } });
+test("Keys names every action, never the line behind it", async () => {
+  const s = load({ section: "binds-section", routes: {
+    "/api/binds": { keys: { F12: ".panic", F6: "fly", F8: ".wp select home" }, sneak_double_tap: ".rescue", supported: true },
+    "/api/macros": { macros: [{ name: "dig" }] },
+  } });
+  s.ctx.window.dispatchEvent(new CustomEvent("launcher:presets", { detail: [{ name: "pvp" }] }));
   await settle();
-  const rows = s.get("help-commands").all().filter((n) => n.tag === "li");
-  assert.equal(rows.length, s.ctx.COMMANDS.length);
-  for (const r of rows) assert.ok(r.children[1].textContent.length > 5, r.textContent);
   const names = s.get("binds-list").all().filter((n) => n.classList.contains("name")).map((n) => n.textContent);
-  assert.deepEqual(names, ["Fly", "Panic"]);
-  const sneak = s.get("bind-sneak").children;
-  assert.deepEqual(sneak.filter((o) => o.selected).map((o) => [o.value, o.textContent]), [[".rescue", "Void rescue"]]);
-  assert.equal(new Set(sneak.map((o) => o.value)).size, sneak.length, "nothing is listed twice");
+  assert.deepEqual(names, ["Fly", "Panic", "Wp select home"]);
+  for (const id of ["bind-sneak", "bind-action"]) {
+    const options = s.get(id).all().filter((n) => n.tag === "option");
+    assert.equal(new Set(options.map((o) => o.value)).size, options.length, "nothing is listed twice");
+    assert.ok(options.every((o) => !o.textContent.startsWith(".")), id);
+    for (const line of ["fly", ".macro run dig", ".preset load pvp", ".mark look"]) assert.ok(options.some((o) => o.value === line), `${id} offers ${line}`);
+  }
+  assert.equal(s.get("bind-sneak").value, ".rescue");
+  assert.equal(s.get("bind-action").value, "");
+});
+
+test("a sneak action that has no button stays chosen", async () => {
+  const s = load({ section: "binds-section", routes: { "/api/binds": { keys: {}, sneak_double_tap: ".wp select home", supported: true } } });
+  await settle();
+  const chosen = s.get("bind-sneak").all().filter((o) => o.selected);
+  assert.deepEqual(chosen.map((o) => [o.value, o.textContent]), [[".wp select home", "Wp select home"]]);
 });
 
 test("Chat says why its controls are off without a game, and names the player on every button", async () => {

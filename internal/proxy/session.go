@@ -76,7 +76,6 @@ type session struct {
 	hacks              *hack.Manager // Wurst-style cheat modules; nil when private modules are disabled
 	subReqs            uint64        // SubChunkRequests seen from the client (diagnostics)
 	subAnswered        uint64        // ...of which answered from the cache
-	expandAlias        func(string) string
 	sneakAction        func() string // double-tap-sneak bind; nil or "" = off
 	sneakTap           keybind.SneakDoubleTap
 	lastSneakMode      uint32                  // last InputMode seen by observeSneakGesture
@@ -203,12 +202,6 @@ func (s *session) clientToServer() error {
 			if syncErr != nil {
 				return syncErr
 			}
-		}
-		if t, ok := pk.(*packet.Text); ok && strings.HasPrefix(strings.TrimSpace(t.Message), ".") {
-			if err := s.command(t.Message); err != nil {
-				return err
-			}
-			continue // local dot-commands never reach the server; normal chat and /commands pass through
 		}
 		if s.hacks != nil {
 			var drop bool
@@ -376,11 +369,9 @@ func roundTrip(oneWay time.Duration) (time.Duration, bool) {
 	return 2 * oneWay, oneWay > 0
 }
 
+// command runs one action line from a button, a key or a macro. Chat never reaches it.
 func (s *session) command(msg string) error {
 	trimmed := strings.TrimSpace(msg)
-	if s.expandAlias != nil {
-		trimmed = s.expandAlias(trimmed)
-	}
 	fields := strings.Fields(trimmed)
 	if len(fields) == 0 {
 		return nil
@@ -428,7 +419,7 @@ func (s *session) command(msg string) error {
 		}
 		on, ok := parseOnOffArg(args, s.hudEnabled)
 		if !ok {
-			return s.say("Usage: .hud [on|off]")
+			return s.say("Actionbar HUD: on or off.")
 		}
 		return s.setHUDLocked(on)
 	case ".daylight":
@@ -447,8 +438,6 @@ func (s *session) command(msg string) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		return s.handleCoordsCommandLocked(args)
-	case ".profile":
-		return s.say("X-ray, Daylight, Weather, Coordinates and HUD are saved for each world by themselves now. For a named set, use .preset save <name>.")
 	case ".pos":
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -459,12 +448,6 @@ func (s *session) command(msg string) error {
 			return s.say("Ping to the server: not measured yet.")
 		}
 		return s.say(fmt.Sprintf("Ping to the server: %d ms", lat.Milliseconds()))
-	case ".xstats":
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		st := s.chunks.Stats()
-		return s.say(fmt.Sprintf("cols=%d subs=%d subreq=%d answered=%d hashed=%v xray=%v style=%s",
-			st.Current, st.SubChunks, s.subReqs, s.subAnswered, s.hashed, s.xray, s.currentXrayStyleLocked()))
 	case ".death":
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -481,21 +464,10 @@ func (s *session) command(msg string) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		return s.handleDropCutCommandLocked()
-	case ".help":
-		return s.say(commandHelp)
 	default:
-		return s.say("Unknown command " + cmd + ". Type .help for the list.")
+		return s.say("That action does not exist any more. Set the key or macro again.")
 	}
 }
-
-// commandHelp is the reply to .help: every command once, grouped by what it is for.
-const commandHelp = `Commands
-§eModules:§r .mods or .gui (menus), .hacks (list), .<module> [on|off], .info <module>, .set <module> <setting> <value>, .preset <save|load|list|delete> [name]
-§eSee:§r .xray [on|off|storage|search <block>|all|overworld|nether], .blockesp, .hud, .coords, .daylight, .weather, .nightvision
-§eGo:§r .goto <x> <y> <z>, .efly [<x> <z>|<waypoint>|land|stop], .nudge <direction> [blocks], .surface, .rescue, .pos, .death, .wp <add|list|del|select|near|beacons>
-§eWork:§r .miner, .autotunnel, .place, .build, .vein, .tunnel, .chop, .macro, .find <item>
-§ePeople:§r .players, .seen <player>, .friend, .mute <player>, .unmute <player>, .ping
-§eStop:§r .panic (everything off), .cut [0-5000|now|idle [1-60]|off], .dropcut`
 
 var errXrayUnsupported = errors.New("X-ray needs a server using block network ID hashes (BDS: block-network-ids-are-hashes=true).")
 
@@ -529,7 +501,7 @@ func (s *session) handleXrayCommandLocked(args []string) error {
 	case xray.PresetAll, xray.PresetOverworld, xray.PresetNether:
 		return s.showXrayPresetLocked(sub, "")
 	case xray.StyleBoth, xray.StyleGlass, "walls", "through", "allblocks", "terrain", "natural":
-		return s.say("Glass X-ray was removed. X-ray now always uses frames: §e.xray outline§r (ores + storage) or §e.xray storage§r.")
+		return s.say("Glass X-ray was removed. X-ray now always uses frames.")
 	case xray.StyleOutline, "esp", "box", "boxes", "wireframe":
 		if s.currentFilter().SearchBlock() != "" {
 			return s.showXrayPresetLocked(xray.PresetAll, "")
@@ -556,12 +528,12 @@ func (s *session) handleXrayCommandLocked(args []string) error {
 		if err != nil {
 			return s.say("X-ray search: " + err.Error())
 		}
-		return s.showXrayLocked(f, " §e.xray all§r brings ores back.")
+		return s.showXrayLocked(f, " All ores brings the rest back.")
 	case "storage", "containers", "chests":
 		// Storage ESP: outline frames on chests, barrels, shulkers and spawners only, no ores.
-		return s.showXrayPresetLocked(xray.PresetCustom, " §e.xray all§r brings ores back.")
+		return s.showXrayPresetLocked(xray.PresetCustom, " All ores brings the rest back.")
 	default:
-		return s.say("Usage: .xray [on|off|outline|storage|search <block>|all|overworld|nether]")
+		return s.say("X-ray: unknown action.")
 	}
 }
 
@@ -752,7 +724,7 @@ func (s *session) handleWaypointCommandLocked(args []string) error {
 		return s.say("Private modules disabled: " + s.privateReason)
 	}
 	if len(args) == 0 {
-		return s.say("Usage: .wp add <name> | .wp list | .wp del <name> | .wp select <name|off> | .wp beacons [on|off]")
+		return s.say("Waypoints: unknown action.")
 	}
 	if strings.EqualFold(args[0], "beacons") {
 		return s.handleWaypointBeaconsLocked(args[1:])
@@ -766,7 +738,7 @@ func (s *session) handleWaypointCommandLocked(args []string) error {
 	switch strings.ToLower(args[0]) {
 	case "add":
 		if len(args) < 2 {
-			return s.say("Usage: .wp add <name>")
+			return s.say("A waypoint needs a name.")
 		}
 		if s.nav == nil || !s.nav.Snapshot().HasPosition {
 			return s.say("Position unavailable yet.")
@@ -792,7 +764,7 @@ func (s *session) handleWaypointCommandLocked(args []string) error {
 		if all {
 			wps = append(wps, elsewhere...)
 		} else if len(elsewhere) > 0 {
-			rest = fmt.Sprintf("%d in other dimensions: .wp list all", len(elsewhere))
+			rest = fmt.Sprintf("%d in other dimensions", len(elsewhere))
 		}
 		if len(wps) == 0 {
 			return s.say("No waypoints in this dimension. " + rest)
@@ -807,7 +779,7 @@ func (s *session) handleWaypointCommandLocked(args []string) error {
 		return s.say("Waypoints: " + strings.Join(parts, "; ") + rest)
 	case "del", "rm", "remove":
 		if len(args) < 2 {
-			return s.say("Usage: .wp del <name>")
+			return s.say("Which waypoint?")
 		}
 		name := strings.Join(args[1:], " ")
 		removed, err := s.waypoints.Remove(s.target.ID, name)
@@ -826,7 +798,7 @@ func (s *session) handleWaypointCommandLocked(args []string) error {
 		return s.say(fmt.Sprintf("Removed waypoint %q.", name))
 	case "select":
 		if len(args) < 2 {
-			return s.say("Usage: .wp select <name|off>")
+			return s.say("Which waypoint?")
 		}
 		name := strings.Join(args[1:], " ")
 		if strings.EqualFold(name, "off") || strings.EqualFold(name, "none") {
@@ -846,17 +818,17 @@ func (s *session) handleWaypointCommandLocked(args []string) error {
 		}
 		return s.say(fmt.Sprintf("Selected waypoint %q (%s).", wp.Name, nav.DimensionTag(wp.Dimension)))
 	default:
-		return s.say("Usage: .wp add <name> | .wp list | .wp del <name> | .wp select <name|off> | .wp beacons [on|off]")
+		return s.say("Waypoints: unknown action.")
 	}
 }
 
 // toWaypoint turns ".goto home" into ".goto x y z" and ".efly home" into ".efly x z". Coordinates and words
 // like "stop" are left to the module: both results are empty then.
 func (s *session) toWaypoint(cmd string, args []string) (line, reply string) {
-	coords, usage := 3, ".goto <x> <y> <z> | .goto <waypoint> | .goto stop"
+	coords := 3
 	words := []string{"stop", "cancel"}
 	if cmd == ".efly" {
-		coords, usage = 2, ".efly <x> <z> | .efly <waypoint> | .efly land | .efly stop"
+		coords = 2
 		words = append(words, "land")
 	}
 	if len(args) == coords && strings.ContainsAny(args[0][:1], "~-+0123456789") ||
@@ -868,7 +840,7 @@ func (s *session) toWaypoint(cmd string, args []string) (line, reply string) {
 	name := strings.Join(args, " ")
 	wp, ok := s.waypoints.Find(s.target.ID, name)
 	if !ok {
-		return "", fmt.Sprintf("No waypoint named %q. Usage: %s", name, usage)
+		return "", fmt.Sprintf("No waypoint named %q.", name)
 	}
 	if s.nav != nil && s.nav.Snapshot().HasPosition && s.nav.Snapshot().Dimension != wp.Dimension {
 		return "", fmt.Sprintf("Waypoint %q is in another dimension (%s).", wp.Name, nav.DimensionTag(wp.Dimension))
@@ -911,7 +883,7 @@ func (s *session) handleWaypointBeaconsLocked(args []string) error {
 		case "off":
 			next = false
 		default:
-			return s.say("Usage: .wp beacons [on|off]")
+			return s.say("Waypoint labels: on or off.")
 		}
 	}
 	s.beaconsEnabled = next

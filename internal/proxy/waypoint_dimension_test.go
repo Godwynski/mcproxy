@@ -43,7 +43,7 @@ func TestWorldSeedIsTheOneTheServerSent(t *testing.T) {
 		t.Fatalf("seed with no game on = %d, want 0", got)
 	}
 	client, p, _ := joinInTheEnd(t)
-	chat(t, client, ".wp list") // answered only once the session is up
+	act(t, client, ".wp list") // answered only once the session is up
 	next[*packet.Text](t, client)
 	if got := p.WorldSeed(); got != -42 {
 		t.Fatalf("seed = %d, want -42", got)
@@ -53,17 +53,17 @@ func TestWorldSeedIsTheOneTheServerSent(t *testing.T) {
 func TestWaypointListShowsOnlyThisDimensionUnlessAsked(t *testing.T) {
 	client, _, _ := joinInTheEnd(t)
 
-	chat(t, client, ".wp list")
+	act(t, client, ".wp list")
 	msg := next[*packet.Text](t, client).Message
 	gateway, city := strings.Index(msg, "Gateway"), strings.Index(msg, "Far City")
 	if gateway < 0 || city < gateway {
 		t.Fatalf(".wp list should name the End waypoints, nearest first: %q", msg)
 	}
-	if strings.Contains(msg, "Hub") || strings.Contains(msg, "Home") || !strings.Contains(msg, "2 in other dimensions: .wp list all") {
+	if strings.Contains(msg, "Hub") || strings.Contains(msg, "Home") || !strings.Contains(msg, "(2 in other dimensions)") {
 		t.Fatalf(".wp list should only count the other dimensions: %q", msg)
 	}
 
-	chat(t, client, ".wp list all")
+	act(t, client, ".wp list all")
 	msg = next[*packet.Text](t, client).Message
 	for _, name := range []string{"Gateway", "Far City", "Hub", "Home"} {
 		if !strings.Contains(msg, name) {
@@ -72,10 +72,10 @@ func TestWaypointListShowsOnlyThisDimensionUnlessAsked(t *testing.T) {
 	}
 
 	for _, name := range []string{"Gateway", "Far City"} {
-		chat(t, client, ".wp del "+name)
+		act(t, client, ".wp del "+name)
 		next[*packet.Text](t, client)
 	}
-	chat(t, client, ".wp list")
+	act(t, client, ".wp list")
 	if msg = next[*packet.Text](t, client).Message; !strings.Contains(msg, "No waypoints in this dimension") || !strings.Contains(msg, "2 in other") {
 		t.Fatalf("empty dimension reply = %q", msg)
 	}
@@ -91,7 +91,7 @@ func TestWaypointMenuKeepsOtherDimensionsBehindOneButton(t *testing.T) {
 		return strings.Join(out, "\n")
 	}
 
-	chat(t, client, ".mods")
+	act(t, client, ".mods")
 	root, rootData := readModForm(t, client, "mcproxy")
 	replyButton(t, client, root.FormID, buttonIndex(t, rootData, "Navigation"))
 	navForm, navData := readModForm(t, client, "Navigation & HUD")
@@ -118,7 +118,7 @@ func TestWaypointMenuKeepsOtherDimensionsBehindOneButton(t *testing.T) {
 
 func TestLauncherWaypointEditsReachTheGameAtOnce(t *testing.T) {
 	client, p, saved := joinInTheEnd(t)
-	chat(t, client, ".wp beacons on")
+	act(t, client, ".wp beacons on")
 	next[*packet.Text](t, client)
 
 	if got := p.WorldTracking(); got != "" {
@@ -168,21 +168,21 @@ func TestGotoAndEflyTakeAWaypointName(t *testing.T) {
 		{".goto far city", "Move: no walkable path to 900 60 0"}, // nothing is loaded here: the coordinates are the point
 		{".goto 1 2 3", "Move: no walkable path to 1 2 3"},
 		{".goto hub", `Waypoint "Hub" is in another dimension (Nether).`},
-		{".goto nowhere", `No waypoint named "nowhere". Usage: .goto`},
-		{".goto 10 20", `No waypoint named "10 20". Usage: .goto`},
+		{".goto nowhere", `No waypoint named "nowhere".`},
+		{".goto 10 20", `No waypoint named "10 20".`},
 		{".goto Stop", "Move: not walking anywhere."},
 		{".goto cancel", "Move: not walking anywhere."},
-		{".goto", "Usage: .goto"},
+		{".goto", "Walk to: a place needs X, Y and Z."},
 		{".efly far city", "Elytra: "}, // it reaches the module, which says what is missing
 		{".efly hub", `Waypoint "Hub" is in another dimension (Nether).`},
-		{".efly nowhere", `No waypoint named "nowhere". Usage: .efly`},
+		{".efly nowhere", `No waypoint named "nowhere".`},
 		{".efly 10 20", "Elytra: "},
-		{".efly 10 20 30", `No waypoint named "10 20 30". Usage: .efly`},
+		{".efly 10 20 30", `No waypoint named "10 20 30".`},
 		{".efly stop", "Elytra: not flying."},
 		{".efly LAND", "Elytra: not flying."},
 		{".wp add gateway", "Could not save waypoint: a waypoint with that name already exists"},
 	} {
-		chat(t, client, tc.line)
+		act(t, client, tc.line)
 		if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, tc.want) {
 			t.Errorf("%s: %q, want %q", tc.line, msg, tc.want)
 		}
@@ -206,7 +206,7 @@ func TestWaypointBackupRoundTrip(t *testing.T) {
 	client, _, _ := joinWithStores(t, minecraft.GameData{EntityRuntimeID: 10, PlayerPosition: mgl32.Vec3{0, 64, 0}},
 		"realm:9", false, login.IdentityData{DisplayName: "Tester"}, nil, store)
 	reply := func(line string) string {
-		chat(t, client, line)
+		act(t, client, line)
 		return next[*packet.Text](t, client).Message
 	}
 

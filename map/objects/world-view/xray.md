@@ -3,7 +3,7 @@ type: object
 cluster: world-view
 universe: live
 status: verified
-verified_date: 2026-12-23
+verified_date: 2026-12-24
 entity: internal/xray/xray.go
 description: Frame-based X-ray ore/storage outlines, bounded ChunkCache, and block-hash catalog
 ---
@@ -14,7 +14,7 @@ description: Frame-based X-ray ore/storage outlines, bounded ChunkCache, and blo
 
 ## Why this shape
 
-`ChunkCache` (starts at `512` columns, LRU eviction; `PrunePublisher` grows it to the server view radius, capped at 4096 columns, so the nearest chunks, which load first, are not the first evicted) serves double duty: it indexes ore and container coordinates for instant X-ray outline toggling and serves block lookups (`blockat.go`) to Diamond Miner and AutoBuild. Glass X-ray mode was removed (`internal/proxy/session.go:531-532`: `"Glass X-ray was removed. X-ray now always uses frames: .xray outline or .xray storage"`). `fillerBlocks` and `restoreClickedBlock` are gone; only `StyleGlass` and `StyleBoth` constants remain in `internal/xray/outline.go:66-78` to normalize legacy profiles and reject old commands.
+`ChunkCache` (starts at `512` columns, LRU eviction; `PrunePublisher` grows it to the server view radius, capped at 4096 columns, so the nearest chunks, which load first, are not the first evicted) serves double duty: it indexes ore and container coordinates for instant X-ray outline toggling and serves block lookups (`blockat.go`) to Diamond Miner and AutoBuild. Glass X-ray mode was removed (`internal/proxy/session.go:503-504`: `"Glass X-ray was removed. X-ray now always uses frames."`). `fillerBlocks` and `restoreClickedBlock` are gone; only `StyleGlass` and `StyleBoth` constants remain in `internal/xray/outline.go:66-78` to normalize legacy profiles and reject old macros.
 
 ## Shape
 
@@ -24,7 +24,7 @@ description: Frame-based X-ray ore/storage outlines, bounded ChunkCache, and blo
 - A frame is a 3-line text shape. The game puts its first line on the location and the rest below, so `MakeBlockFaceShape` lifts it by `BlockFrameRise` along the face's own "up" (measured in the real client).
 - Picking what to see (a preset, `storage`, `outline` or `search <block>`) also turns X-ray on (`showXrayLocked`); `.xray` alone toggles it. The state is saved per world with the other world tools.
 
-Citations: `internal/xray/xray.go:26-84`, `internal/xray/cache.go:13-87`, `internal/xray/cache.go:565-585`, `internal/xray/outline.go:66-78`, `internal/xray/outline.go:357-368`, `internal/xray/visuals.go:18-36`, `internal/proxy/session.go:531-532`, `internal/proxy/session.go:509-585`.
+Citations: `internal/xray/xray.go:26-84`, `internal/xray/cache.go:13-87`, `internal/xray/cache.go:565-585`, `internal/xray/outline.go:66-78`, `internal/xray/outline.go:357-368`, `internal/xray/visuals.go:18-36`, `internal/proxy/session.go:503-504`, `internal/proxy/session.go:482-565`.
 
 ## Connected to
 

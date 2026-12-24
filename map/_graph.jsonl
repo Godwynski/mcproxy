@@ -15,7 +15,7 @@
 {"node": "objects/relay/config.md", "type": "object", "title": "Config, Profiles & Auth (`config.Config`, `config.ProfileStore`, `auth.TokenSource`)", "description": "Startup config.json, hot-reload watcher, per-target WorldProfile store, and Microsoft OAuth token cache", "tags": ""}
 {"node": "objects/relay/mumu-bridge.md", "type": "object", "title": "MuMu Bridge (`launcher.MuMu`, `BridgeWatchdog`, `cmd/mumu-relay`)", "description": "MuMu Android ADB bridge, TCP signaling reverse, UDP gameplay relay binary, watchdog, and input walker", "tags": ""}
 {"node": "objects/relay/proxy.md", "type": "object", "title": "Proxy (`proxy.Proxy`)", "description": "Top-level Bedrock listener, session registry, reconnect policy, and World Launcher runtime provider", "tags": ""}
-{"node": "objects/relay/session.md", "type": "object", "title": "Session (`proxy.session`)", "description": "Per-player bidirectional packet relay, dot-command router, X-ray filter, and hack.Manager host", "tags": ""}
+{"node": "objects/relay/session.md", "type": "object", "title": "Session (`proxy.session`)", "description": "Per-player bidirectional packet relay, action router, X-ray filter, and hack.Manager host", "tags": ""}
 {"node": "objects/relay/target.md", "type": "object", "title": "Target & RealmDirectory (`proxy.Target`, `proxy.RealmDirectory`)", "description": "Resolved runtime upstream (Realm, RakNet, or NetherNet server) and live Realm picker directory", "tags": ""}
 {"node": "objects/surfaces/_index.md", "type": "", "title": "Surfaces", "description": "", "tags": ""}
 {"node": "objects/surfaces/module-catalog.md", "type": "object", "title": "Module Catalog & Access Gate (`proxy.ModuleInfo`, `evaluatePrivateAccess`)", "description": "Unified ModuleInfo catalog for .mods and /mods, plus private-module access gating", "tags": ""}
@@ -29,7 +29,7 @@
 {"node": "processes/_index.md", "type": "", "title": "Processes", "description": "", "tags": ""}
 {"node": "processes/autobuild-workflow.md", "type": "process", "title": "autobuild-workflow", "description": "Importing .mcstructure files, binding session scope, previewing holograms, and executing survival AutoBuild", "tags": ""}
 {"node": "processes/build-and-deploy.md", "type": "process", "title": "build-and-deploy", "description": "Vetting, testing, building proxy.exe and linux/amd64 mumu-relay atomically, and managing background startup", "tags": ""}
-{"node": "processes/command-and-bind-dispatch.md", "type": "process", "title": "command-and-bind-dispatch", "description": "Routing dot-commands, web commands, PC hotkeys, and double-tap-sneak gestures into session and hack.Manager", "tags": ""}
+{"node": "processes/command-and-bind-dispatch.md", "type": "process", "title": "command-and-bind-dispatch", "description": "Routing launcher buttons, macros, PC hotkeys, and double-tap-sneak gestures into session and hack.Manager", "tags": ""}
 {"node": "processes/CONTEXT.md", "type": "", "title": "Processes (Real Runtime & Ops Flows)", "description": "", "tags": ""}
 {"node": "processes/mumu-bridge-launch.md", "type": "process", "title": "mumu-bridge-launch", "description": "World Launcher Play flow, ADB TCP reverse + mumu-relay UDP bridge setup, deep-link launch, and watchdog recovery", "tags": ""}
 {"node": "processes/session-join-and-relay.md", "type": "process", "title": "session-join-and-relay", "description": "Client accept, upstream dial, private-access check, bidirectional packet relay, and auto-reconnect", "tags": ""}

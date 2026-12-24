@@ -179,7 +179,6 @@ func main() {
 	p.SetStores(profiles, waypoints)
 	p.SetHacksPath(filepath.Join(appDir, "hacks.json"))
 	p.SetConfigPath(*path)
-	p.SetAliases(cfg.Aliases)
 	p.SetAutoPresets(cfg.AutoPresets)
 	p.SetConfiguredTargets(cfg.TargetList(), activeTarget)
 	p.SetDataDir(appDir)
@@ -200,7 +199,6 @@ func main() {
 				return
 			}
 			if len(ev.Applied) > 0 {
-				p.SetAliases(ev.Config.Aliases)
 				p.SetAutoPresets(ev.Config.AutoPresets)
 				log.Info("config reloaded", "applied", ev.Applied)
 			}

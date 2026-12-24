@@ -30,7 +30,7 @@ Done when every line that applies is true and `.\build.ps1` is green.
 1. **Impact read**: [map/effects/CONTEXT.md](../map/effects/CONTEXT.md) checked before touching shared interfaces or `%APPDATA%/mcproxy` schemas.
 2. **Code at home** (table above). A file nearing ~1200 lines splits by aspect into a new `_<aspect>.go` file.
 3. **Tests**: behavioral tests beside the code for the happy path, errors and boundaries. Every test runs every run.
-4. **Commands**: each new dot-command is in `COMMANDS` in `internal/launcher/web/core.js` (drives autocomplete and Help) and in `README.md`.
+4. **No typed commands**: every feature is a button, switch or form. An action worth a key or a macro step is a line in `ACTIONS` in `internal/launcher/web/core.js` with a plain label. Its `.line` is the private format between page, keys, macros and proxy: never show it, and never tell the player to type something.
 5. **UI placement**: pick the view by what the feature *is*, per the [launcher UX plan](plans/2026-12-16-launcher-ux-overhaul.md):
    - a switch with settings → **Modules** (today: Mods)
    - a task with a target, Start/Stop and progress → **Jobs** (today: Play task rows, Build)
@@ -49,7 +49,7 @@ Done when every line that applies is true and `.\build.ps1` is green.
 - **Disabled controls** carry a `title` saying why. **Empty states** say what to do next.
 - **Confirmation** is Undo, or a two-step button ("Click again to confirm"). Modals are only the palette and key capture.
 - **Feedback**: toast answers your click; alert is urgent; Activity and Logs are history.
-- **Names** are plain words, with the command as secondary text, e.g. "Panic (`.panic`)".
+- **Names** are plain words. The action line behind a button (`.panic`) never appears on screen.
 - Every `<button>` has a `type`. Every new `.js`/`.css` file is loaded by `index.html`.
 - **Polling**: hidden views stay quiet; app-wide counters ride on `/api/health`. The exception is `/api/live`, polled in every view while in game because the depth rail is always visible.
 - **Nothing moves under the pointer**: a poll rebuilds a list of buttons only when its content changed (`rebuild` in `home.js`), and toggling never reorders it. Details open in one docked tray (class `tray`: `#mod-sheet` in `mods.js`, `#place-sheet` and `#spot-sheet` in `places.js`), never inside the list. Otherwise clicks get lost mid-game.

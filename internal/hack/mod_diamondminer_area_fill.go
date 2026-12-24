@@ -676,7 +676,7 @@ func (m *DiamondMiner) areaDownCommand(ctx Ctx, w *World, args []string) error {
 	if len(args) >= 1 {
 		n, err := strconv.ParseInt(args[0], 10, 32)
 		if err != nil || n < 1 || n > 64 {
-			return ctx.Say("Usage: .miner area down [1-64]")
+			return ctx.Say("Area: dig down 1 to 64 blocks.")
 		}
 		depth = int32(n)
 	}

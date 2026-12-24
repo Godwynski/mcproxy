@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
 // A real BDS querytarget reply, as scripts/bds_console.py writes it to bds/console.log.
@@ -62,5 +63,42 @@ func TestBlockActsOnePerBlock(t *testing.T) {
 	}
 	if len(blockActs(protocol.PlayerActionStartBreak, 4)) != 0 {
 		t.Fatal("no blocks should give no actions")
+	}
+}
+
+func TestScatterKeepsTheLaneClearAndCellsDifferent(t *testing.T) {
+	cells := scatter(7, 220)
+	seen := map[protocol.BlockPos]bool{}
+	for _, p := range cells {
+		if seen[p] {
+			t.Fatalf("%v twice", p)
+		}
+		seen[p] = true
+		if p[1] < 152 && p[2] >= -1 && p[2] <= 1 {
+			t.Fatalf("%v blocks the way", p)
+		}
+		if side := math.Hypot(float64(p[1])+0.5-151.62, float64(p[2])); side > 4.25 {
+			t.Fatalf("%v is never in reach from the lane (%.2f)", p, side)
+		}
+	}
+	if len(cells) != 220 || scatter(7, 1)[0] != cells[0] || scatter(8, 1)[0] == cells[0] {
+		t.Fatal("a seed should always give the same cells, another seed others")
+	}
+}
+
+func TestFoundBlocksReadsOnlyConfirmedPositions(t *testing.T) {
+	got := foundBlocks("[INFO] Successfully found the block at 3, 150, -4.\n[INFO] The block at 5, 150, 2 is Stone (expected: Air).\nSuccessfully found the block at -1,151,0.")
+	if len(got) != 2 || !got[protocol.BlockPos{3, 150, -4}] {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestSubChunkRequestCoversTheChunk(t *testing.T) {
+	rq := subChunkRequest(&packet.LevelChunk{Position: protocol.ChunkPos{2, -1}}, 14)
+	if rq.Position != (protocol.SubChunkPos{2, -4, -1}) || len(rq.Offsets) != 14 || rq.Offsets[13] != (protocol.SubChunkOffset{0, 13, 0}) {
+		t.Fatalf("%+v", rq)
+	}
+	if n := len(subChunkRequest(&packet.LevelChunk{}, -1).Offsets); n != 24 {
+		t.Fatalf("no limit asks for %d, want all 24", n)
 	}
 }

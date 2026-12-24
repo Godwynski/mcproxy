@@ -3,7 +3,7 @@ type: object
 cluster: modules
 universe: live
 status: verified
-verified_date: 2026-12-23
+verified_date: 2026-12-24
 entity: internal/hack/mod_diamondminer.go
 description: Autonomous diamond/ore mining state machine backed by the internal/miner A* pathfinder and chunk grid
 ---
@@ -46,8 +46,7 @@ Citations: `internal/miner/planner.go:5-78`, `internal/miner/grid.go:6`, `intern
 
 | Surface | Role |
 |---|---|
-| In-game chat (`.miner ...`) | start/stop/pause/probe/target configuration |
-| World Launcher (`/` Play tab Miner row, `/api/live`) | reads live miner state; triggers commands |
+| World Launcher (Jobs → Diamond Miner / Area Mine, `/api/live`) | start/stop/home/tests/settings; reads live miner state |
 | `cmd/minerbench` & `scripts/minertest-*.sh` | offline A* benchmark and local BDS integration test harness |
 
 ## See

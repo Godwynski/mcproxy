@@ -43,9 +43,9 @@ func TestChestIndex_FindNearestUpdateAndClear(t *testing.T) {
 	openAndIndex(m, 7, protocol.BlockPos{1, 64, 0}, item(30, 64))
 	w.Self.Dimension = 0
 
-	// .find with no args prints usage.
+	// .find with no args asks for one.
 	handled, err := m.Command(".find")
-	if !handled || err != nil || len(ctx.said) == 0 || !strings.Contains(ctx.said[len(ctx.said)-1], "Usage:") {
+	if !handled || err != nil || len(ctx.said) == 0 || !strings.Contains(ctx.said[len(ctx.said)-1], "which item?") {
 		t.Fatalf("expected usage message, handled=%v err=%v said=%v", handled, err, ctx.said)
 	}
 

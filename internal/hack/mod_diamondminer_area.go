@@ -223,19 +223,14 @@ func areaCount(w *World, a *minerArea, each func(miner.Pos)) (blocks, unloaded i
 }
 
 const (
-	minerUsage = "Miner commands, each after .miner:\n" +
-		"Diamonds: start [force], stop, status, y <level>, sethome, home\n" +
-		"A box you choose: area (say .miner area help)"
-	minerAreaUsage = "Area Mine commands, each after .miner area:\n" +
-		"Choose: pos1 [x y z], pos2 [x y z], select (tap two corners), chunk [depth or y1 y2], down [blocks], clear\n" +
-		"Run: start [mode], stop, status\n" +
-		"How: mode <top|side|nearest|bottom|perimeter>, unsafe [on|off]"
+	minerUsage     = "Diamond Miner: unknown action."
+	minerAreaUsage = "Area Mine: unknown action or option."
 )
 
 func (m *DiamondMiner) areaCommand(ctx Ctx, w *World, args []string) error {
 	a := &m.area
 	if len(args) == 0 {
-		return ctx.Say(m.areaStatus(w) + "\n" + minerAreaUsage)
+		return ctx.Say(m.areaStatus(w))
 	}
 	switch strings.ToLower(args[0]) {
 	case "status":
@@ -266,7 +261,7 @@ func (m *DiamondMiner) areaCommand(ctx Ctx, w *World, args []string) error {
 			}
 			p = miner.Pos{X: c[0], Y: c[1], Z: c[2]}
 		default:
-			return ctx.Say("Usage: .miner area " + args[0] + " [x y z]")
+			return ctx.Say("Area: a corner needs X, Y and Z.")
 		}
 		if strings.EqualFold(args[0], "pos1") {
 			a.set, a.corner, a.cornerDim, a.selecting = false, p, dim, 1
@@ -290,7 +285,7 @@ func (m *DiamondMiner) areaCommand(ctx Ctx, w *World, args []string) error {
 		case 2:
 			depth, err := strconv.ParseInt(args[1], 10, 32)
 			if err != nil || depth < 1 {
-				return ctx.Say("Usage: .miner area chunk [depth | y1 y2]")
+				return ctx.Say("Area: the chunk needs a depth, or a lowest and a highest Y.")
 			}
 			yMin = max(int32(areaWorldMinY), feet.Y-int32(depth))
 			yMax = min(int32(areaWorldMaxY), feet.Y+3)
@@ -303,7 +298,7 @@ func (m *DiamondMiner) areaCommand(ctx Ctx, w *World, args []string) error {
 			yMin = max(int32(areaWorldMinY), min(int32(y1), int32(y2)))
 			yMax = min(int32(areaWorldMaxY), max(int32(y1), int32(y2)))
 		default:
-			return ctx.Say("Usage: .miner area chunk [depth | y1 y2]")
+			return ctx.Say("Area: the chunk needs a depth, or a lowest and a highest Y.")
 		}
 		a.corner = miner.Pos{X: cx, Y: yMin, Z: cz}
 		a.cornerDim = w.Self.Dimension
@@ -330,7 +325,7 @@ func (m *DiamondMiner) areaCommand(ctx Ctx, w *World, args []string) error {
 		if len(args) < 2 {
 			m.areaUnsafe.Value = !m.areaUnsafe.Value
 		} else if err := m.areaUnsafe.Set(args[1]); err != nil {
-			return ctx.Say("Usage: .miner area unsafe [on|off]")
+			return ctx.Say("Area: unsafe is on or off.")
 		}
 		if m.areaUnsafe.Value {
 			clear(m.targetFails)
@@ -353,7 +348,7 @@ func (m *DiamondMiner) areaCommand(ctx Ctx, w *World, args []string) error {
 			}
 		}
 		if !a.set {
-			return ctx.Say("Area: no area selected (use .miner area select or .miner area chunk).")
+			return ctx.Say("Area: no area selected. Choose one in Jobs > Area Mine.")
 		}
 		if v := a.volume(); v > minerAreaMaxVolume {
 			return ctx.Say(fmt.Sprintf("Area: %s is %d cells; the limit is %d. Pick a smaller box.", a.size(), v, minerAreaMaxVolume))
@@ -479,7 +474,7 @@ func (m *DiamondMiner) finishSelection(ctx Ctx, w *World, p miner.Pos) error {
 		return ctx.Say(fmt.Sprintf("Area %s is %d cells; the limit is %d. Select a smaller box.", a.size(), v, minerAreaMaxVolume))
 	}
 	m.saveAreaState()
-	return ctx.Say(m.areaStatus(w) + ". Say .miner area start to mine it.")
+	return ctx.Say(m.areaStatus(w) + ". Press Start to mine it.")
 }
 
 // observeClientPacket records corner taps while an area selection is open. It also runs while the
@@ -880,7 +875,7 @@ func (m *DiamondMiner) finishArea(ctx Ctx, w *World) {
 		}
 		m.halt(ctx, w, done)
 	case left == 0:
-		m.halt(ctx, w, fmt.Sprintf("area done as far as loaded: %d cells were not loaded; walk closer and run .miner area start again", a.unloaded))
+		m.halt(ctx, w, fmt.Sprintf("area done as far as loaded: %d cells were not loaded; walk closer and start again", a.unloaded))
 	default:
 		m.halt(ctx, w, fmt.Sprintf("area done: %s left%s: next to lava or water, under gravel, or out of reach", Count(left, "block"), m.areaNearestLeft(w)))
 	}

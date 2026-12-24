@@ -355,6 +355,7 @@ function createPlaces({ map, request }) {
   });
 
   // ---------- chest search (/api/chests) ----------
+  byId("chest-forget").addEventListener("click", () => runCommand(".find clear"));
   const chestStatus = byId("chest-search-status"), chestList = byId("chest-search-list");
   byId("chest-search-form").addEventListener("submit", async (e) => {
     e.preventDefault();

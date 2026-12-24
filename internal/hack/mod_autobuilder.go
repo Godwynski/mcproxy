@@ -358,10 +358,10 @@ func (m *AutoBuilder) OnEnable(_ Ctx, w *World) error {
 		}
 	}
 	if m.structure == nil {
-		return fmt.Errorf("load a structure first: .build load <file>")
+		return fmt.Errorf("load a structure first (Jobs > AutoBuild)")
 	}
 	if m.mode.Value == "build" && w != nil && !builderSurvival(w) {
-		return fmt.Errorf("survival mode only (current gamemode %d); use .build preview to inspect", w.Self.GameMode)
+		return fmt.Errorf("survival mode only (current gamemode %d); use Preview to look at the build", w.Self.GameMode)
 	}
 	if !m.hasOrigin {
 		m.anchorAtPlayer(w)
@@ -468,7 +468,7 @@ func (m *AutoBuilder) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 			m.resetTransient(w)
 			if !m.gamemodeWarned && ctx != nil {
 				m.gamemodeWarned = true
-				_ = ctx.Say("§eAutoBuild:§r paused (survival mode only; switch back to Survival or use .build preview)")
+				_ = ctx.Say("§eAutoBuild:§r paused (survival mode only; switch back to Survival, or use Preview)")
 			}
 			m.dirty = true
 		} else if builderSurvival(w) {
