@@ -27,7 +27,6 @@ type Config struct {
 	Realm           string            `json:"realm,omitempty"`            // a Realm name; exactly one of the two
 	TokenCache      string            `json:"token_cache"`
 	Targets         []TargetConfig    `json:"targets,omitempty"`
-	Aliases         map[string]string `json:"aliases,omitempty"`
 	AutoPresets     map[string]string `json:"auto_presets,omitempty"`
 	HotReload       bool              `json:"hot_reload,omitempty"`
 
@@ -123,9 +122,6 @@ func Load(path string) (Config, error) {
 	if err := validateTransport(c.ListenTransport, c.ListenAddr); err != nil {
 		return Config{}, err
 	}
-	if err := validateAliases(c.Aliases); err != nil {
-		return Config{}, err
-	}
 	if err := validateAutoPresets(c.AutoPresets); err != nil {
 		return Config{}, err
 	}
@@ -159,26 +155,6 @@ func validateTransport(transport, listenAddr string) error {
 	default:
 		return fmt.Errorf("listen_transport must be nethernet or raknet")
 	}
-}
-
-func validateAliases(aliases map[string]string) error {
-	seen := make(map[string]string, len(aliases))
-	for k, v := range aliases {
-		trimmedKey := strings.TrimSpace(k)
-		norm := strings.ToLower(strings.TrimPrefix(trimmedKey, "."))
-		if norm == "" || trimmedKey != k || strings.ContainsAny(norm, " \t\r\n") {
-			return fmt.Errorf("aliases[%q]: alias name must be non-empty without whitespace", k)
-		}
-		if prev, dup := seen[norm]; dup {
-			return fmt.Errorf("aliases[%q]: duplicates alias %q", k, prev)
-		}
-		seen[norm] = k
-		tv := strings.TrimSpace(v)
-		if tv == "" || !strings.HasPrefix(tv, ".") {
-			return fmt.Errorf("aliases[%q]: expansion %q must start with '.'", k, v)
-		}
-	}
-	return nil
 }
 
 func validateAutoPresets(m map[string]string) error {

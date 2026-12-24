@@ -163,18 +163,10 @@ func TestManagerCommands(t *testing.T) {
 		t.Fatalf("expected unknown-setting error in Say, got %v", ctx.said)
 	}
 
-	ctx.said = nil
-	handled, err = m.Command(".info autosprint")
-	if !handled || err != nil {
-		t.Fatalf(".info autosprint: handled=%v err=%v", handled, err)
-	}
-	if len(ctx.said) == 0 || !strings.Contains(ctx.said[0], "AutoSprint") || !strings.Contains(ctx.said[0], "autosprint") {
-		t.Fatalf("unexpected .info output: %v", ctx.said)
-	}
-
-	handled, err = m.Command(".definitelynotacommand")
-	if handled || err != nil {
-		t.Fatalf("unknown command: handled=%v err=%v, want false, nil", handled, err)
+	for _, line := range []string{".definitelynotanaction", ".info autosprint", ".hacks"} {
+		if handled, err = m.Command(line); handled || err != nil {
+			t.Fatalf("%s: handled=%v err=%v, want false, nil", line, handled, err)
+		}
 	}
 }
 
@@ -192,7 +184,7 @@ func TestModuleCommandTakesOnAndOff(t *testing.T) {
 		{".t autosprint off", false, "AutoSprint §cOFF"},
 		{".t auto sprint off", false, "AutoSprint is already OFF."},
 		{".t auto sprint", true, "AutoSprint §aON"},
-		{".autosprint maybe", true, "Usage: .autosprint [on|off], or .autosprint <setting> <value>   (see .info autosprint)"},
+		{".autosprint maybe", true, "AutoSprint: unknown action."},
 		{".t nothere on", true, `unknown module "nothere"`},
 	} {
 		ctx.said = nil
@@ -233,7 +225,7 @@ func TestOnAndOffWorkForModulesWithTheirOwnCommands(t *testing.T) {
 	if got := say(".blockesp list"); !strings.Contains(got, "furnaces") {
 		t.Errorf("furnaces are shown but not listed: %q", got)
 	}
-	if got := say(".blockesp what"); !strings.Contains(got, "add <block>") {
+	if got := say(".blockesp what"); !strings.Contains(got, "unknown action") {
 		t.Errorf("unknown word: %q", got)
 	}
 }
@@ -1068,7 +1060,7 @@ func TestModuleCommandsSaveSettingsAndAnswerStatus(t *testing.T) {
 		t.Fatalf(".miner y was not saved: %+v", miner.Settings)
 	}
 	for _, line := range []string{".miner area status", ".place status"} {
-		if got := say(line); strings.Contains(got, "Usage") {
+		if got := say(line); strings.Contains(got, "unknown action") {
 			t.Errorf("%s printed usage: %q", line, got)
 		}
 	}

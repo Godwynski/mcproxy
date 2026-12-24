@@ -808,7 +808,7 @@ func (m *AutoTunnel) stepDrop(ctx Ctx, w *World) bool {
 // dropItems drops every inventory slot matching any of the given slot numbers or item names.
 func (m *AutoTunnel) dropItems(ctx Ctx, w *World, targets []string) error {
 	if w == nil || len(targets) == 0 {
-		return ctx.Say("Usage: .autotunnel drop <junk|item|slot>...")
+		return ctx.Say("Tunnel: drop what? Choose junk or an item.")
 	}
 	wantSlots := map[int]bool{}
 	wantNames := map[string]bool{}

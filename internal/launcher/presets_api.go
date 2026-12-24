@@ -142,32 +142,25 @@ func (h *handler) listTargets(w http.ResponseWriter, _ *http.Request) {
 }
 
 type configSettingsController interface {
-	Aliases() map[string]string
 	AutoPresets() map[string]string
-	// UpdateConfigSettings saves and applies both; nil leaves one as it is.
-	UpdateConfigSettings(aliases, autoPresets map[string]string) error
+	// UpdateConfigSettings saves and applies them; nil leaves them as they are.
+	UpdateConfigSettings(autoPresets map[string]string) error
 }
 
 func (h *handler) getConfigSettings(w http.ResponseWriter, _ *http.Request) {
-	aliases := map[string]string{}
 	autoPresets := map[string]string{}
 	if cc, ok := h.runtime.(configSettingsController); ok {
-		if a := cc.Aliases(); a != nil {
-			aliases = a
-		}
 		if ap := cc.AutoPresets(); ap != nil {
 			autoPresets = ap
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"aliases":      aliases,
 		"auto_presets": autoPresets,
 	})
 }
 
 func (h *handler) postConfigSettings(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Aliases     map[string]string `json:"aliases"`
 		AutoPresets map[string]string `json:"auto_presets"`
 	}
 	if !decode(w, r, &input) {
@@ -179,19 +172,7 @@ func (h *handler) postConfigSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusServiceUnavailable, "Settings require the running proxy.")
 		return
 	}
-	var aliases, autoPresets map[string]string
-	if input.Aliases != nil {
-		aliases = make(map[string]string, len(input.Aliases))
-		for k, v := range input.Aliases {
-			k = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(k), "."))
-			v = strings.TrimSpace(v)
-			if k == "" || !strings.HasPrefix(v, ".") {
-				fail(w, http.StatusBadRequest, "Each alias needs a name and a .command value.")
-				return
-			}
-			aliases[k] = v
-		}
-	}
+	var autoPresets map[string]string
 	if input.AutoPresets != nil {
 		autoPresets = make(map[string]string, len(input.AutoPresets))
 		for k, v := range input.AutoPresets {
@@ -207,7 +188,7 @@ func (h *handler) postConfigSettings(w http.ResponseWriter, r *http.Request) {
 			autoPresets[k] = v
 		}
 	}
-	if err := cc.UpdateConfigSettings(aliases, autoPresets); err != nil {
+	if err := cc.UpdateConfigSettings(autoPresets); err != nil {
 		fail(w, http.StatusBadRequest, "Not saved: "+err.Error())
 		return
 	}

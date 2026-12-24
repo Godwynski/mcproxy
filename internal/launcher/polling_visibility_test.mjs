@@ -22,7 +22,6 @@ function makeUI() {
   document.body.append(get("app"), get("conn-pop"), get("stale"));
   get("conn-pop").hidden = true;
   get("stale").hidden = true;
-  get("cmd-input").value = "";
   const stored = {};
   const intervals = [];
   const calls = [];
@@ -97,7 +96,7 @@ test("ui.js skips background polls when hidden and refreshes once on visibilityc
   assert.ok(ui.calls.includes("/api/modules"), "modules refreshes on visibilitychange");
 });
 
-test("a command shows what the proxy answered, and a failure never looks like success", async () => {
+test("an action shows what the proxy answered, and a failure never looks like success", async () => {
   const ui = makeUI();
   await settle();
   const toasts = [];
@@ -119,7 +118,7 @@ test("a command shows what the proxy answered, and a failure never looks like su
   assert.equal(toasts.length, 0, "nothing to say, nothing shown");
   answer(409, { error: "Not in game." });
   assert.equal(await run({ toast: "Starting Diamond Miner" }), false);
-  assert.match(toasts[0][0], /^\.miner start: Not in game\./);
+  assert.match(toasts[0][0], /^Not in game\./);
 });
 
 test("Undo after Panic brings back switches and world tools, not jobs", async () => {

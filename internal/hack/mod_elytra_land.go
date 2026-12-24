@@ -204,7 +204,7 @@ func (pl *elytraPilot) beginLanding(ctx Ctx, w *World) bool {
 	}
 	pl.arrived = 0
 	if !pl.free || pl.down {
-		_ = ctx.Say("Elytra: there is no ground to land on here. Flying where you look; say .efly land over land.")
+		_ = ctx.Say("Elytra: there is no ground to land on here. Flying where you look; press Land again over land.")
 	}
 	pl.free, pl.down = true, false
 	pl.hold = max(f[1], pl.hold)

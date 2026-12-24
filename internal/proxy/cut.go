@@ -67,7 +67,7 @@ func (s *session) handleCutCommandLocked(args []string) error {
 		} else if s.cutIdle > 0 {
 			state = fmt.Sprintf("idle-armed (%ds after your last item move)", int(s.cutIdle/time.Second))
 		}
-		return s.say(fmt.Sprintf("Cut: %s. Usage: .cut <0-%d|now|idle [1-%d]|off>", state, maxCutDelayMS, maxCutIdleSec))
+		return s.say(fmt.Sprintf("Cut: %s.", state))
 	}
 	sub := strings.ToLower(args[0])
 	wasArmed := s.cutArmed || s.cutIdle > 0

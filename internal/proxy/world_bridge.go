@@ -350,7 +350,7 @@ func (s *session) handleWaypointExtraLocked(args []string) (bool, error) {
 		return true, s.say(fmt.Sprintf("Saved %s to %s.", hack.Count(n, "waypoint"), full))
 	case "import":
 		if len(args) < 2 {
-			return true, s.say("Usage: .wp import <file>")
+			return true, s.say("Which file should be imported?")
 		}
 		dir := s.waypoints.Dir()
 		name := strings.Join(args[1:], " ")

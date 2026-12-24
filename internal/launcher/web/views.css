@@ -183,7 +183,6 @@ body.map-open .split { grid-template-columns: 1fr; }
 .tray-risk .ic { display: inline-block; margin-right: 6px; color: var(--copper); vertical-align: -1px; }
 .tray-foot { flex: none; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px var(--side); border-top: 1px solid var(--seam); }
 .tray-foot > .danger { margin-left: auto; }
-.tray-cmd { margin-left: auto; color: var(--muted); font-size: 14px; }
 .settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 6px 36px; margin-top: 4px; }
 /* Name, control, then one slot that shows the save result or the reset. Only an error takes a line. */
 .settings > .settings-h, .job-settings > .settings-h { grid-column: 1 / -1; margin: 12px 0 0; padding-bottom: 2px; border-bottom: 1px solid var(--seam); font-size: 14px; font-weight: 600; color: var(--deepslate); }
@@ -197,8 +196,6 @@ body.map-open .split { grid-template-columns: 1fr; }
 .setting .s-out { font-size: 13px; color: var(--muted); }
 .setting .s-out:not(:empty, [data-error="true"]) + .ib { visibility: hidden; }
 .setting .s-out[data-error="true"] { grid-area: 2 / 1 / 3 / -1; justify-self: start; color: var(--redstone); }
-.cmd-ref { min-height: 28px; padding: 4px 8px; border: 0; background: var(--calcite); font: 12.5px/1.4 var(--code); cursor: pointer; }
-.cmd-ref:hover { background: var(--seam); }
 .presets-row { display: grid; gap: 8px; margin: 26px 0 14px; }
 .presets-row .inline-form { max-width: 380px; }
 
@@ -234,10 +231,23 @@ body.map-open .split { grid-template-columns: 1fr; }
 .job-sec.job-go > .lbl { top: 11px; }
 /* One action per state: Start while idle, Stop while it runs. */
 .job-panel.running .when-idle, .job-panel:not(.running) .when-running { display: none; }
+.am-pick { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 18px; }
+@container (max-width: 640px) { .am-pick { grid-template-columns: minmax(0, 1fr); } }
+#am-layer { display: block; width: 100%; aspect-ratio: 1; background: var(--seam); image-rendering: pixelated; cursor: crosshair; }
+#am-layer:focus-visible { outline: 3px solid var(--lapis); outline-offset: 2px; }
+.am-levels { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+#am-hover { min-height: 1.4em; }
+.am-kinds { display: grid; gap: 8px; align-content: start; }
+.am-marks { max-height: 320px; overflow-y: auto; }
 .job-log { max-height: 200px; padding: 8px 12px; background: var(--stone); }
 .job-log:empty { display: none; }
-#macros-path { overflow-wrap: anywhere; }
-#macros-edit .btn-row { margin: 8px 0; }
+.macro-form { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--seam); }
+.macro-form > * { margin: 0; }
+.macro-row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.macro-row .end { margin-left: auto; display: flex; }
+.macro-steps { display: grid; gap: 6px; padding-left: 22px; }
+.macro-steps .macro-steps { margin: 6px 0; padding-left: 22px; border-left: 3px solid var(--seam); }
+.macro-add { list-style: none; }
 .job-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 6px 36px; }
 
 /* ---------- Map: one dimension at a time ---------- */
@@ -304,10 +314,6 @@ ol.chat .ic, .job-log b { display: none; } /* the list already says whose lines 
 .set-sec h4 { margin: 0; font-size: 15px; }
 .set-sec .rows > * { min-height: 36px; }
 #settings-msg:empty { display: none; }
-.cmd-rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 4px 28px; }
-.cmd-rows li { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 12px; align-items: baseline; }
-.cmd-rows .cmd-ref { text-align: left; }
-.cmd-rows code { overflow-wrap: anywhere; }
 .keys { display: grid; gap: 6px; }
 .keys > div { display: grid; grid-template-columns: 130px 1fr; gap: 14px; }
 

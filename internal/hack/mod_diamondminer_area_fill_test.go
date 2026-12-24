@@ -123,7 +123,7 @@ func TestAreaMineDownCommandShiftsDeeperAndStarts(t *testing.T) {
 	// Reject invalid depth.
 	ctx.said = nil
 	_ = m.areaCommand(ctx, w, []string{"down", "0"})
-	if !strings.Contains(strings.Join(ctx.saidCopy(), " "), "Usage:") {
+	if !strings.Contains(strings.Join(ctx.saidCopy(), " "), "1 to 64 blocks") {
 		t.Fatalf("expected usage error on down 0, got %v", ctx.saidCopy())
 	}
 }

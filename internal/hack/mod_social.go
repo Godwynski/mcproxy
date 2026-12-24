@@ -34,7 +34,7 @@ func newSocialWithClock(now func() time.Time) *Social {
 	if now == nil {
 		now = time.Now
 	}
-	b := NewBase("social", "Social", CatOther, "Tells you when players join, leave or come near enough to see. .players lists who is online, .seen <player> when someone was last on.")
+	b := NewBase("social", "Social", CatOther, "Tells you when players join, leave or come near enough to see.")
 	return &Social{
 		Base:        b,
 		alertJoins:  b.Bool("alert_joins", "Alert joins", true),
@@ -187,7 +187,7 @@ func (m *Social) HandleCommand(ctx Ctx, _ *World, cmd string, args []string) err
 
 	case ".seen":
 		if len(args) == 0 {
-			return ctx.Say("Usage: .seen <player>")
+			return ctx.Say("Last seen: which player?")
 		}
 		query := strings.Join(args, " ")
 		rec, ok := m.tracker.Seen(query, IsFriend)

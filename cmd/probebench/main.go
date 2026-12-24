@@ -7,9 +7,10 @@
 //	python scripts/bds_console.py &
 //	go run ./cmd/probebench                 # every case
 //	go run ./cmd/probebench -only mine      # cases whose name contains "mine"
+//	go run ./cmd/probebench -offline -proxy -only auto-mine   # the real proxy in between, no sign-in
 //
 // Environment knobs: TRACE=<packet type substring> (or "all") prints server packets;
-// SYNCTICK=1 numbers inputs by wall-clock ticks like the vanilla client; DIMTEST=1 adds the
+// ROUNDS=1 shortens auto-mine; SYNCTICK=1 numbers inputs by wall-clock ticks like the vanilla client; DIMTEST=1 adds the
 // Nether trip and death to chest-limits. Results of the 2026-12-18 runs, on default and on the
 // strictest anti-cheat settings: docs/rd/packet-experiments-2026-12-18.md.
 package main
@@ -30,7 +31,9 @@ import (
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+	"golang.org/x/oauth2"
 
 	"mcproxy/internal/auth"
 	"mcproxy/internal/proxy"
@@ -43,17 +46,27 @@ type actor struct {
 	pos  mgl32.Vec3
 	vel  mgl32.Vec3
 	seen time.Time
+	born mgl32.Vec3 // where it appeared
+	path []waypoint // every position the server sent for it
+}
+
+type waypoint struct {
+	at  time.Time
+	pos mgl32.Vec3
 }
 
 type bench struct {
-	conn    *minecraft.Conn
-	name    string
-	rid     uint64
-	uid     int64
-	logPath string
-	tick    uint64
-	eye     mgl32.Vec3 // the eye position we claim
-	burst   int        // breakTicks: inputs per real tick (0 = one)
+	conn           *minecraft.Conn
+	name           string
+	rid            uint64
+	uid            int64
+	logPath        string
+	tick           uint64
+	eye            mgl32.Vec3   // the eye position we claim
+	pitch          float32      // where we look: 0 = level, negative = up
+	sneak, walking bool         // throws: held down in every input
+	burst          int          // breakTicks: inputs per real tick (0 = one)
+	proxy          *proxy.Proxy // -proxy: the mcproxy in front of the server
 
 	mu          sync.Mutex
 	corrections int
@@ -63,6 +76,8 @@ type bench struct {
 	attrs       map[string]float32
 	hurt        map[uint64]int
 	actors      map[uint64]*actor
+	thrown      *actor     // the first thing thrown since it was cleared, also after it is gone
+	promised    mgl32.Vec3 // throws: where the Trajectory module drew the landing
 	opened      []packet.ContainerOpen
 	closed      []byte
 	responses   map[int32]protocol.ItemStackResponse
@@ -84,11 +99,28 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:19132", "BDS address (NetherNet)")
 	logPath := flag.String("console-log", "bds/console.log", "BDS console log")
 	only := flag.String("only", "", "run only cases whose name contains this")
+	offline := flag.Bool("offline", false, "join without signing in (needs online-mode=false in bds/server.properties)")
+	through := flag.Bool("proxy", false, "join through an mcproxy started here, with its own empty data folder (implies -offline)")
+	launcherAddr := flag.String("launcher", "", "with -proxy: also serve the World Launcher here, e.g. 127.0.0.1:8799")
+	hold := flag.Duration("hold", 0, "stay in the game this long after the last case")
 	flag.Parse()
 
-	src, err := auth.TokenSource("token.json", os.Stdout)
-	if err != nil {
-		log.Fatal(err)
+	var src oauth2.TokenSource
+	var px *proxy.Proxy
+	var err error
+	if *through {
+		dir, err := os.MkdirTemp("", "probebench")
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer os.RemoveAll(dir)
+		if px, err = startProxy(*addr, dir, *launcherAddr); err != nil {
+			log.Fatal("proxy: ", err)
+		}
+	} else if !*offline {
+		if src, err = auth.TokenSource("token.json", os.Stdout); err != nil {
+			log.Fatal(err)
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -96,7 +128,10 @@ func main() {
 	if err != nil {
 		log.Fatal("resolve: ", err)
 	}
-	conn, err := minecraft.Dialer{TokenSource: src}.DialContextNetwork(ctx, network, raddr)
+	if px != nil { // RakNet on loopback: NetherNet would also use the LAN address, which the Windows firewall blocks for a new exe
+		network, raddr = minecraft.RakNet{Logger: slog.New(slog.DiscardHandler)}, px.Addr().String()
+	}
+	conn, err := minecraft.Dialer{TokenSource: src, IdentityData: login.IdentityData{DisplayName: "Prober"}}.DialContextNetwork(ctx, network, raddr)
 	if err != nil {
 		log.Fatal("dial: ", err)
 	}
@@ -105,7 +140,7 @@ func main() {
 		log.Fatal("spawn: ", err)
 	}
 	gd := conn.GameData()
-	b := &bench{conn: conn, name: conn.IdentityData().DisplayName, rid: gd.EntityRuntimeID, uid: gd.EntityUniqueID,
+	b := &bench{proxy: px, conn: conn, name: conn.IdentityData().DisplayName, rid: gd.EntityRuntimeID, uid: gd.EntityUniqueID,
 		logPath: *logPath, tick: 1000, windows: map[byte][]protocol.ItemInstance{}, attrs: map[string]float32{},
 		hurt: map[uint64]int{}, actors: map[uint64]*actor{}, responses: map[int32]protocol.ItemStackResponse{},
 		itemNames: map[int32]string{}, nextReq: -1, blocks: map[protocol.BlockPos]uint32{}}
@@ -126,11 +161,28 @@ func main() {
 		fmt.Printf("\n== %s\n", c.name)
 		c.run(b)
 	}
+	for end := time.Now().Add(*hold); time.Now().Before(end); {
+		b.idle(20)
+	}
 	b.console("gamerule naturalregeneration true", "difficulty peaceful", "kill @e[type=!player]")
 }
 
 // trace prints server packets whose type contains it ("all" for every one; "-Name" excludes).
 var trace = os.Getenv("TRACE")
+
+// subChunkRequest asks for the blocks of a chunk the way the game does. Without it the server only ever
+// sends changes, and a proxy in between does not know where the air is.
+func subChunkRequest(p *packet.LevelChunk, limit int32) *packet.SubChunkRequest {
+	const lowest, count = -4, 24 // overworld
+	if limit < 0 || limit > count {
+		limit = count
+	}
+	rq := &packet.SubChunkRequest{Dimension: p.Dimension, Position: protocol.SubChunkPos{p.Position[0], lowest, p.Position[1]}}
+	for y := int8(0); int32(y) < limit; y++ {
+		rq.Offsets = append(rq.Offsets, protocol.SubChunkOffset{0, y, 0})
+	}
+	return rq
+}
 
 // read records every server packet the cases look at.
 func (b *bench) read() {
@@ -147,6 +199,16 @@ func (b *bench) read() {
 		}
 		b.mu.Lock()
 		switch p := pk.(type) {
+		case *packet.PrimitiveShapes:
+			for _, s := range p.Shapes {
+				if typ, ok := s.Type.Value(); ok && typ == protocol.PrimitiveShapeBox {
+					b.promised, _ = s.Location.Value()
+				}
+			}
+		case *packet.LevelChunk:
+			if limit, ask := p.SubChunkLimit.Value(); ask && p.SubChunkCount == 0 {
+				_ = b.conn.WritePacket(subChunkRequest(p, limit))
+			}
 		case *packet.CorrectPlayerMovePrediction:
 			if p.PredictionType == packet.PredictionTypePlayer {
 				b.corrections++
@@ -177,10 +239,24 @@ func (b *bench) read() {
 				b.hurt[p.EntityRuntimeID]++
 			}
 		case *packet.AddActor:
-			b.actors[p.EntityRuntimeID] = &actor{uid: p.EntityUniqueID, typ: p.EntityType, pos: p.Position, vel: p.Velocity, seen: time.Now()}
+			a := &actor{uid: p.EntityUniqueID, typ: p.EntityType, pos: p.Position, vel: p.Velocity, born: p.Position, seen: time.Now()}
+			b.actors[p.EntityRuntimeID] = a
+			if b.thrown == nil && isThrown(a.typ) {
+				b.thrown = a
+			}
 		case *packet.MoveActorAbsolute:
 			if a := b.actors[p.EntityRuntimeID]; a != nil {
 				a.pos = p.Position
+				a.path = append(a.path, waypoint{time.Now(), a.pos})
+			}
+		case *packet.MoveActorDelta:
+			if a := b.actors[p.EntityRuntimeID]; a != nil {
+				for i, v := range []protocol.Optional[float32]{p.PositionX, p.PositionY, p.PositionZ} {
+					if n, ok := v.Value(); ok {
+						a.pos[i] = n
+					}
+				}
+				a.path = append(a.path, waypoint{time.Now(), a.pos})
 			}
 		case *packet.RemoveActor:
 			for rid, a := range b.actors {
@@ -297,9 +373,11 @@ func (b *bench) input() *packet.PlayerAuthInput {
 	if wall := uint64(time.Since(b.joined) / (50 * time.Millisecond)); os.Getenv("SYNCTICK") != "" && wall > b.tick {
 		b.tick = wall // like the vanilla client: the input tick follows real time, also across pauses
 	}
-	return &packet.PlayerAuthInput{Yaw: -90, HeadYaw: -90, Position: b.eye, InputMode: packet.InputModeMouse,
+	in := &packet.PlayerAuthInput{Yaw: -90, HeadYaw: -90, Position: b.eye, InputMode: packet.InputModeMouse,
 		PlayMode: packet.PlayModeNormal, InteractionModel: packet.InteractionModelCrosshair, Tick: b.tick,
 		InputData: protocol.NewInputFlags(packet.InputFlagCount)}
+	b.pose(in)
+	return in
 }
 
 // send writes one tick and waits for the next one.

@@ -95,7 +95,7 @@ func (m *AutoBuilder) resolveStructurePath(name string) (string, error) {
 			return p, nil
 		}
 	}
-	return "", fmt.Errorf("no structure named %q. Say .build list, or import one in the launcher (Jobs > AutoBuild)", name)
+	return "", fmt.Errorf("no structure named %q. Import one in the launcher (Jobs > AutoBuild)", name)
 }
 
 func (m *AutoBuilder) loadStructureFile(name string, w *World, anchor bool) error {

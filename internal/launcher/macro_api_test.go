@@ -135,10 +135,10 @@ func TestMacroAPIWorkflowAndValidation(t *testing.T) {
 		t.Fatalf("foreign POST: %d, want 403", rec.Code)
 	}
 
-	// The legacy /macros.html URL serves the shell with the macros editor; jobs.js drives it.
+	// The legacy /macros.html URL serves the shell with the macro form; macros.js drives it.
 	for p, want := range map[string]string{
-		"/macros.html": `id="macros-editor"`,
-		"/jobs.js":     "/api/macros/file",
+		"/macros.html": `id="macro-form"`,
+		"/macros.js":   "/api/macros/file",
 	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, origin+p, nil))

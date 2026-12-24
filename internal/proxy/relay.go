@@ -438,13 +438,13 @@ func (p *Proxy) HackSet(id, setting, value string) error {
 	return ErrNotInGame
 }
 
-// RunCommand runs a local dot-command (".xray outline", ".panic", ...) in the live session,
-// exactly as if it was typed in game chat. Replies appear in the game chat.
+// RunCommand runs one action line (".xray outline", ".panic", ...) in the live session for a button, a key
+// or a macro. Replies appear in the game chat.
 // When offline with a configured hacks.json, ".panic" disables all saved hacks for the next join.
 func (p *Proxy) RunCommand(line string) error {
 	line = strings.TrimSpace(line)
 	if !strings.HasPrefix(line, ".") {
-		return errors.New("commands start with a dot, like .xray")
+		return errors.New("unknown action")
 	}
 	p.mu.RLock()
 	var active *session
@@ -509,6 +509,15 @@ func (p *Proxy) LiveState() (hack.LiveState, error) {
 		s.mu.Unlock()
 	}
 	return st, nil
+}
+
+// AutoMine describes the Auto Mine module of the active session.
+func (p *Proxy) AutoMine(layerUp int32) (hack.AutoMineView, error) {
+	m, err := p.activeHacks()
+	if err != nil {
+		return hack.AutoMineView{}, err
+	}
+	return m.AutoMine(layerUp)
 }
 
 func (p *Proxy) Addr() net.Addr { return p.addr }
@@ -792,7 +801,6 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 		beacons:        newBeaconTracker(),
 		beaconsEnabled: true,
 		hudStop:        make(chan struct{}),
-		expandAlias:    p.expandAlias,
 		sneakAction:    p.sneakAction,
 		onClientPacket: onClientPacket,
 		startedAt:      time.Now(),
@@ -941,6 +949,11 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 		if mod, ok := s.hacks.Module("diamondminer"); ok {
 			if dm, ok := mod.(*hack.DiamondMiner); ok {
 				dm.SetTarget(target.ID)
+			}
+		}
+		if mod, ok := s.hacks.Module("automine"); ok {
+			if am, ok := mod.(*hack.AutoMine); ok {
+				am.SetTarget(target.ID)
 			}
 		}
 		if mod, ok := s.hacks.Module("macro"); ok {

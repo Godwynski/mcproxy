@@ -4,5 +4,5 @@
 - [Config, Profiles & Auth (`config.Config`, `config.ProfileStore`, `auth.TokenSource`)](config.md) - Startup config.json, hot-reload watcher, per-target WorldProfile store, and Microsoft OAuth token cache (verified)
 - [MuMu Bridge (`launcher.MuMu`, `BridgeWatchdog`, `cmd/mumu-relay`)](mumu-bridge.md) - MuMu Android ADB bridge, TCP signaling reverse, UDP gameplay relay binary, watchdog, and input walker (verified)
 - [Proxy (`proxy.Proxy`)](proxy.md) - Top-level Bedrock listener, session registry, reconnect policy, and World Launcher runtime provider (verified)
-- [Session (`proxy.session`)](session.md) - Per-player bidirectional packet relay, dot-command router, X-ray filter, and hack.Manager host (current)
+- [Session (`proxy.session`)](session.md) - Per-player bidirectional packet relay, action router, X-ray filter, and hack.Manager host (current)
 - [Target & RealmDirectory (`proxy.Target`, `proxy.RealmDirectory`)](target.md) - Resolved runtime upstream (Realm, RakNet, or NetherNet server) and live Realm picker directory (verified)

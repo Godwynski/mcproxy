@@ -716,7 +716,7 @@ func TestEflyRefusesFlightsThatCannotWork(t *testing.T) {
 	for _, args := range [][]string{{"stop"}, {"land"}, {"here", "there"}, {"1", "2", "3"}} {
 		s.cmd(args...)
 	}
-	if s.m.pilot != nil || !s.said("bad coordinates") || !s.said("Usage:") || !s.said("not flying") {
+	if s.m.pilot != nil || !s.said("choose a place with X and Z") || !s.said("not flying") {
 		t.Fatalf("said %v", s.ctx.saidCopy())
 	}
 }

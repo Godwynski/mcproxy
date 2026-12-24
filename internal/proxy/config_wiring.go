@@ -11,7 +11,6 @@ import (
 
 type proxyConfigState struct {
 	path         string // config.json; "" keeps launcher edits in memory only
-	aliases      map[string]string
 	autoPresets  map[string]string
 	targets      []config.TargetConfig
 	activeTarget string
@@ -24,36 +23,19 @@ func (p *Proxy) SetConfigPath(path string) {
 	p.cfgState.path = path
 }
 
-// UpdateConfigSettings saves aliases and auto-presets edited in the launcher to the config file and
-// starts using them. nil leaves one as it is; nothing changes when either is invalid.
-func (p *Proxy) UpdateConfigSettings(aliases, autoPresets map[string]string) error {
+// UpdateConfigSettings saves auto-presets edited in the launcher to the config file and starts
+// using them. nil leaves them as they are; nothing changes when one is invalid.
+func (p *Proxy) UpdateConfigSettings(autoPresets map[string]string) error {
 	p.mu.RLock()
 	path := p.cfgState.path
 	p.mu.RUnlock()
-	if err := config.SaveSettings(path, aliases, autoPresets); err != nil {
+	if err := config.SaveSettings(path, autoPresets); err != nil {
 		return err
-	}
-	if aliases != nil {
-		p.SetAliases(aliases)
 	}
 	if autoPresets != nil {
 		p.SetAutoPresets(autoPresets)
 	}
 	return nil
-}
-
-// SetAliases replaces the proxy's command alias map (safe for hot-reload).
-func (p *Proxy) SetAliases(aliases map[string]string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.cfgState.aliases = maps.Clone(aliases)
-}
-
-// Aliases returns a copy of the proxy's active command alias map.
-func (p *Proxy) Aliases() map[string]string {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	return maps.Clone(p.cfgState.aliases)
 }
 
 // SetAutoPresets replaces the per-target auto-preset map (safe for hot-reload).
@@ -92,13 +74,6 @@ func (p *Proxy) CurrentWorld() (id, name string) {
 	defer p.mu.RUnlock()
 	t := p.target.snapshot()
 	return t.ID, t.Name
-}
-
-func (p *Proxy) expandAlias(line string) string {
-	p.mu.RLock()
-	aliases := p.cfgState.aliases
-	p.mu.RUnlock()
-	return config.ExpandAlias(line, aliases)
 }
 
 func (p *Proxy) autoPresetFor(t Target) string {

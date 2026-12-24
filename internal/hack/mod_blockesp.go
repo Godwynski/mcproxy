@@ -140,7 +140,7 @@ func (m *BlockESP) HandleCommand(ctx Ctx, _ *World, _ string, args []string) err
 			shown = append(shown, custom)
 		}
 		if len(shown) == 0 {
-			shown = []string{"nothing yet, use .blockesp add <block>"}
+			shown = []string{"nothing yet, add blocks in the launcher (Map)"}
 		}
 		return ctx.Say(fmt.Sprintf("BlockESP %s, within %.0f blocks: %s", onOff(m.Enabled()), m.rangeS.Value, strings.Join(shown, ", ")))
 	}
@@ -149,7 +149,7 @@ func (m *BlockESP) HandleCommand(ctx Ctx, _ *World, _ string, args []string) err
 	switch sub {
 	case "add":
 		if len(args) < 2 {
-			return ctx.Say("Usage: .blockesp add <block> [block2 ...]")
+			return ctx.Say("BlockESP: which block?")
 		}
 		cur := blockespParseCustomTokens(m.blocks.Value)
 		existing := make(map[string]bool, len(cur))
@@ -184,7 +184,7 @@ func (m *BlockESP) HandleCommand(ctx Ctx, _ *World, _ string, args []string) err
 
 	case "remove", "rm", "del":
 		if len(args) < 2 {
-			return ctx.Say("Usage: .blockesp remove <block>")
+			return ctx.Say("BlockESP: which block?")
 		}
 		rm := map[string]bool{}
 		for _, raw := range args[1:] {
@@ -247,7 +247,7 @@ func (m *BlockESP) HandleCommand(ctx Ctx, _ *World, _ string, args []string) err
 
 	case "style":
 		if len(args) < 2 {
-			return ctx.Say("Usage: .blockesp style <3d|cube|frame|box>")
+			return ctx.Say("BlockESP: the style is 3d, cube, frame or box.")
 		}
 		if err := m.style.Set(args[1]); err != nil {
 			return ctx.Say("BlockESP: " + err.Error())
@@ -257,9 +257,7 @@ func (m *BlockESP) HandleCommand(ctx Ctx, _ *World, _ string, args []string) err
 		return ctx.Say("BlockESP style = " + m.style.Value)
 
 	default:
-		return ctx.Say("BlockESP commands, each after .blockesp:\n" +
-			"on, off, list, add <block>, remove <block>, clear, style\n" +
-			"Show or hide: chests, furnaces, spawners, ores, lava")
+		return ctx.Say("BlockESP: unknown action.")
 	}
 }
 

@@ -120,7 +120,7 @@ func (h *handler) setHack(w http.ResponseWriter, r *http.Request) {
 func (h *handler) runCommand(w http.ResponseWriter, r *http.Request) {
 	var input struct{ Line string }
 	if !decode(w, r, &input) || strings.TrimSpace(input.Line) == "" {
-		fail(w, http.StatusBadRequest, "Type a command.")
+		fail(w, http.StatusBadRequest, "No action given.")
 		return
 	}
 	c, ok := h.hacks(w)
@@ -231,6 +231,7 @@ func New(addr string, gamePort int, directory realmDirectory, device device, run
 	mux.HandleFunc("POST /api/command", h.runCommand)
 	mux.HandleFunc("GET /api/feed", h.feed)
 	mux.HandleFunc("GET /api/live", h.live)
+	mux.HandleFunc("GET /api/automine", h.autoMine)
 	mux.HandleFunc("GET /api/presets", h.listPresets)
 	mux.HandleFunc("POST /api/presets", h.managePreset)
 	mux.HandleFunc("GET /api/targets", h.listTargets)
@@ -345,19 +346,11 @@ func (h *handler) status(w http.ResponseWriter, r *http.Request) {
 		ActiveTargetID string       `json:"active_target_id"`
 		ActiveSessions int          `json:"active_sessions"`
 		Bridge         BridgeHealth `json:"bridge"`
-		MenuCommand    string       `json:"menu_command"`
-		PanicCommand   string       `json:"panic_command"`
-		AddonMenuCmd   string       `json:"addon_menu_command"`
-		AddonResetCmd  string       `json:"addon_reset_command"`
 	}{
 		Address:        net.JoinHostPort("127.0.0.1", strconv.Itoa(h.port)),
 		ActiveTargetID: targetID,
 		ActiveSessions: sessions,
 		Bridge:         h.bridgeHealthSoon(r.Context()),
-		MenuCommand:    ".mods",
-		PanicCommand:   ".panic",
-		AddonMenuCmd:   "/example:menu",
-		AddonResetCmd:  "/example:reset",
 	})
 }
 
@@ -395,17 +388,15 @@ func (h *handler) listModules(w http.ResponseWriter, r *http.Request) {
 	}
 	inGame := h.runtime != nil && h.runtime.ActiveSessions() > 0
 	writeJSON(w, http.StatusOK, struct {
-		TargetID    string                       `json:"target_id"`
-		MenuCommand string                       `json:"menu_command"`
-		InGame      bool                         `json:"in_game"`
-		Items       []proxy.ModuleInfo           `json:"items"`
-		Defaults    map[string]map[string]string `json:"defaults"`
+		TargetID string                       `json:"target_id"`
+		InGame   bool                         `json:"in_game"`
+		Items    []proxy.ModuleInfo           `json:"items"`
+		Defaults map[string]map[string]string `json:"defaults"`
 	}{
-		TargetID:    targetID,
-		MenuCommand: ".mods",
-		InGame:      inGame,
-		Items:       filtered,
-		Defaults:    moduleDefaults(),
+		TargetID: targetID,
+		InGame:   inGame,
+		Items:    filtered,
+		Defaults: moduleDefaults(),
 	})
 }
 

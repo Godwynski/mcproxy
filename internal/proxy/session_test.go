@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -89,10 +90,31 @@ func chat(t *testing.T, c *minecraft.Conn, msg string) {
 	}
 }
 
+// proxies holds the proxy each test started, for act.
+var proxies sync.Map
+
+// act presses a button: it runs one action line in the client's session, as the launcher and keys do.
+func act(t *testing.T, c *minecraft.Conn, line string) {
+	t.Helper()
+	p, ok := proxies.Load(t.Name())
+	if !ok {
+		t.Fatal("this test started no proxy")
+	}
+	if err := c.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(timeout); p.(*Proxy).ActiveSessions() == 0 && time.Now().Before(end); { // spawning finishes a moment after the client's own
+		time.Sleep(time.Millisecond)
+	}
+	if err := p.(*Proxy).RunCommand(line); err != nil {
+		t.Fatalf("%s: %v", line, err)
+	}
+}
+
 // settle waits until the commands sent before it have finished, saving included.
 func settle(t *testing.T, c *minecraft.Conn) {
 	t.Helper()
-	chat(t, c, ".ping")
+	act(t, c, ".ping")
 	for !strings.Contains(next[*packet.Text](t, c).Message, "Ping to") {
 	}
 }
@@ -123,7 +145,7 @@ func TestXrayToggle(t *testing.T) {
 		t.Fatal("x-ray off must pass chunks through unchanged")
 	}
 
-	chat(t, client, ".xray")
+	act(t, client, ".xray")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "X-ray §aON") {
 		t.Fatalf("got %q", msg)
 	}
@@ -143,7 +165,7 @@ func TestXrayToggle(t *testing.T) {
 	}
 
 	// Switching preset is instant and prints its confirmation directly.
-	chat(t, client, ".xray nether")
+	act(t, client, ".xray nether")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Nether") {
 		t.Fatalf("preset confirmation = %q", msg)
 	}
@@ -157,7 +179,7 @@ func TestXrayToggle(t *testing.T) {
 		t.Fatalf("server's first chat = %q; .xray must not reach the server", msg)
 	}
 
-	chat(t, client, ".xray")
+	act(t, client, ".xray")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "X-ray §cOFF") {
 		t.Fatalf("got %q", msg)
 	}
@@ -171,7 +193,7 @@ func TestXrayStyleCommandTurnsXrayOn(t *testing.T) {
 	client, srv := join(t, minecraft.GameData{UseBlockNetworkIDHashes: true})
 
 	// Outline while off: switches X-ray on without a reconnect, with one reply.
-	chat(t, client, ".xray outline")
+	act(t, client, ".xray outline")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "X-ray §aON") {
 		t.Fatalf("outline style did not switch X-ray on: %q", msg)
 	}
@@ -183,48 +205,51 @@ func TestXrayStyleCommandTurnsXrayOn(t *testing.T) {
 	}
 
 	// Choosing a style while already on must not toggle X-ray off.
-	chat(t, client, ".xray outline")
+	act(t, client, ".xray outline")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "X-ray §aON") {
 		t.Fatalf("outline confirmation = %q", msg)
 	}
-	chat(t, client, ".xray on")
+	act(t, client, ".xray on")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "already") {
 		t.Fatalf("X-ray should still be on after re-selecting a style, got %q", msg)
 	}
 
 	// Glass was removed: replies, no Transfer, X-ray stays off.
-	chat(t, client, ".xray off")
+	act(t, client, ".xray off")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "X-ray §cOFF") {
 		t.Fatalf("got %q", msg)
 	}
-	chat(t, client, ".xray glass")
+	act(t, client, ".xray glass")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Glass X-ray was removed") {
 		t.Fatalf("glass reply = %q", msg)
 	}
-	chat(t, client, ".xray on")
+	act(t, client, ".xray on")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "X-ray §aON") {
 		t.Fatalf("x-ray was toggled or a Transfer/other packet intervened: %q", msg)
 	}
 }
 
-func TestXrayUnsupportedAndUnknownCommand(t *testing.T) {
+func TestXrayUnsupportedAndUnknownAction(t *testing.T) {
 	client, srv := join(t, minecraft.GameData{}) // server uses sequential block IDs
 
-	chat(t, client, ".xray")
+	act(t, client, ".xray")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "block network ID hashes") {
 		t.Fatalf("got %q", msg)
 	}
-	chat(t, client, ".nope")
-	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Unknown command .nope") {
+	act(t, client, ".nope")
+	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "That action does not exist") {
 		t.Fatalf("got %q", msg)
 	}
 	srv.WritePacket(column(1, stone))
 	if got := blockOf(t, next[*packet.LevelChunk](t, client)); got != stone {
 		t.Fatal("chunks must be untouched when x-ray is unavailable")
 	}
-	chat(t, client, "hello")
-	if msg := next[*packet.Text](t, srv).Message; msg != "hello" {
-		t.Fatalf("server's first chat = %q; dot-commands must stay local", msg)
+	// Actions stay local; anything typed in chat is chat, also when it starts with a dot.
+	for _, said := range []string{"hello", ".panic", "...", " .xray on"} {
+		chat(t, client, said)
+		if msg := next[*packet.Text](t, srv).Message; msg != said {
+			t.Fatalf("the server got %q, want %q", msg, said)
+		}
 	}
 }
 
@@ -362,7 +387,7 @@ func TestXraySubChunkRequestKeepsTerrainAndOutlines(t *testing.T) {
 	}
 
 	// Turn X-ray ON: instant, enables auto Night Vision and emits 3D wireframe outlines + through-wall labels.
-	chat(t, client, ".xray on")
+	act(t, client, ".xray on")
 	shapes := next[*packet.PrimitiveShapes](t, client)
 	var boxCount, throughWallTextCount, frameCount int
 	for _, sh := range shapes.Shapes {
@@ -418,7 +443,7 @@ func TestXraySubChunkRequestKeepsTerrainAndOutlines(t *testing.T) {
 	}
 
 	// Turn X-ray OFF: clears remaining 3D outlines cleanly (chest box + chest label + 1 top +Y face) and sends X-ray OFF message.
-	chat(t, client, ".xray off")
+	act(t, client, ".xray off")
 	offShapes := next[*packet.PrimitiveShapes](t, client)
 	if len(offShapes.Shapes) != 3 {
 		t.Fatalf("expected 3 remaining shapes (chest box + chest label + 1 top +Y face) cleared on .xray off, got %d", len(offShapes.Shapes))
@@ -491,11 +516,11 @@ func TestXrayCarriesAcrossReconnect(t *testing.T) {
 	// First session: X-ray on + Nether preset are instant (no Transfer). When the upstream link drops,
 	// the proxy sends the player back through itself and carries the state.
 	c1, srv1 := joinAs(idA)
-	chat(t, c1, ".xray")
+	act(t, c1, ".xray")
 	if msg := next[*packet.Text](t, c1).Message; !strings.Contains(msg, "X-ray §aON") {
 		t.Fatalf("unexpected X-ray ON chat: %q", msg)
 	}
-	chat(t, c1, ".xray nether")
+	act(t, c1, ".xray nether")
 	if msg := next[*packet.Text](t, c1).Message; !strings.Contains(msg, "Nether") {
 		t.Fatalf("preset confirmation = %q", msg)
 	}
@@ -511,11 +536,11 @@ func TestXrayCarriesAcrossReconnect(t *testing.T) {
 
 	// Reconnect with same identity: X-ray is still ON with the Nether preset, without re-typing it.
 	c2, srv2 := joinAs(idA)
-	chat(t, c2, ".xray nether")
+	act(t, c2, ".xray nether")
 	if msg := next[*packet.Text](t, c2).Message; !strings.Contains(msg, "Nether") {
 		t.Fatalf("preset confirmation after reconnect = %q", msg)
 	}
-	chat(t, c2, ".xray")
+	act(t, c2, ".xray")
 	if msg := next[*packet.Text](t, c2).Message; !strings.Contains(msg, "X-ray §cOFF") {
 		t.Fatalf("X-ray state did not carry across reconnect (toggle should turn it OFF): %q", msg)
 	}
@@ -524,7 +549,7 @@ func TestXrayCarriesAcrossReconnect(t *testing.T) {
 
 	// A different XUID must not inherit the state.
 	c4, srv4 := joinAs(idB)
-	chat(t, c4, ".xray")
+	act(t, c4, ".xray")
 	if msg := next[*packet.Text](t, c4).Message; !strings.Contains(msg, "X-ray §aON") {
 		t.Fatalf("different XUID inherited X-ray state: %q", msg)
 	}
@@ -582,7 +607,7 @@ func TestXrayStorageFramesContainersOnly(t *testing.T) {
 	})
 	next[*packet.SubChunk](t, client)
 
-	chat(t, client, ".xray storage")
+	act(t, client, ".xray storage")
 	shapes := next[*packet.PrimitiveShapes](t, client)
 	var frames []mgl32.Vec3
 	for _, sh := range shapes.Shapes {
@@ -687,24 +712,24 @@ func TestXraySearchFramesOnlyRequestedBlock(t *testing.T) {
 	}
 
 	// .xray search diamond_ore frames only the diamond ore (no spawner, no barrel).
-	chat(t, client, ".xray search diamond_ore")
+	act(t, client, ".xray search diamond_ore")
 	assertFacesOnBlock("search diamond_ore", extractFrames(next[*packet.PrimitiveShapes](t, client)), mgl32.Vec3{18.5, 66.5, 18.5}, 3)
 
 	// .xray search spawner switches to framing only the spawner directly below player (1 top +Y face).
-	chat(t, client, ".xray search spawner")
+	act(t, client, ".xray search spawner")
 	assertFacesOnBlock("search spawner", extractFrames(next[*packet.PrimitiveShapes](t, client)), mgl32.Vec3{20.5, 66.5, 20.5}, 1)
 
 	// .xray search (no arg) returns to normal outlines (diamond 3 + spawner 1 + barrel 3 -> 7 faces).
-	chat(t, client, ".xray search")
+	act(t, client, ".xray search")
 	frames := extractFrames(next[*packet.PrimitiveShapes](t, client))
 	if len(frames) != 7 {
 		t.Fatalf(".xray search reset added %d faces (%v), want 7 (3 diamond + 1 spawner + 3 barrel)", len(frames), frames)
 	}
 
 	// .xray search diamond_ore followed by .xray outline also returns to normal.
-	chat(t, client, ".xray search diamond_ore")
+	act(t, client, ".xray search diamond_ore")
 	_ = next[*packet.PrimitiveShapes](t, client)
-	chat(t, client, ".xray outline")
+	act(t, client, ".xray outline")
 	frames = extractFrames(next[*packet.PrimitiveShapes](t, client))
 	if len(frames) != 7 {
 		t.Fatalf(".xray outline reset added %d faces (%v), want 7", len(frames), frames)
@@ -726,7 +751,7 @@ func TestFallingBlocksUpdateTheWorldCopy(t *testing.T) {
 	}
 	srv.WritePacket(sub())
 	next[*packet.SubChunk](t, client)
-	chat(t, client, ".xray on")
+	act(t, client, ".xray on")
 	next[*packet.Text](t, client)
 
 	at := protocol.BlockPos{18, 66, 18}
@@ -759,7 +784,7 @@ func TestFallingBlocksUpdateTheWorldCopy(t *testing.T) {
 	framed()
 	srv.WritePacket(&packet.UpdateBlockSynced{Position: at, NewBlockRuntimeID: stone, Layer: 1}) // the water layer is not the block
 	next[*packet.UpdateBlockSynced](t, client)
-	chat(t, client, ".xray off")
+	act(t, client, ".xray off")
 	if _, removed := framed(); removed == 0 {
 		t.Fatal("a change in the water layer replaced the block")
 	}

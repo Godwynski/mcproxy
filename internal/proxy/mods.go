@@ -152,7 +152,7 @@ func (s *session) openPresetsMenuLocked(retries int) error {
 	names, _ := s.hacks.ListPresets()
 	content := "Tap a preset to load it. It sets the modules and the X-ray, daylight and HUD tools."
 	if len(names) == 0 {
-		content = "No presets yet. Type .preset save <name> in chat, or use Modules > Presets in the launcher."
+		content = "No presets yet. Save one in the launcher, under Modules > Presets."
 	}
 	for _, n := range names {
 		presetName := n
@@ -328,9 +328,9 @@ func (s *session) openWaypointListLocked(wps []nav.Waypoint, elsewhere, retries 
 		buttons = append(buttons, formButton{Text: label})
 		actions = append(actions, fn)
 	}
-	content := fmt.Sprintf("Saved waypoints for this world (%d/%d). Use .wp add <name> to save a named location.", len(s.waypoints.List(s.target.ID)), nav.MaxWaypointsPerTarget)
+	content := fmt.Sprintf("Saved waypoints for this world (%d/%d). Save more in the launcher, under Map.", len(s.waypoints.List(s.target.ID)), nav.MaxWaypointsPerTarget)
 	if elsewhere > 0 && len(wps) == 0 {
-		content = "No waypoints in this dimension yet. Use .wp add <name> to save a named location."
+		content = "No waypoints in this dimension yet. Save more in the launcher, under Map."
 	}
 	if s.selectedWP != nil {
 		add("Stop tracking "+s.selectedWP.Name, func() error {
@@ -389,7 +389,7 @@ func (s *session) handleDaylightCommandLocked(args []string) error {
 	}
 	next, ok := parseOnOffArg(args, s.visuals.Daylight())
 	if !ok {
-		return s.say("Usage: .daylight [on|off]")
+		return s.say("Local Daylight: on or off.")
 	}
 	if err := s.setDaylightLocked(next); err != nil {
 		return err
@@ -406,7 +406,7 @@ func (s *session) handleWeatherCommandLocked(args []string) error {
 	}
 	next, ok := parseOnOffArg(args, s.visuals.ClearWeather())
 	if !ok {
-		return s.say("Usage: .weather [on|off]")
+		return s.say("Clear Weather: on or off.")
 	}
 	if err := s.setClearWeatherLocked(next); err != nil {
 		return err
@@ -422,7 +422,7 @@ func (s *session) handleNightVisionCommandLocked(args []string) error {
 		if mod, ok := s.hacks.Module("fullbright"); ok {
 			next, valid := parseOnOffArg(args, mod.Enabled())
 			if !valid {
-				return s.say("Usage: .nightvision [on|off] (alias for Fullbright)")
+				return s.say("Fullbright: on or off.")
 			}
 			if next == mod.Enabled() {
 				return s.say("Fullbright is already " + onOffChat(next) + ".")
@@ -439,7 +439,7 @@ func (s *session) handleNightVisionCommandLocked(args []string) error {
 	}
 	next, ok := parseOnOffArg(args, s.visuals.NightVision())
 	if !ok {
-		return s.say("Usage: .nightvision [on|off]")
+		return s.say("Fullbright: on or off.")
 	}
 	for _, pk := range s.visuals.SetNightVision(next, s.entityID) {
 		if err := s.client.WritePacket(pk); err != nil {
@@ -465,7 +465,7 @@ func (s *session) handleCoordsCommandLocked(args []string) error {
 	}
 	next, ok := parseOnOffArg(args, cur)
 	if !ok {
-		return s.say("Usage: .coords [on|off|default]")
+		return s.say("Coordinates: on, off or the world default.")
 	}
 	if err := s.setCoordinatesLocked(&next); err != nil {
 		return err

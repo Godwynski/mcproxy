@@ -1,4 +1,4 @@
-// Shared shell: requests, storage, toasts, tabs, top bar (status, command box, Panic), palette, shortcuts.
+// Shared shell: requests, storage, toasts, tabs, bottom bar (status, Find anything, Panic), palette, shortcuts.
 // Globals other scripts use: byId, el, request, store, toast, runCommand, showView, currentView,
 // isViewVisible, hacksCache, onHealth, onModules, onLive, onFeed, onChat, goTo, pickOnMap.
 
@@ -422,101 +422,40 @@ document.addEventListener("click", (e) => {
   if (b) pickOnMap(b.dataset.pickMap);
 });
 
-// ---------- commands ----------
-let cmdHistory = store.get("ui.cmdHistory", []);
-if (!Array.isArray(cmdHistory)) cmdHistory = [];
-let histIdx = cmdHistory.length;
-
-function pushHistory(line) {
-  if (cmdHistory[cmdHistory.length - 1] !== line) cmdHistory.push(line);
-  if (cmdHistory.length > 60) cmdHistory = cmdHistory.slice(-60);
-  histIdx = cmdHistory.length;
-  store.set("ui.cmdHistory", cmdHistory);
-}
-
+// ---------- actions ----------
+// Sends one action to the proxy. The lines come from the page's own buttons, never from typing.
 async function runCommand(line, opts = {}) {
   line = String(line || "").trim();
   if (!line) return false;
-  window.dispatchEvent(new CustomEvent("launcher:sent", { detail: line }));
   try {
     const r = await request("/api/command", { line });
-    if (opts.history !== false) pushHistory(line);
     const said = replyLine(r.replies) || opts.toast; // what really happened beats what was asked for
     if (said && !opts.quiet) toast(said, { error: feedLevel(said) === "err" });
     setTimeout(() => pollModules(true), 250);
     return r;
   } catch (e) {
-    toast(line + ": " + e.message, { error: true });
+    toast(e.message, { error: true });
     return false;
   }
 }
 window.runCommand = runCommand;
 
-// Saves one module setting. Unlike a command it also works before joining a game.
+// Saves one module setting. Unlike an action it also works before joining a game.
 async function setOption(id, setting, value) {
   try { await request("/api/hack/set", { id, setting, value: String(value) }); }
   catch (e) { toast(e.message, { error: true }); }
   pollModules(true); // shows the stored value, or puts the old one back
 }
 window.setOption = setOption;
-window.runProxyCommand = runCommand;
 
-// Any button with data-cmd runs that command (Home pads, job panels, X-ray).
+// Any button with data-cmd sends that action (Home pads, job panels, X-ray).
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button[data-cmd]");
   if (b && !b.disabled) { runCommand(b.dataset.cmd); return; }
-  const c = e.target.closest(".cmd-ref");
-  if (c) { const input = byId("cmd-input"); input.value = c.textContent.trim(); input.focus(); return; }
   const copy = e.target.closest("[data-copy]");
   if (copy) {
     navigator.clipboard?.writeText(copy.dataset.copy).then(() => toast("Copied"), () => toast("Copy failed", { error: true }));
   }
-});
-
-const cmdInput = byId("cmd-input");
-const cmdSuggest = byId("cmd-suggest");
-let sugg = [];
-let suggIdx = -1;
-function closeSuggest() { cmdSuggest.hidden = true; sugg = []; suggIdx = -1; cmdInput.setAttribute("aria-expanded", "false"); }
-function renderSuggest() {
-  const v = cmdInput.value;
-  sugg = v.trim() ? suggest(v, hacksCache) : [];
-  if (!sugg.length) { closeSuggest(); return; }
-  if (suggIdx >= sugg.length) suggIdx = -1;
-  cmdSuggest.replaceChildren(...sugg.map((s, i) => {
-    const li = el("li");
-    li.setAttribute("role", "option");
-    li.setAttribute("aria-selected", String(i === suggIdx));
-    li.append(el("span", "s-label", s.label), el("span", "s-hint", s.hint || ""));
-    li.addEventListener("mousedown", (e) => { e.preventDefault(); cmdInput.value = s.insert; closeSuggest(); cmdInput.focus(); renderSuggest(); });
-    return li;
-  }));
-  cmdSuggest.hidden = false;
-  cmdInput.setAttribute("aria-expanded", "true");
-}
-cmdInput.addEventListener("input", () => { suggIdx = -1; renderSuggest(); });
-// The suggestions and the connection details open in the same corner: only one at a time.
-cmdInput.addEventListener("focus", () => { byId("conn-pop").hidden = true; });
-cmdInput.addEventListener("blur", () => setTimeout(closeSuggest, 120));
-cmdInput.addEventListener("keydown", (e) => {
-  if (!cmdSuggest.hidden && sugg.length) {
-    if (e.key === "ArrowDown") { e.preventDefault(); suggIdx = (suggIdx + 1) % sugg.length; renderSuggest(); return; }
-    if (e.key === "ArrowUp" && suggIdx >= 0) { e.preventDefault(); suggIdx--; renderSuggest(); return; }
-    if (e.key === "Tab") { e.preventDefault(); cmdInput.value = sugg[Math.max(0, suggIdx)].insert; suggIdx = -1; renderSuggest(); return; }
-    if (e.key === "Enter" && suggIdx >= 0) { e.preventDefault(); cmdInput.value = sugg[suggIdx].insert; suggIdx = -1; renderSuggest(); return; }
-  }
-  if (e.key === "Escape") { closeSuggest(); cmdInput.blur(); return; }
-  if (e.key === "ArrowUp" && cmdHistory.length) { e.preventDefault(); histIdx = Math.max(0, histIdx - 1); cmdInput.value = cmdHistory[histIdx] || ""; }
-  if (e.key === "ArrowDown" && cmdHistory.length) { e.preventDefault(); histIdx = Math.min(cmdHistory.length, histIdx + 1); cmdInput.value = cmdHistory[histIdx] || ""; }
-});
-byId("cmd-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const line = cmdInput.value.trim();
-  if (!line) return;
-  closeSuggest();
-  cmdInput.value = "";
-  const ok = await runCommand(line);
-  if (!ok) cmdInput.value = line;
 });
 
 // ---------- Panic: one click, then Undo ----------
@@ -549,7 +488,7 @@ async function undoPanic(mods) {
 const quickCut = byId("quick-cut");
 onHealth((h) => {
   quickCut.disabled = !inGameFromHealth(h);
-  quickCut.title = quickCut.disabled ? "Join a game first." : "Drop the connection to the server now (.cut now)";
+  quickCut.title = quickCut.disabled ? "Join a game first." : "Drop the connection to the server now";
 });
 
 // ---------- palette ----------
@@ -567,20 +506,17 @@ function paletteSource() {
     if (moduleKind(m) !== "switch") continue;
     const on = m.hack_id ? m.state === "On" : worldToggle(m).on;
     items.push({
-      kind: "module", icon: moduleLook(m).icon, on, label: m.name, keywords: [m.hack_id || m.id, m.command, m.description].join(" "),
+      kind: "module", icon: moduleLook(m).icon, on, label: m.name, keywords: [m.hack_id || m.id, m.description].join(" "),
       hint: on ? "Enter: turn off" : "Enter: turn on",
       run: () => window.toggleModule?.(m.hack_id || m.id, !on),
     });
   }
-  for (const line of [...cmdHistory].reverse().slice(0, 8)) items.push({ kind: "recent command", icon: "clock", label: line, run: () => runCommand(line) });
-  for (const c of COMMANDS) items.push({ kind: "command", icon: "script", label: c.cmd + (c.args ? " " + c.args : ""), hint: c.hint, run: () => { cmdInput.value = c.cmd + (c.args ? " " : ""); cmdInput.focus(); } });
+  for (const a of ACTIONS) items.push({ kind: "action", icon: "script", label: a.label, keywords: a.group, hint: "Enter: do it", run: () => runCommand(a.line) });
   return items;
 }
 function renderPalette() {
   const q = palInput.value;
-  const direct = paletteCommand(q);
   palItems = paletteMatches(q, paletteSource(), 30);
-  if (direct) palItems.unshift({ kind: "command", icon: "script", label: direct, hint: "Enter: run", run: () => runCommand(direct) });
   if (palIdx >= palItems.length) palIdx = 0;
   palList.replaceChildren(...palItems.map((it, i) => {
     const li = el("li", it.on ? "on" : "");
@@ -601,6 +537,7 @@ function openPalette() {
   renderPalette();
   palInput.focus();
 }
+byId("open-palette").addEventListener("click", openPalette);
 function closePalette() { palette.hidden = true; palReturn?.focus?.(); }
 palInput.addEventListener("input", () => { palIdx = 0; renderPalette(); });
 palInput.addEventListener("keydown", (e) => {
@@ -625,7 +562,6 @@ document.addEventListener("keydown", (e) => {
   const typing = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
   if (typing || e.ctrlKey || e.altKey || e.metaKey) return;
   if (e.key === "/") { e.preventDefault(); showView("modules"); byId("mod-search").focus(); }
-  else if (e.key === ".") { e.preventDefault(); cmdInput.focus(); cmdInput.value = "."; renderSuggest(); }
 });
 document.addEventListener("mousedown", (e) => {
   const pop = byId("conn-pop");

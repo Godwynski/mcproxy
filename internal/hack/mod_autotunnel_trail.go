@@ -111,7 +111,7 @@ func (m *AutoTunnel) saveTrail() {
 // startHome walks back to the start of the saved tunnel (see stepHome for what it may dig).
 func (m *AutoTunnel) startHome(ctx Ctx, w *World) error {
 	if m.Enabled() && m.state != tunnelStateHalted {
-		return ctx.Say("Tunnel: stop the current run first (.autotunnel stop).")
+		return ctx.Say("Tunnel: stop the current run first.")
 	}
 	if c := m.movementConflict(w); c != "" {
 		return ctx.Say("Tunnel: stop " + c + " first.")

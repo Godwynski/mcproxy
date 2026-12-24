@@ -9,9 +9,9 @@ import (
 )
 
 func TestSaveSettingsKeepsTheRestOfTheConfig(t *testing.T) {
-	path := write(t, `{"realm":"My Realm","listen_addr":"127.0.0.1:19135","hot_reload":true,"_note":"mine","aliases":{"old":".hud"}}`)
+	path := write(t, `{"realm":"My Realm","listen_addr":"127.0.0.1:19135","hot_reload":true,"_note":"mine","aliases":{"old":".hud"},"auto_presets":{"realm:9":"old"}}`)
 
-	if err := SaveSettings(path, map[string]string{"x": ".xray on"}, map[string]string{"realm:12": "mining"}); err != nil {
+	if err := SaveSettings(path, map[string]string{"realm:12": "mining"}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := Load(path)
@@ -21,8 +21,8 @@ func TestSaveSettingsKeepsTheRestOfTheConfig(t *testing.T) {
 	if c.Realm != "My Realm" || c.ListenAddr != "127.0.0.1:19135" || !c.HotReload {
 		t.Fatalf("other settings changed: %+v", c)
 	}
-	if !maps.Equal(c.Aliases, map[string]string{"x": ".xray on"}) || !maps.Equal(c.AutoPresets, map[string]string{"realm:12": "mining"}) {
-		t.Fatalf("aliases=%v auto_presets=%v", c.Aliases, c.AutoPresets)
+	if !maps.Equal(c.AutoPresets, map[string]string{"realm:12": "mining"}) {
+		t.Fatalf("auto_presets=%v", c.AutoPresets)
 	}
 	var doc map[string]any
 	data, _ := os.ReadFile(path)
@@ -31,10 +31,16 @@ func TestSaveSettingsKeepsTheRestOfTheConfig(t *testing.T) {
 	}
 
 	// nil leaves a setting alone; empty removes it.
-	if err := SaveSettings(path, nil, map[string]string{}); err != nil {
+	if err := SaveSettings(path, nil); err != nil {
 		t.Fatal(err)
 	}
-	if c, err = Load(path); err != nil || len(c.AutoPresets) != 0 || c.Aliases["x"] != ".xray on" {
+	if c, err = Load(path); err != nil || len(c.AutoPresets) != 1 {
+		t.Fatalf("after saving nothing: %+v err=%v", c, err)
+	}
+	if err := SaveSettings(path, map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = Load(path); err != nil || len(c.AutoPresets) != 0 || c.Realm != "My Realm" {
 		t.Fatalf("after clearing presets: %+v err=%v", c, err)
 	}
 }
@@ -42,25 +48,22 @@ func TestSaveSettingsKeepsTheRestOfTheConfig(t *testing.T) {
 func TestSaveSettingsRefusesBadValuesAndFiles(t *testing.T) {
 	const body = `{"realm":"R"}`
 	path := write(t, body)
-	for name, tc := range map[string][2]map[string]string{
-		"alias without dot":  {{"x": "xray"}, nil},
-		"alias with space":   {{"my x": ".xray"}, nil},
-		"alias twice":        {{"x": ".xray", ".X": ".hud"}, nil},
-		"bad target id":      {nil, {"realm 12": "mining"}},
-		"bad preset name":    {nil, {"realm:12": "../mining"}},
-		"good and bad mixed": {{"x": ".xray"}, {"": "mining"}},
+	for name, tc := range map[string]map[string]string{
+		"bad target id":      {"realm 12": "mining"},
+		"bad preset name":    {"realm:12": "../mining"},
+		"good and bad mixed": {"realm:1": "mining", "": "mining"},
 	} {
-		if err := SaveSettings(path, tc[0], tc[1]); err == nil {
+		if err := SaveSettings(path, tc); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
 	if data, _ := os.ReadFile(path); string(data) != body {
 		t.Fatalf("a refused save changed the file: %s", data)
 	}
-	if err := SaveSettings(filepath.Join(t.TempDir(), "none.json"), map[string]string{"x": ".xray"}, nil); err == nil {
+	if err := SaveSettings(filepath.Join(t.TempDir(), "none.json"), map[string]string{"realm:1": "mining"}); err == nil {
 		t.Error("missing file accepted")
 	}
-	if err := SaveSettings(write(t, `{broken`), map[string]string{"x": ".xray"}, nil); err == nil {
+	if err := SaveSettings(write(t, `{broken`), map[string]string{"realm:1": "mining"}); err == nil {
 		t.Error("broken file overwritten")
 	}
 }

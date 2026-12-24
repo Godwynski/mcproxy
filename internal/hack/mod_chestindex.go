@@ -75,7 +75,7 @@ func NewChestIndex() *ChestIndex {
 
 func newChestIndexWithDelay(flushDelay time.Duration) *ChestIndex {
 	m := &ChestIndex{
-		Base:    NewBase("chestindex", "ChestIndex", CatOther, "Indexes opened container contents; search with .find <item>."),
+		Base:    NewBase("chestindex", "ChestIndex", CatOther, "Indexes opened container contents; search them in Map > Find an item."),
 		entries: map[string]*indexedContainer{},
 	}
 	m.flusher = fsutil.NewDebouncer(flushDelay, m.flushToDisk)
@@ -499,7 +499,7 @@ func editDistanceAtMostOne(a, b string) bool {
 
 func (m *ChestIndex) HandleCommand(ctx Ctx, w *World, _ string, args []string) error {
 	if len(args) == 0 {
-		return ctx.Say("Usage: .find <item> | .find clear")
+		return ctx.Say("Find: which item?")
 	}
 	if len(args) == 1 && strings.EqualFold(args[0], "clear") {
 		m.mu.Lock()

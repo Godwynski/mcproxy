@@ -219,18 +219,13 @@ func TestPresetListStillWorksWhenPreviewIsUnavailable(t *testing.T) {
 
 type configSettingsRuntime struct {
 	*presetFixtureRuntime
-	aliases     map[string]string
 	autoPresets map[string]string
 }
 
-func (r *configSettingsRuntime) Aliases() map[string]string     { return r.aliases }
 func (r *configSettingsRuntime) AutoPresets() map[string]string { return r.autoPresets }
-func (r *configSettingsRuntime) UpdateConfigSettings(aliases, autoPresets map[string]string) error {
-	if err := config.SaveSettings("", aliases, autoPresets); err != nil {
+func (r *configSettingsRuntime) UpdateConfigSettings(autoPresets map[string]string) error {
+	if err := config.SaveSettings("", autoPresets); err != nil {
 		return err
-	}
-	if aliases != nil {
-		r.aliases = aliases
 	}
 	if autoPresets != nil {
 		r.autoPresets = autoPresets
@@ -241,7 +236,6 @@ func (r *configSettingsRuntime) UpdateConfigSettings(aliases, autoPresets map[st
 func TestConfigSettingsAPIValidatesAndUpdates(t *testing.T) {
 	rt := &configSettingsRuntime{
 		presetFixtureRuntime: &presetFixtureRuntime{},
-		aliases:              map[string]string{"x": ".xray"},
 		autoPresets:          map[string]string{"realm:1": "mining"},
 	}
 	h, err := New("127.0.0.1:8787", 19135, &fixtureRealms{id: 1}, &fixtureDevice{}, rt, nil, nil)
@@ -249,20 +243,20 @@ func TestConfigSettingsAPIValidatesAndUpdates(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := getReq(h, "/api/config/settings")
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"x":".xray"`) || !strings.Contains(w.Body.String(), `"realm:1":"mining"`) {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"realm:1":"mining"`) {
 		t.Fatalf("GET /api/config/settings = %d %s", w.Code, w.Body.String())
 	}
-	bad := postJSON(h, "/api/config/settings", "http://127.0.0.1:8787", `{"aliases":{"x":"nodot"}}`)
+	bad := postJSON(h, "/api/config/settings", "http://127.0.0.1:8787", `{"auto_presets":{"realm:1":"../x"}}`)
 	if bad.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for invalid alias, got %d %s", bad.Code, bad.Body.String())
+		t.Fatalf("expected 400 for an invalid preset name, got %d %s", bad.Code, bad.Body.String())
 	}
 	// One bad value must not save the good half.
-	half := postJSON(h, "/api/config/settings", "http://127.0.0.1:8787", `{"aliases":{"d":".daylight"},"auto_presets":{"realm 2":"nether"}}`)
-	if half.Code != http.StatusBadRequest || rt.aliases["d"] != "" || !strings.Contains(half.Body.String(), "Not saved") {
-		t.Fatalf("half-valid settings = %d %s aliases=%v", half.Code, half.Body.String(), rt.aliases)
+	half := postJSON(h, "/api/config/settings", "http://127.0.0.1:8787", `{"auto_presets":{"realm:3":"nether","realm 2":"nether"}}`)
+	if half.Code != http.StatusBadRequest || rt.autoPresets["realm:3"] != "" || !strings.Contains(half.Body.String(), "Not saved") {
+		t.Fatalf("half-valid settings = %d %s auto=%v", half.Code, half.Body.String(), rt.autoPresets)
 	}
-	ok := postJSON(h, "/api/config/settings", "http://127.0.0.1:8787", `{"aliases":{".d":".daylight"},"auto_presets":{"realm:2":"nether"}}`)
-	if ok.Code != http.StatusOK || rt.aliases["d"] != ".daylight" || rt.autoPresets["realm:2"] != "nether" {
-		t.Fatalf("POST /api/config/settings = %d %s aliases=%v auto=%v", ok.Code, ok.Body.String(), rt.aliases, rt.autoPresets)
+	ok := postJSON(h, "/api/config/settings", "http://127.0.0.1:8787", `{"auto_presets":{"realm:2":"nether"}}`)
+	if ok.Code != http.StatusOK || rt.autoPresets["realm:2"] != "nether" {
+		t.Fatalf("POST /api/config/settings = %d %s auto=%v", ok.Code, ok.Body.String(), rt.autoPresets)
 	}
 }

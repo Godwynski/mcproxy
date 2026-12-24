@@ -95,7 +95,7 @@ func TestModsMenuCategoryNavigationXrayAndUpstreamForms(t *testing.T) {
 	next[*packet.LevelChunk](t, client)
 
 	// Open root categorized menu -> navigate into Visibility -> toggle X-ray ON.
-	chat(t, client, ".mods")
+	act(t, client, ".mods")
 	rootForm, rootData := readModForm(t, client, "mcproxy")
 	replyButton(t, client, rootForm.FormID, buttonIndex(t, rootData, "Render & X-ray"))
 
@@ -110,7 +110,7 @@ func TestModsMenuCategoryNavigationXrayAndUpstreamForms(t *testing.T) {
 	}
 
 	// Stale form response from rootForm must not act or go upstream.
-	chat(t, client, ".mods")
+	act(t, client, ".mods")
 	secondRoot, secondRootData := readModForm(t, client, "mcproxy")
 	if !strings.Contains(secondRootData.Content, "X-ray") {
 		t.Fatalf("root summary should list active X-ray, got %q", secondRootData.Content)
@@ -152,7 +152,7 @@ func TestModsMenuCoordinatesAndUnsupportedXray(t *testing.T) {
 	client, srv := join(t, minecraft.GameData{GameRules: []protocol.GameRule{{Name: "showcoordinates", Value: true}}})
 
 	// Visibility menu must mark X-ray unavailable on non-hashed server.
-	chat(t, client, ".mods")
+	act(t, client, ".mods")
 	root, rootData := readModForm(t, client, "mcproxy")
 	replyButton(t, client, root.FormID, buttonIndex(t, rootData, "Render & X-ray"))
 	vis, visData := readModForm(t, client, "Render & X-ray")
@@ -184,7 +184,7 @@ func TestModsMenuCoordinatesAndUnsupportedXray(t *testing.T) {
 		t.Fatalf("upstream changes bypassed override or were lost: %+v", rules)
 	}
 
-	chat(t, client, ".mods")
+	act(t, client, ".mods")
 	root3, rootData3 := readModForm(t, client, "mcproxy")
 	replyButton(t, client, root3.FormID, buttonIndex(t, rootData3, "Navigation"))
 	navForm2, navData2 := readModForm(t, client, "Navigation & HUD")
@@ -205,10 +205,10 @@ func TestPanicRestoresOverridesWhilePreservingPendingUpstreamForm(t *testing.T) 
 	next[*packet.LevelChunk](t, client)
 
 	// Enable X-ray, Daylight, and HUD.
-	chat(t, client, ".xray")
+	act(t, client, ".xray")
 	next[*packet.Text](t, client)
 
-	chat(t, client, ".mods")
+	act(t, client, ".mods")
 	root, rootData := readModForm(t, client, "mcproxy")
 	replyButton(t, client, root.FormID, buttonIndex(t, rootData, "Render & X-ray"))
 	vis, visData := readModForm(t, client, "Render & X-ray")
@@ -225,7 +225,7 @@ func TestPanicRestoresOverridesWhilePreservingPendingUpstreamForm(t *testing.T) 
 	pendingUpstream := next[*packet.ModalFormRequest](t, client)
 
 	// Run .panic while upstream form is still pending!
-	chat(t, client, ".panic")
+	act(t, client, ".panic")
 	if st := next[*packet.SetTime](t, client); st.Time != 22000 {
 		t.Fatalf("panic did not restore latest upstream time 22000, got %d", st.Time)
 	}
@@ -263,9 +263,9 @@ func TestProfileSeparationAndWaypointScoping(t *testing.T) {
 		PlayerPosition:          mgl32.Vec3{10, 64, -20},
 	}, "realm:101", false, login.IdentityData{DisplayName: "Tester"}, profiles, waypoints)
 
-	chat(t, c1, ".xray nether")
+	act(t, c1, ".xray nether")
 	next[*packet.Text](t, c1)
-	chat(t, c1, ".wp add Base")
+	act(t, c1, ".wp add Base")
 	if msg := next[*packet.Text](t, c1).Message; !strings.Contains(msg, "Saved waypoint") {
 		t.Fatalf("wp add = %q", msg)
 	}
@@ -280,7 +280,7 @@ func TestProfileSeparationAndWaypointScoping(t *testing.T) {
 		PlayerPosition:          mgl32.Vec3{0, 70, 0},
 	}, "realm:202", false, login.IdentityData{DisplayName: "Tester"}, profiles, waypoints)
 
-	chat(t, c2, ".wp list")
+	act(t, c2, ".wp list")
 	if msg := next[*packet.Text](t, c2).Message; !strings.Contains(msg, "No waypoints saved") {
 		t.Fatalf("realm:101 waypoints leaked to realm:202: %q", msg)
 	}
@@ -346,7 +346,7 @@ func TestUnauthenticatedAndUnidentifiedTargetsDisablePrivateModules(t *testing.T
 
 	// Integration test: missing target ID disables .xray while preserving plain join & chat.
 	c, srv, _ := joinWithStores(t, minecraft.GameData{UseBlockNetworkIDHashes: true}, "", false, login.IdentityData{DisplayName: "Tester"}, nil, nil)
-	chat(t, c, ".xray")
+	act(t, c, ".xray")
 	if msg := next[*packet.Text](t, c).Message; !strings.Contains(msg, "Private modules disabled") {
 		t.Fatalf("expected private modules disabled message, got %q", msg)
 	}
@@ -358,7 +358,7 @@ func TestUnauthenticatedAndUnidentifiedTargetsDisablePrivateModules(t *testing.T
 
 func TestModsMenuRejectsInvalidAndRetriesBusy(t *testing.T) {
 	client, _ := join(t, minecraft.GameData{UseBlockNetworkIDHashes: true})
-	chat(t, client, ".mods")
+	act(t, client, ".mods")
 	form, _ := readModForm(t, client, "mcproxy")
 	if err := client.WritePacket(&packet.ModalFormResponse{
 		FormID: form.FormID, CancelReason: protocol.Option(uint8(packet.ModalFormCancelReasonUserBusy)),
@@ -371,7 +371,7 @@ func TestModsMenuRejectsInvalidAndRetriesBusy(t *testing.T) {
 	}
 	for _, invalid := range []string{"null", "-1", "99", "[0]", "garbage"} {
 		replyToForm(t, client, retry.FormID, invalid)
-		chat(t, client, ".mods")
+		act(t, client, ".mods")
 		retry, _ = readModForm(t, client, "mcproxy")
 	}
 }
@@ -392,7 +392,7 @@ func TestModsXrayModeToggleAndManualNightVisionPrecedence(t *testing.T) {
 	next[*packet.LevelChunk](t, client)
 
 	// Toggle X-ray ON (auto Night Vision activates), then open Visibility -> flip X-ray Mode to Terrain Only.
-	chat(t, client, ".xray on")
+	act(t, client, ".xray on")
 	next[*packet.Text](t, client)
 
 	// Outline X-ray never turns Night Vision on, so it must not save as on.
@@ -406,17 +406,17 @@ func TestModsXrayModeToggleAndManualNightVisionPrecedence(t *testing.T) {
 	}
 
 	// Turn X-ray OFF, then enable Fullbright via .nightvision alias.
-	chat(t, client, ".xray off")
+	act(t, client, ".xray off")
 	next[*packet.Text](t, client)
 
-	chat(t, client, ".nightvision on")
+	act(t, client, ".nightvision on")
 	if eff := next[*packet.MobEffect](t, client); eff.Operation != packet.MobEffectAdd {
 		t.Fatalf("expected Fullbright Night Vision add, got %+v", eff)
 	}
 	next[*packet.Text](t, client)
 
 	// Open Render & X-ray menu and confirm removed Night Vision (Exp) and X-ray Style buttons are gone.
-	chat(t, client, ".mods")
+	act(t, client, ".mods")
 	r4, r4d := readModForm(t, client, "mcproxy")
 	replyButton(t, client, r4.FormID, buttonIndex(t, r4d, "Render & X-ray"))
 	_, v4d := readModForm(t, client, "Render & X-ray")
@@ -439,23 +439,23 @@ func TestWorldToolDirectCommandsAndCatalog(t *testing.T) {
 	}
 	client, _, p := joinWithStores(t, minecraft.GameData{UseBlockNetworkIDHashes: true}, "realm:778", true, login.IdentityData{DisplayName: "Steve"}, profiles, waypoints)
 
-	chat(t, client, ".daylight on")
+	act(t, client, ".daylight on")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Local Daylight §aON") {
 		t.Fatalf("daylight reply = %q", msg)
 	}
-	chat(t, client, ".weather on")
+	act(t, client, ".weather on")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Clear Weather §aON") {
 		t.Fatalf("weather reply = %q", msg)
 	}
-	chat(t, client, ".nightvision on")
+	act(t, client, ".nightvision on")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Fullbright") || !strings.Contains(msg, "ON") {
 		t.Fatalf("nightvision reply = %q", msg)
 	}
-	chat(t, client, ".coords on")
+	act(t, client, ".coords on")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Coordinates") {
 		t.Fatalf("coords reply = %q", msg)
 	}
-	chat(t, client, ".nightvision on")
+	act(t, client, ".nightvision on")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "already §aON") {
 		t.Fatalf("second nightvision on = %q", msg)
 	}

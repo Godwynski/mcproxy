@@ -217,7 +217,7 @@ func (m *Surface) halt(ctx Ctx, w *World, reason string) {
 }
 
 func (m *Surface) HandleCommand(ctx Ctx, w *World, _ string, args []string) error {
-	const usage = "Usage: .surface [targetY|stop|status] (alias: .mineup)"
+	const usage = "Surface: the height must be a number."
 	if len(args) > 0 {
 		switch strings.ToLower(args[0]) {
 		case "stop", "off":

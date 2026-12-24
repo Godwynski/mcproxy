@@ -31,12 +31,13 @@ type LiveState struct {
 	AreaActive   bool       `json:"area_active,omitempty"`
 	Placer       string     `json:"placer,omitempty"`
 	PlacerActive bool       `json:"placer_active,omitempty"`
+	AutoMine     string     `json:"automine,omitempty"`
 	Tunnel       string     `json:"tunnel,omitempty"`
 	Tunnel3x3    string     `json:"tunnel3x3,omitempty"`
 	Moving       string     `json:"moving,omitempty"`
 	Cut          string     `json:"cut,omitempty"`
 	Elytra       string     `json:"elytra,omitempty"` // flight status while gliding or flying somewhere
-	// Jobs lists the running task ids (miner, area, place, tunnel, tunnel3x3, surface,
+	// Jobs lists the running task ids (miner, area, automine, place, tunnel, tunnel3x3, surface,
 	// build, move, elytra, macros, vein, chop; the proxy adds cut) for the UI's Running strip.
 	Jobs []string `json:"jobs,omitempty"`
 }
@@ -77,6 +78,9 @@ func (m *Manager) liveStateLocked() LiveState {
 			s.Placer, s.PlacerActive = ap.liveSummary(w)
 		}
 	}
+	if am, ok := m.byID["automine"].(*AutoMine); ok {
+		s.AutoMine = am.liveSummary(w)
+	}
 	if mod, ok := m.byID["autotunnel"]; ok {
 		if at, ok := mod.(*AutoTunnel); ok && at.Enabled() {
 			if at.boreMode {
@@ -108,6 +112,9 @@ func (m *Manager) runningJobsLocked(s LiveState) []string {
 		jobs = append(jobs, "area")
 	} else if dm, ok := m.byID["diamondminer"].(*DiamondMiner); ok && dm.Enabled() && dm.state != minerStateHalted {
 		jobs = append(jobs, "miner")
+	}
+	if am, ok := m.byID["automine"].(*AutoMine); ok && am.active() {
+		jobs = append(jobs, "automine")
 	}
 	if s.PlacerActive {
 		jobs = append(jobs, "place")

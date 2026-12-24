@@ -19,9 +19,6 @@ type ReloadEvent struct {
 // Diff compares two configs and returns which hot-reloadable fields changed (applied)
 // and which restart-only fields changed (needsRestart).
 func Diff(prev, next Config) (applied, needsRestart []string) {
-	if !maps.Equal(prev.Aliases, next.Aliases) {
-		applied = append(applied, "aliases")
-	}
 	if !maps.Equal(prev.AutoPresets, next.AutoPresets) {
 		applied = append(applied, "auto_presets")
 	}

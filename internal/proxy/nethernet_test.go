@@ -27,6 +27,7 @@ func TestNetherNetFrontend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	proxies.Store(t.Name(), p)
 	closed := false
 	t.Cleanup(func() {
 		if !closed {
@@ -49,7 +50,7 @@ func TestNetherNetFrontend(t *testing.T) {
 	}
 	server := within(t, conns, "client joining the upstream server")
 	for _, state := range []string{"ON", "OFF"} {
-		chat(t, c, ".xray")
+		act(t, c, ".xray")
 		if msg := next[*packet.Text](t, c).Message; !strings.Contains(msg, state) {
 			t.Fatalf("expected %s, got %q", state, msg)
 		}

@@ -21,7 +21,7 @@ func TestCutAfterTransactionWithDelay(t *testing.T) {
 	p, client, conns := joinFake(t)
 	srv := within(t, conns, "upstream join")
 
-	chat(t, client, ".cut 120")
+	act(t, client, ".cut 120")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "armed (+120ms)") {
 		t.Fatalf("arm reply = %q", msg)
 	}
@@ -69,7 +69,7 @@ func TestCutNowAndNoAutoReconnect(t *testing.T) {
 	p, client, conns := joinFake(t)
 	_ = within(t, conns, "upstream join")
 
-	chat(t, client, ".cut now")
+	act(t, client, ".cut now")
 	_, tr, err := readUntilEnd(client)
 	if tr != nil {
 		t.Fatalf("auto-reconnect fired on .cut now: %+v", tr)
@@ -122,11 +122,11 @@ func TestCutFromTheLauncherSucceeds(t *testing.T) {
 func TestCutOffDisarms(t *testing.T) {
 	client, srv := join(t, minecraft.GameData{})
 
-	chat(t, client, ".cut 0")
+	act(t, client, ".cut 0")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "armed (+0ms)") {
 		t.Fatalf("arm reply = %q", msg)
 	}
-	chat(t, client, ".cut off")
+	act(t, client, ".cut off")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "disarmed") {
 		t.Fatalf("disarm reply = %q", msg)
 	}
@@ -148,13 +148,13 @@ func TestCutOffDisarms(t *testing.T) {
 func TestCutBoundsValidation(t *testing.T) {
 	client, srv := join(t, minecraft.GameData{})
 
-	chat(t, client, ".cut")
-	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Cut: off") || !strings.Contains(msg, "Usage:") {
+	act(t, client, ".cut")
+	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Cut: off.") {
 		t.Fatalf("status reply = %q", msg)
 	}
 
 	for _, bad := range []string{"-1", "-500", "5001", "999999", "abc", "12.5"} {
-		chat(t, client, ".cut "+bad)
+		act(t, client, ".cut "+bad)
 		msg := next[*packet.Text](t, client).Message
 		if !strings.Contains(msg, "Invalid cut delay") {
 			t.Fatalf(".cut %s reply = %q, want invalid delay error", bad, msg)
@@ -162,22 +162,22 @@ func TestCutBoundsValidation(t *testing.T) {
 	}
 
 	// Boundary valid values: 5000 and 0.
-	chat(t, client, ".cut 5000")
+	act(t, client, ".cut 5000")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "armed (+5000ms)") {
 		t.Fatalf(".cut 5000 reply = %q", msg)
 	}
-	chat(t, client, ".cut")
+	act(t, client, ".cut")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Cut: armed (+5000ms") {
 		t.Fatalf(".cut armed status = %q", msg)
 	}
-	chat(t, client, ".cut off")
+	act(t, client, ".cut off")
 	next[*packet.Text](t, client)
 
-	chat(t, client, ".cut on")
+	act(t, client, ".cut on")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "armed (+0ms)") {
 		t.Fatalf(".cut on reply = %q", msg)
 	}
-	chat(t, client, ".cut off")
+	act(t, client, ".cut off")
 	next[*packet.Text](t, client)
 
 	chat(t, client, "still connected")
@@ -191,7 +191,7 @@ func TestDropCutSendsDropThenCuts(t *testing.T) {
 	srv := within(t, conns, "upstream join")
 
 	// Empty hand: .dropcut must refuse and keep the session open.
-	chat(t, client, ".dropcut")
+	act(t, client, ".dropcut")
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Not holding an item") {
 		t.Fatalf("empty hand reply = %q", msg)
 	}
@@ -224,7 +224,7 @@ func TestDropCutSendsDropThenCuts(t *testing.T) {
 	next[*packet.MobEquipment](t, srv)
 
 	// Trigger .dropcut: upstream must receive the balanced drop transaction, then client disconnects without Transfer.
-	chat(t, client, ".dropcut")
+	act(t, client, ".dropcut")
 
 	tx := next[*packet.InventoryTransaction](t, srv)
 	if _, ok := tx.TransactionData.(*protocol.NormalTransactionData); !ok {
@@ -278,7 +278,7 @@ func TestWaypointBeaconsDrawClampRemoveAndToggle(t *testing.T) {
 	}, "realm:500", false, login.IdentityData{DisplayName: "Tester"}, nil, waypoints)
 
 	// Adding a local waypoint immediately triggers a beacon sync for the current dimension.
-	chat(t, client, ".wp add Home")
+	act(t, client, ".wp add Home")
 	shapes := next[*packet.PrimitiveShapes](t, client)
 	if msg := next[*packet.Text](t, client).Message; !strings.Contains(msg, "Saved waypoint") {
 		t.Fatalf("wp add = %q", msg)
@@ -314,7 +314,7 @@ func TestWaypointBeaconsDrawClampRemoveAndToggle(t *testing.T) {
 		t.Fatalf("Far beacon location = %v (dist %.2f), want clamped to ~64 blocks along +X", farLoc, clampedDist)
 	}
 
-	chat(t, client, ".wp select Far")
+	act(t, client, ".wp select Far")
 	selectedShapes := next[*packet.PrimitiveShapes](t, client)
 	if len(selectedShapes.Shapes) != 1 {
 		t.Fatalf("select should redraw just the selected waypoint, got %+v", selectedShapes.Shapes)
@@ -364,7 +364,7 @@ func TestWaypointBeaconsDrawClampRemoveAndToggle(t *testing.T) {
 	}
 
 	// .wp beacons off removes all 3 active beacons (Home, Far, Death).
-	chat(t, client, ".wp beacons off")
+	act(t, client, ".wp beacons off")
 	offShapes := next[*packet.PrimitiveShapes](t, client)
 	if len(offShapes.Shapes) != 3 {
 		t.Fatalf("expected 3 beacon removals on .wp beacons off, got %d", len(offShapes.Shapes))
@@ -379,7 +379,7 @@ func TestWaypointBeaconsDrawClampRemoveAndToggle(t *testing.T) {
 	}
 
 	// .wp beacons on redraws all 3 beacons.
-	chat(t, client, ".wp beacons on")
+	act(t, client, ".wp beacons on")
 	onShapes := next[*packet.PrimitiveShapes](t, client)
 	if len(onShapes.Shapes) != 3 {
 		t.Fatalf("expected 3 beacons redrawn on .wp beacons on, got %d", len(onShapes.Shapes))

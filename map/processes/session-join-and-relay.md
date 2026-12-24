@@ -21,11 +21,11 @@ Resolving `Target.Resolve(ctx)` per join wakes sleeping Realms and handles chang
 
 ## Steps
 
-1. `Proxy.Serve()` accepts a Bedrock client and spawns `p.handle(conn)` (`internal/proxy/relay.go:628`, `internal/proxy/relay.go:693`).
-2. Resolve upstream target (`target.snapshot().Resolve(ctx)`), dial upstream within `dialTimeout` (`60s`; when the server still holds this player's last session, `dial` waits and tries again, `staleSessionWaits`), and synchronize `StartGameContext` (`internal/proxy/relay.go:33`, `internal/proxy/relay.go:726`).
-3. Evaluate `evaluatePrivateAccess` against authentication, client/server `IdentityData`, and `target.ID`; if denied, leave `s.hacks = nil` and preserve plain passthrough (`internal/proxy/relay.go:764`, `internal/proxy/access.go:61`).
-4. Initialize `session` stores (`ChunkCache`, `WorldMap`, `Visuals`, `nav.Tracker`, `EntityIndex`, `hack.Manager`), apply `StartGame` (`internal/proxy/relay.go:802-812`), restore any `xrayCarry`, and bind AutoBuild ownership (`internal/proxy/autobuild.go:43`).
-5. Run `clientToServer` (`internal/proxy/session.go:119-168`) and `serverToClient` (`internal/proxy/session.go:228-311`; falling sand and gravel, `UpdateBlockSynced`, is handed on as a plain `UpdateBlock`, the game gets the original) concurrently with the 20 Hz `hack.Manager` tick loop and 1 Hz HUD loop (`internal/proxy/session.go:313`).
+1. `Proxy.Serve()` accepts a Bedrock client and spawns `p.handle(conn)` (`internal/proxy/relay.go:637`, `internal/proxy/relay.go:702`).
+2. Resolve upstream target (`target.snapshot().Resolve(ctx)`), dial upstream within `dialTimeout` (`60s`; when the server still holds this player's last session, `dial` waits and tries again, `staleSessionWaits`), and synchronize `StartGameContext` (`internal/proxy/relay.go:33`, `internal/proxy/relay.go:735`).
+3. Evaluate `evaluatePrivateAccess` against authentication, client/server `IdentityData`, and `target.ID`; if denied, leave `s.hacks = nil` and preserve plain passthrough (`internal/proxy/relay.go:773`, `internal/proxy/access.go:61`).
+4. Initialize `session` stores (`ChunkCache`, `WorldMap`, `Visuals`, `nav.Tracker`, `EntityIndex`, `hack.Manager`), apply `StartGame` (`internal/proxy/relay.go:810-820`), restore any `xrayCarry`, and bind AutoBuild ownership (`internal/proxy/autobuild.go:43`).
+5. Run `clientToServer` (`internal/proxy/session.go:118-167`) and `serverToClient` (`internal/proxy/session.go:221-304`; falling sand and gravel, `UpdateBlockSynced`, is handed on as a plain `UpdateBlock`, the game gets the original) concurrently with the 20 Hz `hack.Manager` tick loop and 1 Hz HUD loop (`internal/proxy/session.go:306`).
 6. On exit, stop `hack.Manager`, unbind session from `Proxy.sessions` and `autoBuildOwners`, and if upstream dropped under `maxAutoReconnects` (`3` per 2 min), send a reconnect transfer (`internal/proxy/relay.go:89-121`).
 
 ## If you change this

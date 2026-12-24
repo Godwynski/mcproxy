@@ -32,7 +32,7 @@ func (m *DiamondMiner) startSelfTest(ctx Ctx, w *World) error {
 	case !m.packetMode():
 		return ctx.Say("Diamond Miner selftest: tests packet movement; set movement to packet first.")
 	case m.Enabled() && m.state != minerStateHalted:
-		return ctx.Say("Diamond Miner selftest: stop the miner first (.miner stop).")
+		return ctx.Say("Diamond Miner selftest: stop the miner first.")
 	}
 	feet := selfFeetPos(w)
 	g := liveWorldGrid{w: w}

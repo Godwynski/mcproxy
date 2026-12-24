@@ -261,8 +261,8 @@ func TestMinerProbeTimeoutsAndYawGate(t *testing.T) {
 	if env.mod.Enabled() {
 		t.Fatalf(".miner start must refuse when last probe yaw FAILED")
 	}
-	if !hasSayContaining(env.ctx.said, "force") {
-		t.Fatalf("expected refusal mentioning force, got %v", env.ctx.said)
+	if !hasSayContaining(env.ctx.said, "Start anyway") {
+		t.Fatalf("expected refusal naming the Start anyway button, got %v", env.ctx.said)
 	}
 
 	// `.miner start force` overrides refusal and enables mining.

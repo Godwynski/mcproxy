@@ -21,7 +21,7 @@ Local man-in-the-middle proxy for Minecraft Bedrock Edition 1.26.70 (protocol 22
 | Checking change impact before editing | [map/effects/CONTEXT.md](map/effects/CONTEXT.md) |
 | Looking up a subsystem or type | [map/objects/CONTEXT.md](map/objects/CONTEXT.md) |
 | Tracing a runtime flow or build/deploy | [map/processes/CONTEXT.md](map/processes/CONTEXT.md) |
-| Adding, moving or deleting anything (feature, module, command, UI control, doc, script, file) | [docs/CONVENTIONS.md](docs/CONVENTIONS.md) |
+| Adding, moving or deleting anything (feature, module, action, UI control, doc, script, file) | [docs/CONVENTIONS.md](docs/CONVENTIONS.md) |
 | Building or testing | `.\build.ps1` (vet, Go tests, launcher UI tests, `scripts/check.py` workspace rules; builds `proxy.exe`) |
 
 ## Rules

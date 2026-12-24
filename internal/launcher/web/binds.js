@@ -4,6 +4,7 @@
   let state = { keys: {}, sneak: "", supported: true };
   let target = null;          // { action, label, returnFocus, pendingCombo }
   let busy = false;
+  let macros = [], presets = []; // names, for the action lists
   const overlay = byId("bind-overlay");
   const comboBox = byId("bind-overlay-combo");
   const conflictEl = byId("bind-overlay-conflict");
@@ -65,10 +66,10 @@
     if (back?.isConnected) back.focus();
   }
 
-  // The key is set: the box you typed the command in is done too.
+  // The key is set: the action you picked for it is done too.
   function bound() {
-    const typed = byId("bind-cmd-action");
-    if (typed.value.trim() === target?.action) typed.value = "";
+    const picked = byId("bind-action");
+    if (picked.value === target?.action) picked.value = "";
     close();
   }
 
@@ -126,13 +127,12 @@
     if (!state.supported) {
       list.replaceChildren(el("div", "muted", "Keybinds are not supported by this proxy build."));
     } else if (!groups.length) {
-      list.replaceChildren(el("div", "muted", "No keys bound. Open a module's settings and choose Set key, or bind a command below."));
+      list.replaceChildren(el("div", "muted", "No keys bound. Open a module's settings and choose Set key, or pick an action below."));
     } else {
       list.replaceChildren(...groups.map((g) => {
         const row = el("div");
         const isCommand = String(g.action).startsWith(".");
         const name = el("span", "name", g.label || g.action);
-        name.title = g.action;
         row.append(iconWell(isCommand ? "script" : moduleLook({ hack_id: g.action }).icon), name);
         const end = el("span", "end");
         for (const k of g.keys) {
@@ -153,30 +153,27 @@
         return row;
       }));
     }
-    const sel = byId("bind-sneak");
-    if (document.activeElement !== sel) {
-      const switches = hacksCache.filter((m) => moduleKind(m) === "switch");
-      const opts = [["", "nothing"], ...Object.entries(COMMAND_NAMES), ...switches.map((m) => [m.hack_id, m.name])];
-      if (state.sneak && !opts.some(([v]) => v === state.sneak)) opts.push([state.sneak, label(state.sneak)]);
-      sel.replaceChildren(...opts.map(([v, t]) => { const o = el("option", "", t); o.value = v; o.selected = v === state.sneak; return o; }));
-    }
-    const dl = byId("bind-cmd-list");
-    if (dl) {
-      const vals = [
-        ...hacksCache.filter((m) => moduleKind(m) === "switch").map((m) => [m.hack_id, m.name]),
-        ...COMMANDS.map((c) => [c.cmd, c.hint]),
-      ];
-      dl.replaceChildren(...vals.map(([v, t]) => { const o = el("option", "", t); o.value = v; return o; }));
-    }
+    const choices = actionGroups({ hacks: hacksCache, macros, presets });
+    const sneak = byId("bind-sneak"), pick = byId("bind-action");
+    if (document.activeElement !== sneak) fillActions(sneak, choices, state.sneak, "nothing");
+    if (document.activeElement !== pick) fillActions(pick, choices, pick.value, "Choose an action");
   }
 
   byId("bind-sneak").addEventListener("change", (e) => send({ sneak: e.target.value }, e.target.value ? "Double-tap sneak now runs " + label(e.target.value) : "Double-tap sneak off"));
-  byId("bind-cmd-form").addEventListener("submit", (e) => {
+  byId("bind-form").addEventListener("submit", (e) => {
     e.preventDefault();
-    const action = byId("bind-cmd-action").value.trim();
-    if (!action) { feedback.textContent = "Choose a module or a .command first."; return; }
-    captureKey(action, byId("bind-cmd-key"));
+    const action = byId("bind-action").value;
+    if (!action) { feedback.textContent = "Choose an action first."; return; }
+    captureKey(action, byId("bind-set"));
   });
+
+  // Your macros and presets can have a key too.
+  async function loadMacroNames() {
+    try { macros = ((await request("/api/macros")).macros || []).map((m) => m.name); render(); } catch { /* the list just lacks them */ }
+  }
+  window.addEventListener("launcher:presets", (e) => { presets = (e.detail || []).map((p) => p.name); render(); });
+  window.addEventListener("launcher:macros", loadMacroNames);
+  loadMacroNames();
 
   let lastHackCount = -1;
   onModules(() => { if (hacksCache.length !== lastHackCount) { lastHackCount = hacksCache.length; render(); } });

@@ -181,7 +181,7 @@ func (m *TreeChop) HandleCommand(ctx Ctx, w *World, _ string, args []string) err
 		}
 		return ctx.Say(fmt.Sprintf("TreeChop: chopping %s (%d logs, %d leaves left).", strings.TrimPrefix(m.logBlock, "minecraft:"), logsLeft, leavesLeft))
 	}
-	return ctx.Say("Usage: .chop | .chop stop")
+	return ctx.Say("TreeChop: unknown action.")
 }
 
 func (m *TreeChop) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {

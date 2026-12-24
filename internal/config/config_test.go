@@ -185,22 +185,6 @@ func TestLoadValidationFieldErrors(t *testing.T) {
 			`{"targets":[{"name":"a","realm":"x","default":true},{"name":"b","realm":"y","default":true}]}`,
 			"multiple default targets",
 		},
-		"alias empty key": {
-			`{"remote_addr":"a:1","aliases":{"":".xray"}}`,
-			"aliases",
-		},
-		"alias key with space": {
-			`{"remote_addr":"a:1","aliases":{"x y":".xray"}}`,
-			"aliases",
-		},
-		"alias duplicate with dot": {
-			`{"remote_addr":"a:1","aliases":{"x":".xray",".x":".hud"}}`,
-			"duplicates alias",
-		},
-		"alias missing dot": {
-			`{"remote_addr":"a:1","aliases":{"x":"xray"}}`,
-			"must start with '.'",
-		},
 		"auto_preset bad target": {
 			`{"remote_addr":"a:1","auto_presets":{"../bad":"night"}}`,
 			"auto_presets",
@@ -224,6 +208,14 @@ func TestLoadValidationFieldErrors(t *testing.T) {
 	}
 }
 
+// Short commands are gone; a config written when they existed still loads, whatever they held.
+func TestOldAliasesAreIgnored(t *testing.T) {
+	c, err := Load(write(t, `{"remote_addr":"a:1","aliases":{"x y":"xray"},"auto_presets":{"realm:1":"base"}}`))
+	if err != nil || c.RemoteAddr != "a:1" || c.AutoPresets["realm:1"] != "base" {
+		t.Fatalf("config %+v, err %v", c, err)
+	}
+}
+
 func TestAutoPresetNameMayHoldSpaces(t *testing.T) {
 	c, err := Load(write(t, `{"remote_addr":"a:1","auto_presets":{"realm:1":"my base"}}`))
 	if err != nil || c.AutoPresets["realm:1"] != "my base" {
@@ -236,7 +228,7 @@ func TestLoadExampleConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config.example.json invalid: %v", err)
 	}
-	if !c.HotReload || len(c.Targets) < 2 || len(c.Aliases) == 0 || len(c.AutoPresets) == 0 {
+	if !c.HotReload || len(c.Targets) < 2 || len(c.AutoPresets) == 0 {
 		t.Fatalf("unexpected example config: %+v", c)
 	}
 	if _, name, err := c.SelectTarget(""); err != nil || name != "main" {
@@ -244,36 +236,6 @@ func TestLoadExampleConfig(t *testing.T) {
 	}
 	if _, name, err := c.SelectTarget("realm"); err != nil || name != "realm" {
 		t.Fatalf("realm example target: name=%q err=%v", name, err)
-	}
-}
-
-func TestExpandAlias(t *testing.T) {
-	aliases := map[string]string{
-		"x":     ".xray",
-		".n":    ".preset load night",
-		"loop":  ".loop extra",
-		"ping1": ".ping2",
-		"ping2": ".ping1",
-	}
-	cases := []struct {
-		in, want string
-	}{
-		{".x", ".xray"},
-		{".X outline", ".xray outline"},
-		{".n", ".preset load night"},
-		{".loop", ".loop extra"},
-		{".ping1", ".ping2"},
-		{".unknown arg", ".unknown arg"},
-		{"hello", "hello"},
-		{"", ""},
-	}
-	for _, tc := range cases {
-		if got := ExpandAlias(tc.in, aliases); got != tc.want {
-			t.Fatalf("ExpandAlias(%q) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-	if got := ExpandAlias(".x", nil); got != ".x" {
-		t.Fatalf("nil aliases: got %q", got)
 	}
 }
 
@@ -290,7 +252,7 @@ func TestHotReloadWatch(t *testing.T) {
 		}
 	}
 	t0 := time.Now().Add(-10 * time.Second).Truncate(time.Second)
-	writeCfg(`{"remote_addr":"a:1","hot_reload":true,"aliases":{"x":".xray"}}`, t0)
+	writeCfg(`{"remote_addr":"a:1","hot_reload":true,"auto_presets":{"realm:1":"day"}}`, t0)
 	initial, err := Load(p)
 	if err != nil {
 		t.Fatal(err)
@@ -303,14 +265,14 @@ func TestHotReloadWatch(t *testing.T) {
 		events <- ev
 	})
 
-	// 1. Safe field update (aliases + auto_presets).
-	writeCfg(`{"remote_addr":"a:1","hot_reload":true,"aliases":{"x":".hud"},"auto_presets":{"realm:1":"night"}}`, t0.Add(2*time.Second))
+	// 1. Safe field update (auto_presets).
+	writeCfg(`{"remote_addr":"a:1","hot_reload":true,"auto_presets":{"realm:1":"night"}}`, t0.Add(2*time.Second))
 	select {
 	case ev := <-events:
-		if ev.Err != nil || len(ev.NeedsRestart) != 0 || len(ev.Applied) != 2 {
+		if ev.Err != nil || len(ev.NeedsRestart) != 0 || len(ev.Applied) != 1 {
 			t.Fatalf("safe reload event = %+v", ev)
 		}
-		if ev.Config.Aliases["x"] != ".hud" || ev.Config.AutoPresets["realm:1"] != "night" {
+		if ev.Config.AutoPresets["realm:1"] != "night" {
 			t.Fatalf("unexpected reloaded config: %+v", ev.Config)
 		}
 	case <-time.After(2 * time.Second):
@@ -318,7 +280,7 @@ func TestHotReloadWatch(t *testing.T) {
 	}
 
 	// 2. Restart-required field update (listen_addr).
-	writeCfg(`{"listen_addr":"127.0.0.1:19999","remote_addr":"a:1","hot_reload":true,"aliases":{"x":".hud"},"auto_presets":{"realm:1":"night"}}`, t0.Add(4*time.Second))
+	writeCfg(`{"listen_addr":"127.0.0.1:19999","remote_addr":"a:1","hot_reload":true,"auto_presets":{"realm:1":"night"}}`, t0.Add(4*time.Second))
 	select {
 	case ev := <-events:
 		if ev.Err != nil || len(ev.Applied) != 0 || !reflect.DeepEqual(ev.NeedsRestart, []string{"listen_addr"}) {
@@ -342,7 +304,7 @@ func TestHotReloadWatch(t *testing.T) {
 
 func TestHotReloadCatchesEditBeforeWatchStarts(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(p, []byte(`{"remote_addr":"a:1","aliases":{"x":".xray"}}`), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte(`{"remote_addr":"a:1","auto_presets":{"realm:1":"day"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	initial, err := Load(p)
@@ -350,7 +312,7 @@ func TestHotReloadCatchesEditBeforeWatchStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Edited after Load but before Watch runs.
-	if err := os.WriteFile(p, []byte(`{"remote_addr":"a:1","aliases":{"x":".hud"}}`), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte(`{"remote_addr":"a:1","auto_presets":{"realm:1":"night"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -359,7 +321,7 @@ func TestHotReloadCatchesEditBeforeWatchStarts(t *testing.T) {
 	go Watch(ctx, p, 10*time.Millisecond, initial, func(ev ReloadEvent) { events <- ev })
 	select {
 	case ev := <-events:
-		if ev.Err != nil || ev.Config.Aliases["x"] != ".hud" {
+		if ev.Err != nil || ev.Config.AutoPresets["realm:1"] != "night" {
 			t.Fatalf("event = %+v", ev)
 		}
 	case <-time.After(2 * time.Second):

@@ -3,7 +3,7 @@ type: object
 cluster: relay
 universe: live
 status: verified
-verified_date: 2026-12-22
+verified_date: 2026-12-24
 entity: internal/proxy/relay.go
 description: Top-level Bedrock listener, session registry, reconnect policy, and World Launcher runtime provider
 ---
@@ -24,7 +24,7 @@ description: Top-level Bedrock listener, session registry, reconnect policy, and
 - Auto-reconnect: bounded per XUID (`maxAutoReconnects = 3` per 2 min window) using `supervise.Backoff`.
 - Runtime bridges: exposes `RunCommand`, `RunBind`, `HealthSnapshot`, `ActiveModuleCatalog`, `WorldWaypoints`, and `AutoBuildStatus`/`AutoBuildControl` to `internal/launcher`.
 
-Citations: `internal/proxy/relay.go:45-85`, `internal/proxy/relay.go:282-325`, `internal/proxy/relay.go:444`, `internal/proxy/relay.go:562`, `internal/proxy/relay.go:628`, `internal/proxy/nethernet.go:17-58`, `internal/proxy/world_bridge.go:17-53`.
+Citations: `internal/proxy/relay.go:45-85`, `internal/proxy/relay.go:282-325`, `internal/proxy/relay.go:444`, `internal/proxy/relay.go:571`, `internal/proxy/relay.go:637`, `internal/proxy/nethernet.go:17-58`, `internal/proxy/world_bridge.go:17-53`.
 
 ## Connected to
 
@@ -42,8 +42,8 @@ Citations: `internal/proxy/relay.go:45-85`, `internal/proxy/relay.go:282-325`, `
 
 | Surface | Role |
 |---|---|
-| `cmd/proxy/main.go` | constructs, configures stores/aliases/walker, calls `Serve()` and `Shutdown()` |
-| `internal/launcher/` | reads health/feed/live state/catalog; writes commands/hack toggles/AutoBuild actions |
+| `cmd/proxy/main.go` | constructs, configures stores/walker, calls `Serve()` and `Shutdown()` |
+| `internal/launcher/` | reads health/feed/live state/catalog; writes actions/hack toggles/AutoBuild actions |
 | `cmd/proxy/control.go` | optional `-control` HTTP `POST /api/command` for scripted tests |
 | `%APPDATA%/mcproxy/nethernet.pem` | persisted NetherNet server identity key |
 

@@ -403,6 +403,7 @@ func (m *DiamondMiner) digging() *blockBreaker { return &m.breaker }
 func (m *Surface) digging() *blockBreaker      { return &m.breaker }
 func (m *TreeChop) digging() *blockBreaker     { return &m.breaker }
 func (m *VeinMiner) digging() *blockBreaker    { return &m.breaker }
+func (m *AutoMine) digging() *blockBreaker     { return &m.breaker }
 
 // passiveClientObserver lets a disabled module watch client packets read-only (e.g. the miner's
 // area selection taps). Enabled modules see them through OnClientPacket instead.
@@ -664,9 +665,10 @@ func (m *Manager) saveLocked() {
 	m.mu.Lock()
 }
 
-// ---- chat commands ----
+// ---- actions ----
 
-// Command handles a dot-command. handled=false means it is not a hack command.
+// Command runs one action line from a button, a key or a macro, such as ".miner start". Players never see or
+// type these. handled=false means no module knows it.
 func (m *Manager) Command(line string) (handled bool, err error) {
 	if m.inTickGoroutine() {
 		m.enqueuePostTick(func() { _, _ = m.Command(line) })
@@ -682,7 +684,7 @@ func (m *Manager) Command(line string) (handled bool, err error) {
 		return true, m.OpenGUI(8)
 	case ".t", ".toggle":
 		if len(args) == 0 {
-			return true, m.ctx.Say("Usage: .t <module> [on|off]   (see .hacks)")
+			return true, m.ctx.Say("Which module?")
 		}
 		want := ""
 		if last := strings.ToLower(args[len(args)-1]); len(args) > 1 && (last == "on" || last == "off") {
@@ -691,24 +693,11 @@ func (m *Manager) Command(line string) (handled bool, err error) {
 		return true, m.chatSwitch(strings.Join(args, ""), want)
 	case ".set":
 		if len(args) < 3 {
-			return true, m.ctx.Say("Usage: .set <module> <setting> <value>   (see .info <module>)")
+			return true, m.ctx.Say("A setting needs a module, its name and a value.")
 		}
 		return true, m.chatSet(args[0], args[1], strings.Join(args[2:], " "))
-	case ".hacks", ".modules", ".list":
-		return true, m.ctx.Say(m.listLine())
 	case ".preset":
 		return true, m.handlePresetCommand(args)
-	case ".info":
-		if len(args) == 0 {
-			return true, m.ctx.Say("Usage: .info <module>")
-		}
-		m.mu.Lock()
-		mod, ok := m.Module(strings.Join(args, ""))
-		m.mu.Unlock()
-		if !ok {
-			return true, m.ctx.Say("unknown module " + args[0])
-		}
-		return true, m.ctx.Say(m.infoLine(mod))
 	}
 	m.mu.Lock()
 	mod, ok := m.Module(strings.TrimPrefix(cmd, "."))
@@ -736,7 +725,7 @@ func (m *Manager) Command(line string) (handled bool, err error) {
 		return true, m.chatSwitch(mod.ID(), "")
 	}
 	if ok && len(args) == 1 {
-		return true, m.ctx.Say(fmt.Sprintf("Usage: %s [on|off], or %s <setting> <value>   (see .info %s)", cmd, cmd, mod.ID()))
+		return true, m.ctx.Say(mod.Name() + ": unknown action.")
 	}
 	if ok && len(args) >= 2 {
 		return true, m.chatSet(mod.ID(), args[0], strings.Join(args[1:], " "))
@@ -744,7 +733,7 @@ func (m *Manager) Command(line string) (handled bool, err error) {
 	return false, nil
 }
 
-// chatSwitch turns a module "on" or "off" for a typed command, or flips it when want is empty. A module
+// chatSwitch turns a module "on" or "off" for an action, or flips it when want is empty. A module
 // that will not start is a chat reply, not an error that ends the session.
 func (m *Manager) chatSwitch(id, want string) error {
 	if want != "" {
@@ -804,40 +793,6 @@ func (m *Manager) commander(cmd string) Commander {
 		}
 	}
 	return nil
-}
-
-func (m *Manager) listLine() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var b strings.Builder
-	b.WriteString("Hacks: ")
-	cat := ""
-	for _, mod := range m.modules {
-		if mod.Category() != cat {
-			cat = mod.Category()
-			b.WriteString("\n§e" + cat + ":§r ")
-		}
-		col := "§7"
-		if mod.Enabled() {
-			col = "§a"
-		}
-		b.WriteString(col + mod.ID() + "§r ")
-	}
-	return b.String()
-}
-
-func (m *Manager) infoLine(mod Module) string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var b strings.Builder
-	fmt.Fprintf(&b, "§e%s§r (%s) %s\n%s", mod.Name(), mod.ID(), onOff(mod.Enabled()), mod.Description())
-	for _, s := range mod.Settings() {
-		fmt.Fprintf(&b, "\n  %s = %s", s.ID(), s.String())
-		if e, ok := s.(*EnumSetting); ok {
-			fmt.Fprintf(&b, " [%s]", strings.Join(e.Options, "/"))
-		}
-	}
-	return b.String()
 }
 
 func onOff(v bool) string {

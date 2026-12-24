@@ -181,7 +181,7 @@
   });
 
   // ---------- settings hub ----------
-  let cfgSettings = { aliases: {}, auto_presets: {} };
+  let cfgSettings = { auto_presets: {} };
   let knownPresets = [];
   let worlds = [];
   const worldName = (id) => worlds.find((w) => w.id === id || w.id === "server:" + id.toLowerCase())?.name || id;
@@ -195,7 +195,6 @@
 
   function renderSettingsHub() {
     const apList = byId("settings-autopresets");
-    const alList = byId("settings-aliases");
     fillSelect(byId("ap-target"), "a world", worlds.map((w) => [w.id, w.name]));
     fillSelect(byId("ap-preset"), "a preset", knownPresets.map((p) => [p.name, p.name]));
     byId("ap-add").disabled = !knownPresets.length;
@@ -218,24 +217,6 @@
         return li;
       }) : [el("li", "muted small", "None. Pick a world and a preset to switch your modules by themselves.")]));
     }
-    if (alList) {
-      const entries = Object.entries(cfgSettings.aliases || {});
-      alList.replaceChildren(...(entries.length ? entries.map(([name, cmd]) => {
-        const li = el("li");
-        li.append(el("span", "name", "." + name), el("span", "muted", "runs " + cmd));
-        const end = el("span", "end");
-        const rm = el("button", "btn sm", "Remove");
-        rm.type = "button";
-        rm.addEventListener("click", () => {
-          const next = { ...(cfgSettings.aliases || {}) };
-          delete next[name];
-          saveConfigSettings({ aliases: next }, "Removed ." + name);
-        });
-        end.append(rm);
-        li.append(end);
-        return li;
-      }) : [el("li", "muted small", "None yet.")]));
-    }
   }
 
   async function loadSettingsHub() {
@@ -245,7 +226,7 @@
         request("/api/targets"),
         request("/api/realms").catch(() => ({ items: [] })), // signed out: the servers still work
       ]);
-      cfgSettings = cfg || { aliases: {}, auto_presets: {} };
+      cfgSettings = cfg || { auto_presets: {} };
       worlds = worldChoices(tgts, realms);
       settingsMsg.textContent = "";
       const tList = byId("settings-targets");
@@ -286,17 +267,6 @@
     saveConfigSettings({ auto_presets: next }, `${preset} now loads when you join ${worldName(tgt)}`);
   });
 
-  byId("alias-form")?.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const name = byId("alias-name")?.value.trim().replace(/^\./, "");
-    const cmd = byId("alias-cmd")?.value.trim();
-    if (!name || !cmd) { toast("Type a short name and the command it runs.", { error: true }); return; }
-    const next = { ...(cfgSettings.aliases || {}), [name]: cmd };
-    byId("alias-name").value = "";
-    byId("alias-cmd").value = "";
-    saveConfigSettings({ aliases: next }, `.${name} now runs ${cmd}`);
-  });
-
   // Two-step shutdown confirmation (no blocking confirm dialog).
   const shutBtn = byId("shutdown-proxy");
   if (shutBtn) {
@@ -335,28 +305,6 @@
     else store.clear("ui.");
     toast("Layout reset.");
   });
-
-  // ---------- help: generated from COMMANDS so it never drifts ----------
-  function renderHelp() {
-    byId("help-commands").replaceChildren(...helpSections(COMMANDS).map((sec) => {
-      const fold = el("details", "fold");
-      fold.open = true;
-      const rows = el("ul", "cmd-rows");
-      rows.append(...sec.items.map((c) => {
-        const li = el("li");
-        const code = el("button", "cmd-ref", c.cmd);
-        code.type = "button";
-        code.title = "Put " + c.cmd + " in the command box";
-        const what = el("span", "", c.hint);
-        if (c.args) what.append(document.createTextNode(" "), el("code", "muted", c.args));
-        li.append(code, what);
-        return li;
-      }));
-      fold.append(el("summary", "", sec.title), rows);
-      return fold;
-    }));
-  }
-  renderHelp();
 
   // ---------- sub-tabs + polling ----------
   const subLinks = [...document.querySelectorAll("#view-system .subnav a[data-sec]")];

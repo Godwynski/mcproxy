@@ -29,17 +29,9 @@ func (m *AutoBuilder) HandleCommand(ctx Ctx, w *World, _ string, args []string) 
 		}
 	}
 	switch sub {
-	case "help":
-		return ctx.Say("AutoBuild commands, each after .build:\n" +
-			"Choose: list, load <name> [here], clear\n" +
-			"Place: here, origin <x> <y> <z>, move <dx> <dy> <dz>, rotate [cw|ccw|deg], mirror [none|x|z]\n" +
-			"Run: preview, start, stop, status, mode [manual|semi] (walking and chests need a launcher job)\n" +
-			"Check: look, mats, missing, layer [auto|single|all|+|-|n], filter [held|all|<block>]\n" +
-			"On or off: labels, autoselect, airplace, realmsafe, night, replace, terrain")
-
 	case "look":
 		if m.blueprint == nil || w == nil {
-			return ctx.Say("AutoBuild: load a structure first (.build load <file>)")
+			return ctx.Say("AutoBuild: load a structure first (Jobs > AutoBuild)")
 		}
 		focus, cs, ok := m.lookAtBlueprintCell(w)
 		if !ok {
@@ -82,7 +74,7 @@ func (m *AutoBuilder) HandleCommand(ctx Ctx, w *World, _ string, args []string) 
 		case "semi", "build":
 			_ = m.mode.Set("build")
 		default:
-			return ctx.Say("Usage: .build mode <manual|semi>. Automatic and full (it walks and uses chests) need a job in the launcher (Jobs > AutoBuild).")
+			return ctx.Say("AutoBuild: automatic and full mode (it walks and uses chests) need a job in the launcher (Jobs > AutoBuild).")
 		}
 		m.dirty = true
 		return ctx.Say("AutoBuild mode = " + m.mode.Value)
@@ -130,7 +122,7 @@ func (m *AutoBuilder) HandleCommand(ctx Ctx, w *World, _ string, args []string) 
 			if cur == "" {
 				cur = "all"
 			}
-			return ctx.Say("AutoBuild block filter = " + cur + " (.build filter <held|all|<block>>)")
+			return ctx.Say("AutoBuild block filter = " + cur + ".")
 		}
 		norm := normalizeBuilderFilter(strings.Join(args[1:], " "))
 		m.filterBlock.Value = norm
@@ -202,11 +194,11 @@ func (m *AutoBuilder) HandleCommand(ctx Ctx, w *World, _ string, args []string) 
 		if len(files) == 0 {
 			return ctx.Say("No structures yet. Import a .mcstructure file in the launcher (Jobs > AutoBuild).")
 		}
-		return ctx.Say("Structures: " + strings.Join(files, ", ") + ". Say .build load <name>.")
+		return ctx.Say("Structures: " + strings.Join(files, ", ") + ".")
 
 	case "load":
 		if len(args) < 2 {
-			return ctx.Say("Usage: .build load <file> [here]")
+			return ctx.Say("AutoBuild: which structure?")
 		}
 		anchorHere := false
 		nameParts := args[1:]
@@ -235,7 +227,7 @@ func (m *AutoBuilder) HandleCommand(ctx Ctx, w *World, _ string, args []string) 
 
 	case "here":
 		if m.structure == nil {
-			return ctx.Say("AutoBuild: load a structure first (.build load <file>)")
+			return ctx.Say("AutoBuild: load a structure first (Jobs > AutoBuild)")
 		}
 		m.anchorAtPlayer(w)
 		m.rebuildBlueprint()
@@ -243,13 +235,13 @@ func (m *AutoBuilder) HandleCommand(ctx Ctx, w *World, _ string, args []string) 
 
 	case "origin":
 		if len(args) < 4 {
-			return ctx.Say("Usage: .build origin <x> <y> <z>")
+			return ctx.Say("AutoBuild: the position needs X, Y and Z.")
 		}
 		x, err1 := strconv.Atoi(args[1])
 		y, err2 := strconv.Atoi(args[2])
 		z, err3 := strconv.Atoi(args[3])
 		if err1 != nil || err2 != nil || err3 != nil {
-			return ctx.Say("Usage: .build origin <x> <y> <z>")
+			return ctx.Say("AutoBuild: the position needs X, Y and Z.")
 		}
 		m.origin = mcstructure.Pos{X: int32(x), Y: int32(y), Z: int32(z)}
 		if w != nil {
@@ -261,13 +253,13 @@ func (m *AutoBuilder) HandleCommand(ctx Ctx, w *World, _ string, args []string) 
 
 	case "move":
 		if len(args) < 4 {
-			return ctx.Say("Usage: .build move <dx> <dy> <dz>")
+			return ctx.Say("AutoBuild: a move needs three numbers.")
 		}
 		dx, err1 := strconv.Atoi(args[1])
 		dy, err2 := strconv.Atoi(args[2])
 		dz, err3 := strconv.Atoi(args[3])
 		if err1 != nil || err2 != nil || err3 != nil {
-			return ctx.Say("Usage: .build move <dx> <dy> <dz>")
+			return ctx.Say("AutoBuild: a move needs three numbers.")
 		}
 		if !m.hasOrigin {
 			m.anchorAtPlayer(w)
@@ -286,7 +278,7 @@ func (m *AutoBuilder) HandleCommand(ctx Ctx, w *World, _ string, args []string) 
 		} else {
 			deg, err := strconv.Atoi(args[1])
 			if err != nil {
-				return ctx.Say("Usage: .build rotate [0|90|180|270|cw|ccw]")
+				return ctx.Say("AutoBuild: turn by 0, 90, 180 or 270 degrees.")
 			}
 			m.rotation = mcstructure.NormalizeRotation(deg)
 		}
@@ -335,7 +327,7 @@ func (m *AutoBuilder) HandleCommand(ctx Ctx, w *World, _ string, args []string) 
 		default:
 			n, err := strconv.Atoi(arg)
 			if err != nil || n < 0 {
-				return ctx.Say("Usage: .build layer [auto|single|all|+|-|<n>]")
+				return ctx.Say("AutoBuild: that is not a layer.")
 			}
 			m.activeLayer = int32(n)
 			if m.blueprint != nil && int(m.activeLayer) >= len(m.blueprint.Layers) {
@@ -348,7 +340,7 @@ func (m *AutoBuilder) HandleCommand(ctx Ctx, w *World, _ string, args []string) 
 
 	case "mats", "materials", "missing":
 		if m.blueprint == nil {
-			return ctx.Say("AutoBuild: load a structure first (.build load <file>)")
+			return ctx.Say("AutoBuild: load a structure first (Jobs > AutoBuild)")
 		}
 		mats := m.computeMaterialSummaries(w)
 		if len(mats) == 0 {
@@ -379,7 +371,7 @@ func (m *AutoBuilder) HandleCommand(ctx Ctx, w *World, _ string, args []string) 
 
 	case "preview":
 		if m.structure == nil {
-			return ctx.Say("AutoBuild: load a structure first (.build load <file>)")
+			return ctx.Say("AutoBuild: load a structure first (Jobs > AutoBuild)")
 		}
 		_ = m.mode.Set("preview")
 		if !m.hasOrigin {
@@ -392,10 +384,10 @@ func (m *AutoBuilder) HandleCommand(ctx Ctx, w *World, _ string, args []string) 
 
 	case "start":
 		if m.structure == nil {
-			return ctx.Say("AutoBuild: load a structure first (.build load <file>)")
+			return ctx.Say("AutoBuild: load a structure first (Jobs > AutoBuild)")
 		}
 		if w != nil && !builderSurvival(w) {
-			return ctx.Say(fmt.Sprintf("§cAutoBuild:§r survival mode only (current gamemode %d); use .build preview to inspect", w.Self.GameMode))
+			return ctx.Say(fmt.Sprintf("§cAutoBuild:§r survival mode only (current gamemode %d); use Preview to look at the build", w.Self.GameMode))
 		}
 		_ = m.mode.Set("build")
 		if !m.hasOrigin {
@@ -426,13 +418,13 @@ func (m *AutoBuilder) HandleCommand(ctx Ctx, w *World, _ string, args []string) 
 		return ctx.Say("AutoBuild cleared.")
 
 	default:
-		return ctx.Say("Usage: .build <list|load|here|origin|move|rotate|mirror|layer|filter|labels|autoselect|airplace|realmsafe|mats|missing|preview|start|stop|clear|status>")
+		return ctx.Say("AutoBuild: unknown action.")
 	}
 }
 
 func (m *AutoBuilder) statusLine(w *World) string {
 	if m.blueprint == nil {
-		return fmt.Sprintf("AutoBuild %s: no structure loaded. Use .build load <file>.", onOff(m.Enabled()))
+		return fmt.Sprintf("AutoBuild %s: no structure loaded (Jobs > AutoBuild).", onOff(m.Enabled()))
 	}
 	var eye mgl32.Vec3
 	if w != nil {
