@@ -2,7 +2,9 @@
 # Modules
 
 - [AutoBuild & mcstructure (`hack.AutoBuilder`, `internal/mcstructure`, `proxy.AutoBuildView`)](autobuilder.md) - Survival .mcstructure AutoBuild module, NBT blueprint parser/library, and session-scoped HTTP control surface (verified)
+- [Builder (`hack.BuildTool`, module `buildtool`)](builder.md) - In-game Builder that turns shapes, copies, replacements and undo into AutoBuild jobs, with see-through ghost blocks (verified)
 - [Diamond Miner (`hack.DiamondMiner`, `internal/miner`)](diamond-miner.md) - Autonomous diamond/ore mining state machine backed by the internal/miner A* pathfinder and chunk grid (verified)
 - [Hack Manager (`hack.Manager`, `hack.Module`, `hack.Base`)](hack-manager.md) - Cheat/survival module registry, 20 Hz tick loop, packet dispatch, in-game menus, and hacks.json presets (verified)
 - [Hack World (`hack.World`, `hack.Self`, `hack.Entity`)](hack-world.md) - Live packet-tracked mirror of player state, entities, inventory, containers, and cooperative slot/break locks (verified)
 - [Input Automation (`internal/keybind`, `internal/macro`)](input-automation.md) - Windows PC hotkeys, in-game double-tap-sneak gesture, and deterministic tick-driven macro engine (verified)
+- [Organizer (`hack.Organizer`, `internal/organize`)](organizer.md) - Sorts the inventory, an open chest, nearby chests and whole storage rooms, with shulker packing (verified)

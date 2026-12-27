@@ -1,5 +1,6 @@
-// The core sample: a cross-section of the dimension you are in, with the levels that matter marked
-// and a pointer at your height. Pure geometry first (tested in strata_ui_test.mjs), then the rail.
+// Depth: a cross-section of the dimension you are in, with the levels that matter marked and a pointer
+// at your height, plus the ground the HUD stands on. Pure geometry first (tested in strata_ui_test.mjs),
+// then the gauge on Home.
 const STRATA = {
   // `fold`: everything above y 64 is sky, so it gets only the top fifth of the rail.
   0: {
@@ -100,6 +101,16 @@ function strataBlock(dim, y, col, row) {
   return y < 8 * strataNoise(col, row >> 1, 6) ? pick(shade, ["#55575f", "#4c4e56", "#5c5e67"]) : pick(shade, ["#8d9096", "#85888e", "#969aa0"]);
 }
 
+// The strip of blocks under the HUD, as seen from the side with your feet at its top edge. "" is open air.
+function groundBlock(dim, y, col, row) {
+  const hill = Math.floor(strataNoise(col >> 3, 0, 8) * 3) + (strataNoise(col >> 1, 0, 9) < 0.3 ? 1 : 0);
+  if (dim === 0 && y > 110) return strataNoise(col >> 3, row >> 1, 5) < 0.35 ? "#ffffff" : ""; // up among the clouds
+  const surface = dim === 0 ? 58 : dim === 2 ? 50 : Infinity;
+  if (y < surface) return strataBlock(dim, y - row, col, row);
+  if (row < hill) return "";
+  return strataBlock(dim, (dim === 0 ? 66 : 63) - (row - hill), col, row);
+}
+
 (() => {
   const canvas = typeof document === "undefined" ? null : document.getElementById("core-canvas");
   if (!canvas) return;
@@ -153,4 +164,4 @@ function strataBlock(dim, y, col, row) {
   onHealth((h) => { if (!inGameFromHealth(h)) place(null); });
 })();
 
-Object.assign(globalThis, { STRATA, depthFraction, heightAt, nearestMark, strataBlock });
+Object.assign(globalThis, { STRATA, depthFraction, heightAt, nearestMark, strataBlock, groundBlock });

@@ -39,6 +39,11 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("read config: %w", err)
 	}
+	return parse(path, data)
+}
+
+// parse is Load without the file read, so an edit can be checked before it is saved.
+func parse(path string, data []byte) (Config, error) {
 	c := Config{ListenAddr: "127.0.0.1:19132", TokenCache: "token.json"}
 	if err := json.Unmarshal(data, &c); err != nil {
 		return Config{}, fmt.Errorf("parse %s: %w", path, err)

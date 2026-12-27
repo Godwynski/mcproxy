@@ -352,6 +352,7 @@ func (m *AutoBuilder) syncHologram(ctx Ctx, w *World) error {
 	}
 
 	sort.Slice(cands, func(i, j int) bool { return cands[i].dist2 < cands[j].dist2 })
+	m.syncGhosts(w, cands)
 	limit := max(1, m.maxHologram.Value)
 	if len(cands) > limit {
 		cands = cands[:limit]
@@ -451,6 +452,10 @@ func (m *AutoBuilder) syncHologram(ctx Ctx, w *World) error {
 }
 
 func (m *AutoBuilder) clearHologram(ctx Ctx) error {
+	m.clearing = clearingCells{}
+	if m.mgr != nil {
+		m.mgr.world.clearGhosts(m.ID())
+	}
 	if len(m.activeShapes) == 0 {
 		return nil
 	}
@@ -564,6 +569,9 @@ func (m *AutoBuilder) enablePeek(ctx Ctx, w *World) (int, error) {
 	}
 	if ctx == nil || w == nil || m.blueprint == nil || w.Self.Dimension != m.originDim {
 		return 0, nil
+	}
+	if err := w.hideGhosts(ctx, m.ID()); err != nil {
+		return 0, err
 	}
 	type peekCand struct {
 		pos         mcstructure.Pos

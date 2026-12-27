@@ -8,7 +8,7 @@
   const fields = Object.fromEntries([...form.elements].filter((node) => node.name).map((node) => [node.name, node]));
   const states = { idle: "Idle", ready: "Ready", running: "Building", paused: "Paused", preview: "Preview", stopped: "Stopped", complete: "Complete", cleanup: "Removing scaffolding" };
   const coords = ["x", "y", "z"];
-  let view, preview, requestNumber = 0, lastSession, defaultsLoaded = false, changed = false, busy = false;
+  let view, preview, requestNumber = 0, lastSession, defaultsLoaded = false, libraryLoaded = false, changed = false, busy = false;
   let yaw = Math.PI / 4, pitch = Math.PI / 6, zoom = 1, frame, drag;
   let polling = false;
   let lastPlan = null;
@@ -295,7 +295,7 @@
     polling = true;
     try {
       view = await request("/api/autobuild");
-      if (!defaultsLoaded || lastSession !== view.session) {
+      if (!defaultsLoaded || !libraryLoaded || lastSession !== view.session) {
         const prior = library.value;
         const config = view.build?.config || view.defaults;
         if (!changed || !defaultsLoaded) fill(config);
@@ -319,7 +319,9 @@
   }
 
   async function fetchLibrary(selected) {
+    libraryLoaded = false; // stays so when the request fails, and the next poll asks again
     const entries = await request("/api/autobuild/structures");
+    libraryLoaded = true;
     library.replaceChildren(new Option("Choose a structure", ""), ...entries.map((entry) => new Option(entry.name, entry.id)));
     library.value = selected || "";
     await fetchPreview();
@@ -462,6 +464,15 @@
     try { await callback(); }
     catch (error) { toast(error.message, { error: true }); }
     finally { busy = false; renderStatus(); }
+    if (optionsWaiting) { optionsWaiting = false; sendOptions(); }
+  }
+
+  // Options changed while something is being sent go out right after it, as they are by then.
+  let optionsWaiting = false;
+  function sendOptions() {
+    if (!["running", "cleanup"].includes(view?.build?.state)) return;
+    if (busy) { optionsWaiting = true; return; }
+    perform(() => mutate("set_options", { config: readConfig() }));
   }
 
   root.addEventListener("click", (event) => {
@@ -492,7 +503,7 @@
   form.addEventListener("input", (event) => {
     const state = view?.build?.state;
     if ((state === "running" || state === "cleanup") && liveOptions.includes(event.target.name)) {
-      perform(() => mutate("set_options", { config: readConfig() }));
+      sendOptions();
       return;
     }
     changed = true;

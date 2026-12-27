@@ -1,13 +1,13 @@
-// Home: state at a glance. Not in game: the Join card (Realms, failing checks only, one primary
-// button). In game: vitals, Jobs (pinned and running, one list), Switches (pinned modules), X-ray,
-// Activity, minimap and inventory. No configuration forms live here.
+// Home: state at a glance. Not in game: the Join card (one primary button, the steps to a connection,
+// Realms, the last session). In game: where you are, Jobs (pinned and running, one list), Switches
+// (pinned modules), X-ray, Activity, minimap and inventory. Hearts and food are in the HUD (hud.js).
+// No configuration forms live here.
 (() => {
   const connect = byId("connect");
   const cockpit = byId("cockpit");
   const quickPlay = byId("quick-play");
   const DIM = { 0: "overworld", 1: "nether", 2: "end" };
   let inGame = null;
-  let lastHp = null;
   let health = null;
 
   // ================= Join card =================
@@ -60,6 +60,7 @@
     updatePlayButton(byId("current-play"), joinState(h, realm));
     renderQuickPlay(h);
     renderChecks(byId("join-faults"), h, true);
+    renderRoute(h);
     const fold = byId("worlds-fold"); // what it says is out of date without the proxy
     if (h && fold.hidden && fold.open) loadWorlds();
     fold.hidden = !h;
@@ -69,6 +70,30 @@
     }
     rebuild(byId("realm-list"), [realmData, launching], () => (realmData.items.length ? realmData.items.map(realmRow) : [el("li", "muted", realmData.error || (realmData.loaded ? "No Realms on this account. Local worlds are below." : "Loading Realms…"))]));
   }
+
+  // The steps between this PC and the world, joined by a line that is filled as far as it works.
+  function renderRoute(h) {
+    const route = byId("join-route");
+    route.hidden = !h;
+    if (!h) return;
+    const steps = routeSteps(h);
+    rebuild(route, steps, () => steps.map((s) => {
+      const li = el("li", "stop s-" + s.state);
+      li.title = s.detail;
+      li.append(el("i", "ic sm ic-" + s.icon), el("span", "", s.label), el("span", "sr-only", s.word));
+      return li;
+    }));
+  }
+
+  // How the last session went, until the next one starts.
+  function renderLastSession() {
+    const s = store.get("launcher.lastSession", null);
+    const box = byId("last-session");
+    box.hidden = !s || !(s.ms > 60000);
+    if (!box.hidden) box.textContent = `Last time you played ${spanText(s.ms)}${s.world ? " on " + s.world : ""}${s.runs ? ` and finished ${s.runs} job${s.runs === 1 ? "" : "s"}` : ""}.`;
+  }
+  window.addEventListener("launcher:session", renderLastSession);
+  renderLastSession();
 
   async function loadRealms() {
     try { realmData = await request("/api/realms"); realmData.error = ""; realmData.loaded = true; }
@@ -126,13 +151,19 @@
   byId("worlds-fold").addEventListener("toggle", (e) => { if (e.target.open) loadWorlds(); });
 
   // ================= vitals, hotbar, inventory =================
-  function pipRow(kind, label, value) {
-    const row = el("span", "pips pips-" + kind);
-    row.setAttribute("role", "img");
-    row.setAttribute("aria-label", `${label} ${value} of 20`);
-    row.dataset.level = vitalLevel(value);
-    row.append(...pips(value).map((p) => el("i", p)), el("b", "", value));
-    return row;
+  // One item as a slot: name, count, and how worn it is once that matters.
+  function itemSlot(it, cls, corner, title) {
+    const slot = el("span", "slot" + cls + (it ? "" : " empty"));
+    slot.append(el("small", "", corner), el("span", "", it ? itemLabel(it.name) : ""));
+    if (it?.count > 1) slot.append(el("b", "", it.count));
+    const left = wearLeft(it);
+    if (left !== null && left < 100) {
+      const wear = el("i", "wear" + (left <= 10 ? " low" : ""));
+      wear.style.width = left + "%";
+      slot.append(wear);
+    }
+    slot.title = title + (left === null ? "" : `, ${left}% left`);
+    return slot;
   }
 
   function renderLive(data) {
@@ -144,13 +175,6 @@
       return;
     }
     const s = data.state;
-    const hp = Math.round(Number(s.health) || 0);
-    if (lastHp !== null && hp < lastHp) {
-      vitals.classList.remove("flash-hurt");
-      void vitals.offsetWidth;
-      vitals.classList.add("flash-hurt");
-    }
-    lastHp = hp;
     const dim = DIM[s.dimension] || "overworld";
     const dimTag = el("span", "dim-tag", dim[0].toUpperCase() + dim.slice(1));
     dimTag.dataset.dim = dim;
@@ -164,7 +188,7 @@
       pos.addEventListener("click", () => navigator.clipboard?.writeText(pos.dataset.xyz).then(() => toast("Copied " + pos.dataset.xyz), () => toast("Copy failed", { error: true })));
       const loc = el("div", "loc");
       loc.append(pos, el("div", "where"));
-      vitals.replaceChildren(loc, el("div", "body"));
+      vitals.replaceChildren(loc);
     }
     pos.dataset.xyz = at.map(([, v]) => v).join(" ");
     pos.replaceChildren(...at.map(([axis, v]) => {
@@ -178,20 +202,17 @@
       ...(s.on_ground === false ? [el("span", "muted", "In the air")] : []),
       ...(s.dead ? [el("span", "err", "You died")] : []),
     );
-    vitals.querySelector(".body").replaceChildren(pipRow("heart", "Health", hp), pipRow("food", "Food", Math.round(Number(s.hunger) || 0)));
 
     const items = Array.isArray(s.items) ? s.items : [];
     const bySlot = new Map(items.map((it) => [it.slot, it]));
     const bar = [];
     for (let i = 0; i < 9; i++) {
       const it = bySlot.get(i);
-      const slot = el("span", "slot" + (i === s.held_slot ? " held" : "") + (it ? "" : " empty"));
-      slot.append(el("small", "", i + 1), el("span", "", it ? itemLabel(it.name) : ""));
-      if (it?.count > 1) slot.append(el("b", "", it.count));
-      slot.title = it ? `Slot ${i + 1}: ${itemLabel(it.name)}, ${it.count}` : `Slot ${i + 1} is empty`;
-      bar.push(slot);
+      bar.push(itemSlot(it, i === s.held_slot ? " held" : "", i + 1, it ? `Slot ${i + 1}: ${itemLabel(it.name)}, ${it.count}` : `Slot ${i + 1} is empty`));
     }
     byId("hotbar").replaceChildren(...bar);
+    const gear = [...(bySlot.has(s.held_slot) ? [["Hand", bySlot.get(s.held_slot)]] : []), ...wornItems(s)];
+    byId("worn").replaceChildren(...gear.map(([where, it]) => itemSlot(it, "", where, where + ": " + itemLabel(it.name))));
     const held = bySlot.get(s.held_slot);
     byId("inv-count").textContent = `${items.length} ${items.length === 1 ? "stack" : "stacks"}` + (held ? `, holding ${itemLabel(held.name)}` : "");
     renderRunStatus(s);
@@ -443,13 +464,14 @@
     byId("home-wait").hidden = true;
     connect.hidden = game;
     cockpit.hidden = !game;
-    if (!game) { loadRealms(); lastHp = null; }
+    if (!game) loadRealms();
     renderQuick();
     window.dispatchEvent(new CustomEvent("launcher:map-dock"));
   }
   function modulesCacheSafe() { try { return modulesCache; } catch { return null; } }
 
   onHealth((h) => {
+    if (h && !health && realmData.error) loadRealms(); // the proxy is back
     health = h;
     setMode(inGameFromHealth(h));
     if (inGame) { renderQuickPlay(h); renderQuick(); }

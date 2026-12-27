@@ -22,13 +22,13 @@ Funneling every surface through `Proxy.RunCommand` / `Proxy.RunBind` -> `session
 ## Steps
 
 1. Entry triggers:
-   - Web UI `POST /api/command` (`internal/launcher/server.go:120-149`, `internal/launcher/server.go:231`; the reply carries the lines the action printed) or `-control` server (`cmd/proxy/control.go`) -> `Proxy.RunCommand` (`internal/proxy/relay.go:444`).
+   - Web UI `POST /api/command` (`internal/launcher/server.go:120-149`, `internal/launcher/server.go:231`; the reply carries the lines the action printed) or `-control` server (`cmd/proxy/control.go`) -> `Proxy.RunCommand` (`internal/proxy/relay.go:469`).
    - Windows hotkey (`cmd/proxy/main.go:210-217`) -> `Proxy.RunBind` (`internal/proxy/keybinds.go:108`).
    - Double-tap-sneak in `PlayerAuthInput` -> `session.observeSneakGesture` (`internal/proxy/keybinds.go:127`).
-2. `Proxy.RunCommand` runs the line in the live session (`internal/proxy/session.go:373`); without one only `.panic` works, on the saved files.
-3. If `s.hacks != nil`, try `s.hacks.Command(line)` first (`.gui`, `.t`, `.set`, `.preset`, module `Commander` commands like `.miner`, direct `.<module>` toggle, `.<module> on/off`, or `.<module> <setting> <value>`). `on` and `off` work for every module, also one with actions of its own. Settings an action changes are saved at once, and a module that refuses to start is a chat reply, not an error (`internal/hack/manager.go:672-734`).
-4. Otherwise dispatch built-in session actions (`.xray`, `.hud`, `.daylight`, `.weather`, `.nightvision`, `.coords`, `.pos`, `.ping`, `.death`, `.wp`, `.cut` incl. `.cut idle`, `.dropcut`) (`internal/proxy/session.go:404-470`). `.goto <name>` becomes `.goto X Y Z` for a saved waypoint first. The page picks actions from `ACTIONS` in `core.js`; one that no longer exists answers that the key or macro must be set again.
-5. Append output lines to `Proxy.feed` and write local `packet.Text` to the client (`internal/proxy/session.go:106-112`).
+2. `Proxy.RunCommand` runs the line in the live session (`internal/proxy/session.go:376`); without one only `.panic` works, on the saved files.
+3. If `s.hacks != nil`, try `s.hacks.Command(line)` first (`.gui`, `.t`, `.set`, `.preset`, module `Commander` commands like `.miner`, direct `.<module>` toggle, `.<module> on/off`, or `.<module> <setting> <value>`). `on` and `off` work for every module, also one with actions of its own. Settings an action changes are saved at once, and a module that refuses to start is a chat reply, not an error (`internal/hack/manager.go:690-752`).
+4. Otherwise dispatch built-in session actions (`.xray`, `.hud`, `.daylight`, `.weather`, `.nightvision`, `.coords`, `.pos`, `.ping`, `.death`, `.wp`, `.cut` incl. `.cut idle`, `.dropcut`) (`internal/proxy/session.go:407-473`). `.goto <name>` becomes `.goto X Y Z` for a saved waypoint first. The page picks actions from `ACTIONS` in `core.js`; one that no longer exists answers that the key or macro must be set again.
+5. Append output lines to `Proxy.feed` and write local `packet.Text` to the client (`internal/proxy/session.go:108-114`).
 
 ## If you change this
 

@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"errors"
 	"path/filepath"
 
 	"mcproxy/internal/hack"
@@ -17,19 +18,22 @@ func (p *Proxy) MacrosFilePath() string {
 }
 
 func (p *Proxy) activeMacroMod() (*hack.MacroMod, error) {
-	m, err := p.activeHacks()
-	if err != nil {
-		return nil, err
+	if live := p.liveMacroMods(); len(live) > 0 {
+		return live[0], nil
 	}
-	mod, ok := m.Module("macro")
-	if !ok {
-		return nil, ErrNotInGame
+	return nil, ErrNotInGame
+}
+
+// liveMacroMods is the macro module of every session.
+func (p *Proxy) liveMacroMods() []*hack.MacroMod {
+	var live []*hack.MacroMod
+	for _, m := range p.liveHacks() {
+		mod, _ := m.Module("macro")
+		if mm, ok := mod.(*hack.MacroMod); ok {
+			live = append(live, mm)
+		}
 	}
-	mm, ok := mod.(*hack.MacroMod)
-	if !ok {
-		return nil, ErrNotInGame
-	}
-	return mm, nil
+	return live
 }
 
 // MacroStatus returns live macro statuses from the active session, or nil when idle.
@@ -43,20 +47,19 @@ func (p *Proxy) MacroStatus() []macro.Status {
 
 // MacroRun starts a named macro in the active session (enabling the macro module if needed).
 func (p *Proxy) MacroRun(name string) error {
-	m, err := p.activeHacks()
-	if err != nil {
-		return err
-	}
 	mm, err := p.activeMacroMod()
 	if err != nil {
 		return err
 	}
-	if !mm.Enabled() {
-		if err := m.SetEnabled("macro", true); err != nil {
-			return err
-		}
+	return mm.Run(name)
+}
+
+// macroCommand runs one action line of a macro. A cut that was asked for is not an error.
+func (s *session) macroCommand(line string) error {
+	if err := s.command(line); !errors.Is(err, errDeliberateCut) {
+		return err
 	}
-	return mm.Engine().Start(name)
+	return nil
 }
 
 // MacroStop stops a named macro (or all macros when name is empty) in the active session.

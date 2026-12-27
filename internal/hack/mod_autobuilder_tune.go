@@ -184,7 +184,7 @@ func (b *AutoBuilder) tryTuneState(ctx Ctx, w *World, p *packet.PlayerAuthInput)
 			return false
 		}
 		_, was, _ := b.blockInfoAt(w, pos)
-		b.places.send(pos, p.Tick, slot, builderPlaceMeta{block: block, adjusting: true, was: was})
+		b.places.send(pos, p.Tick, slot, builderPlaceMeta{block: block, adjusting: true, was: was, before: was})
 		b.attempts[pos]++
 		b.activity = "Adjusting the state of " + block.Name
 		return true

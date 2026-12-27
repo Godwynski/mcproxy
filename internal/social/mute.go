@@ -78,6 +78,25 @@ func (s *MuteStore) Unmute(name string) (bool, error) {
 	return true, nil
 }
 
+// Replace makes names the only muted players and persists atomically.
+func (s *MuteStore) Replace(names []string) error {
+	next := make(map[string]string, len(names))
+	for _, name := range names {
+		if clean := strings.TrimSpace(StripFormatting(name)); clean != "" {
+			next[strings.ToLower(clean)] = clean
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev := s.players
+	s.players = next
+	if err := s.saveLocked(); err != nil {
+		s.players = prev
+		return err
+	}
+	return nil
+}
+
 // IsPlayerMuted reports whether name is muted (case-insensitive).
 func (s *MuteStore) IsPlayerMuted(name string) bool {
 	key := strings.ToLower(strings.TrimSpace(StripFormatting(name)))

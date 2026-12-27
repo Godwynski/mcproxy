@@ -7,6 +7,8 @@
   let draft = null;           // the macro being edited
   let editing = "";           // its name in the file, "" for a new one
   let presets = [];
+  let loaded = false;         // nothing may be written over a file that was never read
+  let listed = [], drawn = ""; // what the list shows, and its last drawing
 
   const names = () => file.macros.map((m) => String(m.name || ""));
 
@@ -16,13 +18,26 @@
     try { d = await request("/api/macros"); } catch (e) { msg.textContent = e.message; return; }
     try {
       const parsed = String(d.raw || "").trim() ? JSON.parse(d.raw) : {};
-      file = { ...parsed, macros: Array.isArray(parsed.macros) ? parsed.macros : [] };
+      const macros = Array.isArray(parsed.macros) ? parsed.macros : [];
+      if (d.error && !macros.length) throw new Error(d.error); // the empty list stands in for a file that could not be opened
+      file = { ...parsed, macros };
+      loaded = true;
+      if (broken) msg.textContent = "";
       broken = "";
     } catch { broken = "The saved macros can't be read, so they can't be edited here. The file is " + (d.path || "macros.json") + "."; }
     byId("macro-new").disabled = Boolean(broken);
     if (broken) msg.textContent = broken;
-    const macros = d.macros || [];
-    byId("macro-list").replaceChildren(...(macros.length ? macros.map(row) : [el("li", "muted", "No macros yet. A macro does several things in a row, by itself or when you press Run.")]));
+    else if (d.error) msg.textContent = "Macros are off until this is fixed: " + d.error;
+    // A file with one wrong macro runs none of them; list what it holds so you can put it right.
+    listed = d.macros?.length || broken ? d.macros || [] : file.macros.map((m) => ({ name: m.name, trigger: m.trigger?.type, steps: (m.steps || []).length }));
+    showList();
+  }
+  // Drawn only when it changed, so a button keeps the focus and an armed Delete stays armed.
+  function showList() {
+    const now = JSON.stringify([listed, broken, Boolean(draft)]);
+    if (now === drawn) return;
+    drawn = now;
+    byId("macro-list").replaceChildren(...(listed.length ? listed.map(row) : broken ? [] : [el("li", "muted", "No macros yet. A macro does several things in a row, by itself or when you press Run.")]));
   }
   function button(text, cls, onClick, title = "") {
     const b = el("button", "btn sm" + cls, text);
@@ -45,7 +60,8 @@
       setTimeout(() => { delete del.dataset.armed; del.textContent = "Delete"; }, 4000);
     });
     const edit = button("Edit", "", () => open(file.macros.find((x) => x.name === m.name), m.name));
-    edit.disabled = del.disabled = Boolean(broken);
+    edit.disabled = del.disabled = Boolean(broken || draft);
+    if (draft) edit.title = del.title = "Save or cancel the macro you have open first";
     end.append(button(m.running ? "Stop" : "Run", m.running ? " danger" : " primary", () => action(m.running ? "stop" : "run", m.name)), edit, del);
     li.append(end);
     return li;
@@ -57,6 +73,7 @@
   }
   async function write(macros, said) {
     try {
+      if (!loaded) throw new Error("The saved macros have not loaded yet.");
       const res = await fetch("/api/macros/file", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...file, macros }, null, 2) + "\n" });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error || "Save failed.");
@@ -80,6 +97,7 @@
     msg.textContent = "";
     form.hidden = false;
     byId("macro-new").hidden = true;
+    showList();
     render();
     byId("macro-name").focus();
   }
@@ -87,6 +105,7 @@
     draft = null;
     form.hidden = true;
     byId("macro-new").hidden = false;
+    showList();
   }
   function pick(options, value, onChange, label) {
     const s = el("select", "sel sm");
@@ -94,7 +113,7 @@
     const all = value && !options.some(([v]) => v === value) ? [[value, value], ...options] : options;
     s.append(...all.map(([v, t]) => { const o = el("option", "", t); o.value = v; o.selected = v === value; return o; }));
     s.value = value;
-    s.addEventListener("change", () => { onChange(s.value); render(); });
+    s.addEventListener("change", () => { const at = [...form.elements].indexOf(s); onChange(s.value); render(); form.elements[at]?.focus(); });
     return s;
   }
   function box(value, onChange, label, number) {
@@ -110,11 +129,12 @@
   function render() {
     const t = draft.trigger, parts = [el("span", "fl", "Runs")];
     parts.push(pick(TRIGGER_KINDS, t.type || "manual", (type) => {
-      draft.trigger = { type, ...(type === "on_health_below" ? { value: 8 } : type === "interval" ? { seconds: 60 } : type === "on_chat_match" ? { pattern: "" } : {}) };
+      draft.trigger = { type, ...(type === "on_health_below" ? { value: 8 } : type === "interval" ? { seconds: 60 } : type === "on_chat_match" ? { pattern: "" } : type === "on_job_done" ? { job: "" } : {}) };
     }, "When this macro runs"));
     if (t.type === "on_health_below") parts.push(box(t.value, (v) => { t.value = v; }, "Health", true));
     if (t.type === "interval") parts.push(box(t.seconds, (v) => { t.seconds = v; }, "Seconds", true));
     if (t.type === "on_chat_match") parts.push(box(t.pattern, (v) => { t.pattern = v; }, "Text"));
+    if (t.type === "on_job_done") parts.push(pick(MACRO_JOBS, t.job || "", (v) => { t.job = v; }, "Job"));
     byId("macro-trigger").replaceChildren(...parts);
     stepsBox.replaceChildren(...stepRows(draft.steps));
   }
@@ -127,7 +147,7 @@
       const icon = (name, label, off, run) => {
         const b = el("button", "ib ic-" + name);
         b.type = "button"; b.title = label; b.setAttribute("aria-label", `${label}, step ${i + 1}`); b.disabled = off;
-        b.addEventListener("click", () => { run(); render(); });
+        b.addEventListener("click", () => { const at = [...form.elements].indexOf(b); run(); render(); form.elements[at]?.focus(); });
         return b;
       };
       end.append(
@@ -197,9 +217,10 @@
     }
     const c = step.condition = step.condition || { type: "health_below", value: 10 };
     const out = [pick(CONDITION_KINDS, c.type, (type) => {
-      step.condition = { type, ...(type.endsWith("_below") ? { value: 10 } : type === "has_item" ? { item: "" } : type === "within_radius" ? { waypoint: "", radius: 10 } : { module: modules()[0]?.[0] || "" }) };
+      step.condition = { type, ...(type.endsWith("_below") ? { value: 10 } : type === "has_item" ? { item: "" } : type === "within_radius" ? { waypoint: "", radius: 10 } : type === "job_running" ? { job: "" } : { module: modules()[0]?.[0] || "" }) };
     }, "Condition")];
     if (c.type.endsWith("_below")) out.push(box(c.value, (v) => { c.value = v; }, "", true));
+    else if (c.type === "job_running") out.push(pick(MACRO_JOBS, c.job || "", (v) => { c.job = v; }, "Job"));
     else if (c.type === "has_item") out.push(box(c.item, (v) => { c.item = v; }, "Item"));
     else if (c.type === "within_radius") {
       if (c.x === undefined) out.push(box(c.waypoint, (v) => { c.waypoint = v; }, "Waypoint"));
@@ -209,6 +230,7 @@
     return out;
   }
 
+  byId("macro-new").disabled = true; // until the file is read
   byId("macro-new").addEventListener("click", () => open(newMacro(names()), ""));
   byId("macro-cancel").addEventListener("click", close);
   form.addEventListener("submit", async (e) => {
@@ -222,6 +244,16 @@
   byId("reload-btn").addEventListener("click", () => action("reload"));
   byId("stop-all-btn").addEventListener("click", () => action("stop", ""));
   window.addEventListener("launcher:presets", (e) => { presets = (e.detail || []).map((p) => p.name); });
+  window.addEventListener("launcher:restored", load);
+  // The open macro is a copy, so it has to follow a renamed preset by itself.
+  window.addEventListener("launcher:preset-renamed", (e) => {
+    if (!draft) return;
+    const follow = (steps) => { for (const s of steps || []) { if (s.cmd === ".preset load " + e.detail.from) s.cmd = ".preset load " + e.detail.to; follow(s.steps); } };
+    follow(draft.steps);
+    presets = presets.map((p) => (p === e.detail.from ? e.detail.to : p));
+    render();
+  });
   window.addEventListener("launcher:job", (e) => { if (e.detail === "macros") load(); });
   setInterval(() => { if (window.isJobVisible?.("macros") && !document.hidden) load(); }, 5000);
+  if (window.isJobVisible?.("macros")) load();
 })();

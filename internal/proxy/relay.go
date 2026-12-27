@@ -7,13 +7,16 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"mcproxy/internal/keybind"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"mcproxy/internal/clientpack"
 	"mcproxy/internal/config"
 	"mcproxy/internal/hack"
 	"mcproxy/internal/nav"
@@ -54,9 +57,10 @@ type Proxy struct {
 	hacksPath         string // hack module settings file; "" = don't persist
 	binds             *keybind.Store
 	walker            hack.Walker
-	emergencyShutdown func() // optional callback to gracefully shut down the proxy (e.g. AutoTotem pop-quit)
-	dataDir           string // base data directory for map tiles and exports
-	feed              feed   // proxy chat messages for the web UI
+	emergencyShutdown func()     // optional callback to gracefully shut down the proxy (e.g. AutoTotem pop-quit)
+	dataDir           string     // base data directory for map tiles and exports
+	backupMu          sync.Mutex // one backup or restore at a time
+	feed              feed       // proxy chat messages for the web UI
 
 	mu              sync.RWMutex
 	sessions        map[*session]struct{}
@@ -77,6 +81,7 @@ type Proxy struct {
 	reconnectCount atomic.Int64
 	lastChatSend   time.Time
 
+	look         gameLook
 	shuttingDown atomic.Bool
 	shutdownCh   chan struct{}
 	lifeCtx      context.Context
@@ -298,23 +303,17 @@ func listen(network minecraft.Network, listenAddr string, target Target, src oau
 		// packs on its own, so leaving them all out is safe.
 		DisableEducationPacks: true,
 	}
-	if pack, perr := BuildClearFogPack(); perr == nil && pack != nil {
+	if pack, perr := clientpack.Build(clientpack.Options{}); perr == nil {
 		cfg.ResourcePacks = []*resource.Pack{pack}
 		cfg.TexturePacksRequired = true
-	} else if perr != nil && log != nil {
+	} else if log != nil {
 		log.Warn("clear fog pack unavailable", "err", perr)
 	}
-	l, err := cfg.ListenNetwork(network, listenAddr)
-	if err != nil {
-		return nil, err
-	}
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
-	return &Proxy{
+	p := &Proxy{
 		target:        target,
 		src:           src,
 		log:           log,
-		listener:      l,
-		addr:          l.Addr(),
 		sessions:      make(map[*session]struct{}),
 		autoReconnect: true,
 		maxReconnects: maxAutoReconnects,
@@ -329,7 +328,16 @@ func listen(network minecraft.Network, listenAddr string, target Target, src oau
 		shutdownCh:    make(chan struct{}),
 		lifeCtx:       lifeCtx,
 		lifeCancel:    lifeCancel,
-	}, nil
+	}
+	cfg.FetchResourcePacks = p.choosePack
+	cfg.PrepareResourcePackOffer = p.watchOffer
+	l, err := cfg.ListenNetwork(network, listenAddr)
+	if err != nil {
+		lifeCancel()
+		return nil, err
+	}
+	p.listener, p.addr = l, l.Addr()
+	return p, nil
 }
 
 // SetHacksPath sets where hack module settings are saved.
@@ -370,14 +378,14 @@ func (p *Proxy) ActiveModuleCatalog() []ModuleInfo {
 	p.mu.RUnlock()
 
 	if active != nil {
-		return active.moduleCatalog()
+		return p.look.describe(active.moduleCatalog())
 	}
 	prof := config.DefaultProfile()
 	if profiles != nil && target.ID != "" {
 		prof = profiles.Get(target.ID)
 	}
 	if hacksPath != "" {
-		return moduleCatalogWithHacks(target, prof, hackModuleInfos(hack.SavedInfos(hacksPath), true))
+		return p.look.describe(moduleCatalogWithHacks(target, prof, hackModuleInfos(hack.SavedInfos(hacksPath), true)))
 	}
 	return DefaultModuleCatalog(target, prof)
 }
@@ -386,14 +394,28 @@ func (p *Proxy) ActiveModuleCatalog() []ModuleInfo {
 var ErrNotInGame = errors.New("join the game through the proxy first")
 
 func (p *Proxy) activeHacks() (*hack.Manager, error) {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	for s := range p.sessions {
-		if s.hacks != nil && !s.hacks.Stopped() {
-			return s.hacks, nil
-		}
+	if live := p.liveHacks(); len(live) > 0 {
+		return live[0], nil
 	}
 	return nil, ErrNotInGame
+}
+
+// liveSessions is every session, also an old one that has not gone yet after a reconnect.
+func (p *Proxy) liveSessions() []*session {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return slices.Collect(maps.Keys(p.sessions))
+}
+
+// liveHacks is the modules of every session that has not ended. Each saves all of them when it ends.
+func (p *Proxy) liveHacks() []*hack.Manager {
+	var live []*hack.Manager
+	for _, s := range p.liveSessions() {
+		if s.hacks != nil && !s.hacks.Stopped() {
+			live = append(live, s.hacks)
+		}
+	}
+	return live
 }
 
 func (p *Proxy) hacksConfigPath() string {
@@ -415,6 +437,9 @@ func (p *Proxy) HackSetEnabled(id string, on bool) error {
 		return m.SetEnabled(id, on)
 	}
 	if path := p.hacksConfigPath(); path != "" {
+		if strings.EqualFold(id, hack.GameLookID) {
+			p.look.retry()
+		}
 		return hack.SetEnabledFile(path, id, on)
 	}
 	return ErrNotInGame
@@ -700,6 +725,7 @@ func (p *Proxy) dialOnce(ctx context.Context, conn *minecraft.Conn, target Targe
 }
 
 func (p *Proxy) handle(conn *minecraft.Conn) {
+	p.look.accepted(conn)
 	target := p.target.snapshot()
 	log := p.log.With("player", conn.IdentityData().DisplayName)
 	log.Info("connected", "version", conn.ClientData().GameVersion, "protocol", conn.Proto().ID())
@@ -730,20 +756,26 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 	spawnCtx, spawnCancel := context.WithTimeout(sessionCtx, dialTimeout)
 	defer spawnCancel()
 	spawned := make(chan error, 2)
+	var serverReady atomic.Bool
 	go func() {
 		spawned <- supervise.Run(log, "session.start_game", func() error {
-			return conn.StartGameContext(spawnCtx, server.GameData())
+			return conn.StartGameContext(spawnCtx, clientGameData(log, conn, server.GameData()))
 		})
 	}()
 	go func() {
-		spawned <- supervise.Run(log, "session.do_spawn", func() error {
+		err := supervise.Run(log, "session.do_spawn", func() error {
 			return server.DoSpawnContext(spawnCtx)
 		})
+		serverReady.Store(err == nil)
+		spawned <- err
 	}()
 	var spawnErr error
 	for range 2 {
 		if err := <-spawned; err != nil && spawnErr == nil {
 			spawnErr = err
+			if conn.Context().Err() != nil || serverReady.Load() { // the game's side failed, not the server's
+				p.lostGame(conn)
+			}
 			spawnCancel()
 			_ = server.Close()
 			if p.shuttingDown.Load() {
@@ -814,6 +846,7 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 		Pitch:           gd.Pitch,
 		Yaw:             gd.Yaw,
 		Time:            gd.Time,
+		GameRules:       gd.GameRules,
 	}
 	s.chunks.Observe(sg)
 	s.worldMap.Observe(sg)
@@ -956,16 +989,23 @@ func (p *Proxy) handle(conn *minecraft.Conn) {
 				am.SetTarget(target.ID)
 			}
 		}
-		if mod, ok := s.hacks.Module("macro"); ok {
-			if mm, ok := mod.(*hack.MacroMod); ok && waypoints != nil {
-				mm.SetWaypointStore(waypoints, target.ID)
+		if mod, ok := s.hacks.Module("organizer"); ok {
+			if om, ok := mod.(*hack.Organizer); ok {
+				om.SetTarget(target.ID)
 			}
 		}
+		if mod, ok := s.hacks.Module("macro"); ok {
+			if mm, ok := mod.(*hack.MacroMod); ok {
+				mm.SetWaypointStore(waypoints, target.ID)
+				mm.SetCommandRunner(s.macroCommand)
+			}
+		}
+		p.bindGameLook(s)
+		s.restoreTools() // before Start: an on_join macro may change and save a tool at once
 		s.hacks.Start()
 		if err := p.bindAutoBuild(s, conn.IdentityData()); err != nil && log != nil {
 			log.Warn("AutoBuild job recovery", "err", err)
 		}
-		s.restoreTools()
 		p.applyAutoPreset(s)
 	}
 

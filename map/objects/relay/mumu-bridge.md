@@ -3,7 +3,7 @@ type: object
 cluster: relay
 universe: live
 status: verified
-verified_date: 2026-12-21
+verified_date: 2026-12-25
 entity: internal/launcher/mumu.go
 description: MuMu Android ADB bridge, TCP signaling reverse, UDP gameplay relay binary, watchdog, and input walker
 ---
@@ -22,9 +22,10 @@ NetherNet requires both HTTP/TCP signaling and WebRTC/UDP gameplay on the same l
 - `MuMu`: serializes bridge checks/repairs via `bridgeMu`/`bridgeOp`; checks three probes (`ADBConnected`, `TCPReverse`, `UDPRelay`) returning `BridgeHealth`.
 - `BridgeWatchdog`: polls bridge health on `-mumu-watchdog` (default `15s`) and auto-repairs only when `CanRecover()` is true (`ActiveSessions() == 0`).
 - Input injection (`mumu_keys.go`): holds keyboard/touch input inside MuMu via persistent ADB shell (`keyShell`, closed by `MuMu.Close()`) for `AutoWalk` and `DiamondMiner` (`p.SetWalker(device)` even when `-launcher` is off).
+- A held key or touch is forgotten only once it is let go, or a probe shows its keyboard or display is gone (emulator restart); a failed release is tried again.
 - `cmd/mumu-relay` + `internal/udprelay`: minimal UDP forwarder cross-built for `linux/amd64` (`mumu-relay`) and `linux/arm64` (`mumu-relay-arm64`), deployed to `/data/local/tmp/mumu-relay`.
 
-Citations: `internal/launcher/mumu.go:22-79`, `internal/launcher/mumu.go:88-176`, `internal/launcher/mumu.go:428`, `internal/launcher/bridge_health.go:18-95`, `cmd/mumu-relay/main.go:13-27`, `internal/udprelay/relay.go:19`, `cmd/proxy/main.go:263-271`, `cmd/proxy/main.go:354-364`.
+Citations: `internal/launcher/mumu.go:22-79`, `internal/launcher/mumu.go:90-178`, `internal/launcher/mumu.go:430`, `internal/launcher/bridge_health.go:18-95`, `cmd/mumu-relay/main.go:13-27`, `internal/udprelay/relay.go:19`, `cmd/proxy/main.go:263-271`, `cmd/proxy/main.go:354-364`.
 
 ## Connected to
 

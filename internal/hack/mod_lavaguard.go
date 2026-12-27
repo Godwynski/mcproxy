@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"image/color"
 	"math"
-	"slices"
 
+	"mcproxy/internal/clientpack"
 	"mcproxy/internal/xray"
 
 	"github.com/go-gl/mathgl/mgl32"
@@ -21,8 +21,8 @@ const (
 	lavaguardProxCooldown  uint64 = 40     // 2s between proximity alerts
 	lavaguardProxCadence   uint64 = 4      // check gaze/ceiling every 200ms
 
-	lavaguardFogLava   = "mcproxy:clear_lava"
-	lavaguardFogNether = "mcproxy:clear_nether"
+	lavaguardFogLava   = clientpack.FogLava
+	lavaguardFogNether = clientpack.FogNether
 )
 
 var lavaguardDangerColor = color.RGBA{R: 255, G: 30, B: 30, A: 255}
@@ -53,10 +53,6 @@ type LavaGuard struct {
 	lastProxTick  uint64
 	hasProxWarned bool
 
-	upstreamFog  []string
-	pushedFog    []string
-	hasPushedFog bool
-
 	highlights map[lavaguardSpot]lavaguardHighlight
 	activeIDs  map[uint64]struct{}
 }
@@ -82,23 +78,14 @@ func (m *LavaGuard) OnEnable(ctx Ctx, w *World) error {
 	m.tick = 0
 	m.hasWarned = false
 	m.hasProxWarned = false
-	m.hasPushedFog = false
-	return m.syncFog(ctx, w.Self.Dimension)
+	return m.syncFog(ctx, w)
 }
 
-func (m *LavaGuard) OnDisable(ctx Ctx, _ *World) error {
+func (m *LavaGuard) OnDisable(ctx Ctx, w *World) error {
 	m.tick = 0
 	m.hasWarned = false
 	m.hasProxWarned = false
-	var firstErr error
-	if m.hasPushedFog {
-		restore := append([]string(nil), m.upstreamFog...)
-		if err := ctx.SendToClient(&packet.PlayerFog{Stack: restore}); err != nil {
-			firstErr = err
-		}
-		m.hasPushedFog = false
-		m.pushedFog = nil
-	}
+	firstErr := w.SetFog(ctx, m.ID())
 	if len(m.activeIDs) > 0 {
 		removals := make([]protocol.PrimitiveShape, 0, len(m.activeIDs))
 		for id := range m.activeIDs {
@@ -115,21 +102,10 @@ func (m *LavaGuard) OnDisable(ctx Ctx, _ *World) error {
 	return firstErr
 }
 
-func (m *LavaGuard) OnServerPacket(_ Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
-	switch p := pk.(type) {
-	case *packet.ChangeDimension:
+func (m *LavaGuard) OnServerPacket(_ Ctx, _ *World, pk packet.Packet) (packet.Packet, bool) {
+	if _, ok := pk.(*packet.ChangeDimension); ok {
 		clear(m.activeIDs)
 		clear(m.highlights)
-		m.hasPushedFog = false
-		m.pushedFog = nil
-	case *packet.PlayerFog:
-		m.upstreamFog = append([]string(nil), p.Stack...)
-		desired := m.desiredFogStack(w.Self.Dimension)
-		if len(desired) > 0 {
-			m.pushedFog = append([]string(nil), desired...)
-			m.hasPushedFog = true
-			return &packet.PlayerFog{Stack: desired}, false
-		}
 	}
 	return pk, false
 }
@@ -207,7 +183,7 @@ func (m *LavaGuard) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet.
 func (m *LavaGuard) OnTick(ctx Ctx, w *World) error {
 	m.tick++
 
-	if err := m.syncFog(ctx, w.Self.Dimension); err != nil {
+	if err := m.syncFog(ctx, w); err != nil {
 		return err
 	}
 
@@ -218,43 +194,14 @@ func (m *LavaGuard) OnTick(ctx Ctx, w *World) error {
 	return m.syncHighlights(ctx, w)
 }
 
-func (m *LavaGuard) desiredFogStack(dim int32) []string {
-	var extra string
-	if dim == packet.DimensionNether && m.clearNetherFog.Value {
-		extra = lavaguardFogNether
-	} else if m.clearLavaFog.Value {
-		extra = lavaguardFogLava
+func (m *LavaGuard) syncFog(ctx Ctx, w *World) error {
+	switch {
+	case w.Self.Dimension == packet.DimensionNether && m.clearNetherFog.Value:
+		return w.SetFog(ctx, m.ID(), lavaguardFogNether)
+	case m.clearLavaFog.Value:
+		return w.SetFog(ctx, m.ID(), lavaguardFogLava)
 	}
-	if extra == "" {
-		return nil
-	}
-	stack := make([]string, 0, len(m.upstreamFog)+1)
-	for _, entry := range m.upstreamFog {
-		if entry != lavaguardFogLava && entry != lavaguardFogNether {
-			stack = append(stack, entry)
-		}
-	}
-	stack = append(stack, extra)
-	return stack
-}
-
-func (m *LavaGuard) syncFog(ctx Ctx, dim int32) error {
-	desired := m.desiredFogStack(dim)
-	if len(desired) == 0 {
-		if m.hasPushedFog {
-			restore := append([]string(nil), m.upstreamFog...)
-			m.hasPushedFog = false
-			m.pushedFog = nil
-			return ctx.SendToClient(&packet.PlayerFog{Stack: restore})
-		}
-		return nil
-	}
-	if m.hasPushedFog && slices.Equal(m.pushedFog, desired) {
-		return nil
-	}
-	m.pushedFog = append([]string(nil), desired...)
-	m.hasPushedFog = true
-	return ctx.SendToClient(&packet.PlayerFog{Stack: desired})
+	return w.SetFog(ctx, m.ID())
 }
 
 func (m *LavaGuard) markLavaDanger(ctx Ctx, w *World, spots []lavaguardSpot, dir string, blocked bool) {

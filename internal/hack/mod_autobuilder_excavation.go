@@ -148,6 +148,9 @@ func (b *AutoBuilder) advanceExcavation(ctx Ctx, w *World, p *packet.PlayerAuthI
 	confirmed := loaded && mcstructure.IsReplaceableBlock(name) && !builderHazard(name)
 	if confirmed {
 		delete(x.tries, pos)
+		if x.kind == "repair" || x.kind == "terrain" {
+			b.journalChange(pos, x.rid, rid)
+		}
 		if x.kind == "scaffold" {
 			b.removeScaffoldRecord(pos)
 		}

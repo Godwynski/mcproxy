@@ -47,19 +47,18 @@ func (m *AutoTunnel) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 			if err := m.blockSource.Set(low); err != nil {
 				return ctx.Say("Tunnel: " + err.Error())
 			}
-			m.customBlock = ""
 			return ctx.Say(fmt.Sprintf("Tunnel: filler block set to %s.", m.blockSource.Value))
 		default:
 			shortName := strings.TrimPrefix(low, "minecraft:")
 			if shortName == "" {
 				return ctx.Say(usage)
 			}
-			m.customBlock = "minecraft:" + shortName
 			if slices.Contains(m.blockSource.Options, shortName) {
 				_ = m.blockSource.Set(shortName)
 			} else {
 				_ = m.blockSource.Set("auto")
 			}
+			m.customBlock = "minecraft:" + shortName
 			return ctx.Say(fmt.Sprintf("Tunnel: filler block set to %s.", m.customBlock))
 		}
 	case "start":
@@ -220,17 +219,8 @@ func (m *AutoTunnel) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 		if len(legs) == 0 {
 			return ctx.Say(fmt.Sprintf("Tunnel: already at target %d %d %d.", target.X, target.Y, target.Z))
 		}
-		if m.walkMode != nil {
-			_ = m.walkMode.Set("auto")
-		}
-		if m.slope != nil {
-			_ = m.slope.Set(slopeMode)
-		}
 		if err := m.resetRun(w, "3x3"); err != nil {
 			return ctx.Say("Tunnel: not started, " + err.Error())
-		}
-		if m.mode != nil {
-			_ = m.mode.Set("3x3")
 		}
 		m.bore.setTarget(legs, target, hasY)
 		m.dir = m.bore.dir
@@ -238,9 +228,7 @@ func (m *AutoTunnel) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 		for _, leg := range legs {
 			totalLen += leg.length
 		}
-		if m.length != nil {
-			_ = m.length.Set(strconv.Itoa(totalLen))
-		}
+		m.targetLen = totalLen
 		m.setEnabled(true)
 		m.syncWorldState(w)
 		if hasY {
@@ -290,8 +278,12 @@ func (m *AutoTunnel) statusLine(w *World) string {
 	case m.state == tunnelStateRetreat:
 		line = "Backing away"
 	}
-	if m.length.Value > 0 {
-		line += fmt.Sprintf(" · %d of %d blocks", m.advanced, m.length.Value)
+	length := m.length.Value
+	if m.targetLen > 0 {
+		length = m.targetLen
+	}
+	if length > 0 {
+		line += fmt.Sprintf(" · %d of %d blocks", m.advanced, length)
 	} else {
 		line += " · " + Count(m.advanced, "block") + " long"
 	}

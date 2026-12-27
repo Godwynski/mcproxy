@@ -110,6 +110,11 @@ func validateTrigger(macroName string, tr *Trigger) error {
 		}
 		tr.re = re
 		return nil
+	case TriggerOnJobDone:
+		if err := validateJob(&tr.Job); err != nil {
+			return fmt.Errorf("macro %q: trigger %s %w", macroName, tr.Type, err)
+		}
+		return nil
 	default:
 		return fmt.Errorf("macro %q: unknown trigger type %q", macroName, tr.Type)
 	}
@@ -204,6 +209,11 @@ func validateCondition(macroName string, stepIdx int, c *Condition) error {
 		c.Module = strings.TrimSpace(c.Module)
 		if c.Module == "" {
 			return fmt.Errorf("macro %q step[%d]: condition %s requires module", macroName, stepIdx, c.Type)
+		}
+		return nil
+	case CondJobRunning:
+		if err := validateJob(&c.Job); err != nil {
+			return fmt.Errorf("macro %q step[%d]: condition %s %w", macroName, stepIdx, c.Type, err)
 		}
 		return nil
 	case CondWithinRadius:

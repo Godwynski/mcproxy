@@ -2,8 +2,8 @@
 type: object
 cluster: surfaces
 universe: live
-status: current
-verified_date: 2026-12-21
+status: verified
+verified_date: 2026-12-25
 entity: internal/proxy/access.go
 description: Unified ModuleInfo catalog for .mods and /mods, plus private-module access gating
 ---
@@ -21,10 +21,11 @@ Players interact with both built-in proxy features (X-ray, HUD, Waypoints, Cut) 
 - `ModuleInfo`: `ID`, `Name`, `Category`, `Description`, `State`, `Available`, `Reason`, `Favorite`, `ProxyControlled`, `Command`, `Settings`, `HackID`, `Transient`, `Service`, `Controls`.
 - Built-in Render tools (`xray`, `daylight`, `clear_weather`, `coordinates`, `hud`) are exposed alongside hack modules; `xray` publishes its preset, search, and per-ore controls (`xrayControls`) so `Modules → X-ray` configures every ore and `/api/hack/set` + Presets handle built-in tools uniformly. Redundant `night_vision`, `waypoints`, and hardcoded `addon_*` entries were removed.
 - `hackModuleInfos`: converts `hack.Info` snapshots into `ModuleInfo` (`Category: "Hacks · " + h.Category`, `Command: ".t " + h.ID`, `Service: h.Service`, `State: "Join to use"` when neither live session nor `hacks.json` is configurable).
+- Game Look is a normal hack entry (`hack_gamelook`, Render). After a join that failed with its pack, `gameLook.describe` puts the reason in `Reason` (`internal/proxy/gamelook.go:77-87`), and `HackSetEnabled` on it with no session allows the pack again.
 - `DefaultModuleCatalog` / `moduleCatalogWithHacks`: builds the catalog offline or live.
 - `evaluatePrivateAccess`: verifies `authenticated`, `clientID`/`serverID` (`login.IdentityData`), and non-empty `target.ID`.
 
-Citations: `internal/proxy/access.go:17-61`, `internal/proxy/access.go:103-107`, `internal/launcher/server.go:364-410`.
+Citations: `internal/proxy/access.go:17-61`, `internal/proxy/access.go:103-107`, `internal/launcher/server.go:370-449`, `internal/proxy/relay.go:368-464`.
 
 ## Connected to
 

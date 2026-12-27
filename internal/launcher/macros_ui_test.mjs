@@ -13,7 +13,7 @@ const hacksCache = [
   { hack_id: "killaura", name: "KillAura", controls: [{ id: "range", name: "Range", type: "float", value: "3.5" }, { id: "players", name: "Players", type: "bool", value: "false" }] },
 ];
 
-async function load(raw, { refuse = "" } = {}) {
+async function load(raw, { refuse = "", error = "", listed } = {}) {
   const { document, get } = makeDom();
   document.hidden = false;
   const state = { raw, posts: [], saves: 0 };
@@ -24,7 +24,7 @@ async function load(raw, { refuse = "" } = {}) {
       if (body) { state.posts.push(JSON.parse(JSON.stringify(body))); return {}; }
       let list = [];
       try { list = JSON.parse(state.raw).macros; } catch { /* a broken file lists nothing */ }
-      return { raw: state.raw, path: "C:/x/macros.json", macros: list.map((m) => ({ name: m.name, trigger: m.trigger?.type || "manual", steps: m.steps.length })) };
+      return { raw: state.raw, path: "C:/x/macros.json", error, macros: listed || list.map((m) => ({ name: m.name, trigger: m.trigger?.type || "manual", steps: m.steps.length })) };
     },
     fetch: async (_url, opts) => {
       if (refuse) return { ok: false, json: async () => ({ error: refuse }) };
@@ -43,7 +43,8 @@ async function load(raw, { refuse = "" } = {}) {
   const type = (node, value) => { node.value = value; node.dispatchEvent(new Event("input")); };
   const press = async (id, text, nth = 0) => { within(id).filter((n) => n.tag === "button" && n.textContent === text)[nth].click(); await settle(); };
   const save = async () => { get("macro-form").dispatchEvent(new Event("submit", { cancelable: true })); await settle(); };
-  return { get, state, labelled, input, choose, type, press, save, macros: () => JSON.parse(state.raw).macros };
+  const reload = async () => { window.dispatchEvent(new CustomEvent("launcher:job", { detail: "macros" })); await settle(); };
+  return { document, window, get, state, reload, labelled, input, choose, type, press, save, macros: () => JSON.parse(state.raw).macros };
 }
 
 test("a new macro is built from the form and saved next to the others", async () => {
@@ -129,4 +130,78 @@ test("delete asks twice, and a file that cannot be read is never overwritten", a
   const broken = await load('{"macros": [ half');
   assert.equal(broken.get("macro-new").disabled, true);
   assert.match(broken.get("macros-msg").textContent, /can't be read/);
+});
+
+test("a macro can run when a job ends and check whether another is running", async () => {
+  const m = await load('{"macros":[]}');
+  m.get("macro-new").click();
+  m.get("macro-name").value = "Next dig";
+  m.choose(m.labelled("macro-trigger", "When this macro runs"), "on_job_done");
+  assert.equal(m.labelled("macro-trigger", "Job").value, "", "any job until you pick one");
+  m.choose(m.labelled("macro-trigger", "Job"), "miner");
+  m.choose(m.labelled("macro-steps", "What step 1 does"), "if");
+  m.choose(m.labelled("macro-steps", "Condition"), "job_running");
+  m.choose(m.labelled("macro-steps", "Job"), "tunnel");
+  m.choose(m.labelled("macro-steps", "What step 1 does", 1), "wait");
+  await m.save();
+  const [macro] = m.macros();
+  assert.deepEqual(macro.trigger, { type: "on_job_done", job: "miner" });
+  assert.equal(macro.steps.length, 1);
+  assert.deepEqual(macro.steps[0].condition, { type: "job_running", job: "tunnel" });
+  assert.deepEqual(macro.steps[0].steps, [{ type: "wait", ms: 1000 }]);
+  assert.match(m.get("macro-list").textContent, /When a job ends/);
+
+  await m.press("macro-list", "Edit");
+  assert.equal(m.labelled("macro-trigger", "Job").value, "miner");
+  assert.equal(m.labelled("macro-steps", "Job").value, "tunnel");
+});
+
+test("a file that could not be opened is not mistaken for an empty one", async () => {
+  const gone = await load('{"macros":[]}', { error: "open macros.json: access denied" });
+  assert.equal(gone.get("macro-new").disabled, true);
+  assert.match(gone.get("macros-msg").textContent, /can't be read/);
+  assert.equal(gone.get("macro-list").children.length, 0, "and it does not claim there are none");
+});
+
+test("a file with one wrong macro still lists what it holds, with the reason", async () => {
+  const raw = '{"macros":[{"name":"a","steps":[{"type":"wait","ms":1}]},{"name":"b","steps":[{"type":"nope"}]}]}';
+  const m = await load(raw, { error: 'macro "b": unknown step "nope"', listed: [] });
+  assert.match(m.get("macros-msg").textContent, /unknown step "nope"/);
+  assert.deepEqual(m.get("macro-list").children.map((li) => li.children[0].textContent), ["a", "b"]);
+  assert.equal(m.get("macro-new").disabled, false);
+});
+
+test("the list stays put while nothing changed, and only one macro is open at a time", async () => {
+  const m = await load('{"macros":[{"name":"a","steps":[{"type":"wait","ms":1}]},{"name":"b","steps":[{"type":"wait","ms":2}]}]}');
+  const rows = () => m.get("macro-list").children, find = (text) => m.get("macro-list").all().find((n) => n.tag === "button" && n.textContent === text);
+  const before = rows()[0];
+  find("Delete").click(); // armed
+  await m.reload();
+  assert.equal(rows()[0], before, "a refresh with the same answer keeps the buttons");
+  assert.ok(find("Click again to delete"));
+  find("Edit").click();
+  assert.deepEqual(m.get("macro-list").all().filter((n) => n.textContent === "Edit").map((n) => n.disabled), [true, true], "another Edit would throw this one away");
+  m.get("macro-cancel").click();
+  assert.equal(find("Edit").disabled, false);
+});
+
+test("a list in the form keeps the focus after the form is drawn again", async () => {
+  const m = await load('{"macros":[]}');
+  m.get("macro-form").append(m.get("macro-trigger"), m.get("macro-steps"));
+  m.get("macro-new").click();
+  const trigger = () => m.labelled("macro-trigger", "When this macro runs");
+  m.choose(trigger(), "interval");
+  assert.equal(m.document.activeElement, trigger());
+  m.choose(m.labelled("macro-steps", "What step 1 does"), "if");
+  assert.equal(m.document.activeElement, m.labelled("macro-steps", "What step 1 does"));
+});
+
+test("the macro you have open follows a renamed preset", async () => {
+  const mine = { name: "mine", steps: [{ type: "cmd", cmd: ".preset load night" }, { type: "repeat", count: 2, steps: [{ type: "cmd", cmd: ".preset load night" }, { type: "cmd", cmd: ".preset load nightly" }] }] };
+  const m = await load(JSON.stringify({ macros: [mine] }));
+  await m.press("macro-list", "Edit");
+  m.window.dispatchEvent(new CustomEvent("launcher:preset-renamed", { detail: { from: "night", to: "dark" } }));
+  await m.save();
+  const [first, repeat] = m.macros()[0].steps;
+  assert.deepEqual([first.cmd, ...repeat.steps.map((s) => s.cmd)], [".preset load dark", ".preset load dark", ".preset load nightly"]);
 });

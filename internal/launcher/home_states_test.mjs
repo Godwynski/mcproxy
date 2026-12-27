@@ -9,7 +9,7 @@ runInThisContext(await readFile(new URL("./web/parts.js", import.meta.url), "utf
 // Fake DOM just deep enough for home.js: elements keep their text, attributes and children.
 class Element extends EventTarget {
   dataset = {}; hidden = false; disabled = false; value = ""; textContent = ""; title = ""; className = "";
-  attrs = {}; children = [];
+  attrs = {}; style = {}; children = [];
   classList = { toggle() {}, add() {}, remove() {} };
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return this.attrs[k] ?? null; }
@@ -103,6 +103,13 @@ test("Home says when a Realm list is empty, and quick chips report their real on
   assert.deepEqual([fold.hidden, worldLoads], [false, 1]);
   fold.open = false;
 
+  // A Realm list that failed while the proxy was down loads by itself once it answers.
+  realms = Promise.resolve({ items: [], active_id: 0 });
+  healthChanged(null, true);
+  healthChanged(idle, false);
+  await settle(); await settle();
+  assert.match(realmText(), /No Realms on this account/, "no Refresh needed after a restart");
+
   // Presets: Modules broadcasts the one presets fetch; an empty list hides the whole Preset group.
   globalThis.window.dispatchEvent(new CustomEvent("launcher:presets", { detail: [{ name: "pvp", on: [] }] }));
   assert.equal(get("preset-group").hidden, false);
@@ -184,23 +191,26 @@ test("Home says when a Realm list is empty, and quick chips report their real on
   assert.deepEqual(feed[1].children[1].children.map((n) => n.textContent), ["Packet cut armed"]);
   assert.equal(feed[2].className, "warn");
 
-  // Live state: the position button survives polls, and health, food and the hotbar match the game.
+  // Live state: the position button survives polls, and the hotbar and worn gear match the game.
   const vitals = get("vitals");
   const state = { x: -112.4, y: 63.9995, z: 402.8, yaw: 0, health: 5, hunger: 20, dimension: 1, held_slot: 1, items: [{ slot: 1, name: "minecraft:torch", count: 23 }] };
   liveChanged({ in_game: true, state });
   const pos = vitals.querySelector(".pos");
   assert.equal(pos.dataset.xyz, "-113 64 402", "block coordinates round down, not toward zero");
   assert.equal(vitals.querySelector(".where").children[0].textContent, "Nether");
-  const [hearts, food] = vitals.querySelector(".body").children;
-  assert.equal(hearts.getAttribute("aria-label"), "Health 5 of 20");
-  assert.deepEqual(hearts.children.slice(0, 10).map((p) => p.className), ["full", "full", "half", ...Array(7).fill("empty")]);
-  assert.ok(food.children.slice(0, 10).every((p) => p.className === "full"));
   const slots = get("hotbar").children;
   assert.equal(slots.length, 9);
   assert.equal(get("inv-count").textContent, "1 stack, holding torch");
   assert.equal(slots[1].className, "slot held");
   assert.equal(slots[1].title, "Slot 2: torch, 23");
   assert.equal(slots[0].className, "slot empty");
+
+  assert.deepEqual(get("worn").children.map((s) => s.title), ["Hand: torch"]);
+  const gear = { armor: [{ slot: 1, name: "minecraft:elytra", count: 1, durability: 0, max_durability: 432 }, { slot: 3, name: "minecraft:iron_boots", count: 1, durability: 195, max_durability: 195 }], offhand: { slot: 0, name: "minecraft:shield", count: 1, durability: 168, max_durability: 336 } };
+  liveChanged({ in_game: true, state: { ...state, ...gear } });
+  assert.deepEqual(get("worn").children.map((s) => s.title), ["Hand: torch", "Chest: elytra, 0% left", "Feet: iron boots, 100% left", "Off hand: shield, 50% left"]);
+  const wear = get("worn").children.map((s) => s.querySelector(".wear")?.className || "");
+  assert.deepEqual(wear, ["", "wear low", "", "wear"], "only used items carry a bar, and a nearly broken one stands out");
 
   liveChanged({ in_game: true, state: { ...state, x: 10 } });
   assert.equal(vitals.querySelector(".pos"), pos, "a poll must not replace a button the user may be clicking");

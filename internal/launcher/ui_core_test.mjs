@@ -865,3 +865,135 @@ test("a layer cell click marks blocks, unmarks marks and does nothing on air or 
   for (const [c, r] of [[1, 0], [0, 1], [2, 0], [-1, 0], [0, NaN]]) assert.equal(core.autoMineToggle(view, c, r), "");
   assert.equal(core.autoMineToggle(null, 0, 0), "");
 });
+
+test("jobProgress reads how far a job is from its status line", () => {
+  assert.deepEqual(core.jobProgress("Mining: 30 of 120 blocks"), { done: 30, total: 120, percent: 25 });
+  assert.deepEqual(core.jobProgress("1,234 of 2,000 placed"), { done: 1234, total: 2000, percent: 61 }, "thousands separators");
+  assert.deepEqual(core.jobProgress("1 of 1 block"), { done: 1, total: 1, percent: 100 });
+  assert.deepEqual(core.jobProgress("5 left (15 mined)"), { done: 15, total: 20, percent: 75 });
+  assert.equal(core.jobProgress("130 of 120 blocks").percent, 100, "never past the end");
+  for (const nothing of ["", null, undefined, 42, "Digging up", "0 of 0 blocks", "0 left (0 mined)", "3 of 4 chests"]) {
+    assert.equal(core.jobProgress(nothing), null, String(nothing));
+  }
+});
+
+test("spanText says seconds, minutes and hours", () => {
+  const cases = [[0, "0 s"], [20000, "20 s"], [59000, "59 s"], [60000, "1 min"], [180000, "3 min"], [3600000, "1 h"], [3840000, "1 h 4 min"], [-5000, "0 s"], [NaN, "0 s"], [undefined, "0 s"], ["soon", "0 s"]];
+  for (const [ms, want] of cases) assert.equal(core.spanText(ms), want, String(ms));
+});
+
+test("trackRuns notices jobs that began and ended between two polls, keeping the last status", () => {
+  const first = core.trackRuns(new Map(), { running_jobs: ["miner", "tunnel3x3"] }, { miner: "3 of 9 blocks" }, 1000);
+  assert.deepEqual([...first.open.keys()].sort(), ["miner", "tunnel"]);
+  assert.deepEqual([...first.ended], []);
+  // No live state on the next poll: the line it last had is kept, and so is when it began.
+  const second = core.trackRuns(first.open, { running_jobs: ["miner"] }, null, 5000);
+  assert.deepEqual(norm(second.open.get("miner")), { at: 1000, status: "3 of 9 blocks" });
+  assert.deepEqual(norm(second.ended), [{ id: "tunnel", at: 1000, ms: 4000, status: "" }]);
+  const third = core.trackRuns(second.open, {}, undefined, 9000);
+  assert.deepEqual(norm(third.ended), [{ id: "miner", at: 1000, ms: 8000, status: "3 of 9 blocks" }]);
+  assert.equal(third.open.size, 0);
+  const junk = core.trackRuns(new Map(), { running_jobs: "miner" }, null, 1);
+  assert.deepEqual([junk.open.size, junk.ended.length], [0, 0]);
+});
+
+test("jobTotals sums the runs in the history", () => {
+  const run = (ms, id = "miner") => ({ id, ms });
+  assert.equal(core.jobTotals([]), "");
+  assert.equal(core.jobTotals([run(60000)]), "", "one run adds up to nothing");
+  assert.equal(core.jobTotals("broken"), "");
+  assert.equal(core.jobTotals([run(3600000), run(600000), run(undefined)]), "3 runs, 1 h 10 min in all");
+});
+
+test("skyTone follows the dimension, then the height", () => {
+  assert.equal(core.skyTone(1, 200), "nether");
+  assert.equal(core.skyTone(2, -40), "end");
+  assert.deepEqual([58, 57, 0, -1].map((y) => core.skyTone(0, y)), ["sky", "stone", "stone", "deep"]);
+  assert.equal(core.skyTone(0, undefined), "sky");
+  assert.equal(core.skyTone(7, "high"), "sky");
+});
+
+test("hotbarPins takes the first four pinned switches that exist", () => {
+  const hack = (hack_id) => ({ id: "hack_" + hack_id, hack_id, state: "Off" });
+  const coords = { id: "coordinates", state: "Off" };
+  const items = [hack("a"), hack("b"), hack("c"), hack("d"), hack("e"), hack("diamondminer"), coords, { id: "waypoints" }, { ...hack("svc"), service: true }];
+  const ids = (list) => [...list].map((m) => m.hack_id || m.id);
+  assert.deepEqual(ids(core.hotbarPins(items, ["gone", "diamondminer", "svc", "w:waypoints", "b", "b", "w:coordinates", "a", "c", "d"])), ["b", "coordinates", "a", "c"]);
+  assert.deepEqual(ids(core.hotbarPins(items, ["coordinates"])), [], "a world tool is pinned as w:id");
+  assert.deepEqual(ids(core.hotbarPins(items, ["a", "b", "c"], 2)), ["a", "b"]);
+  assert.deepEqual(ids(core.hotbarPins([hack("killaura"), hack("x")], null)), ["killaura"], "starter pins until you choose");
+  assert.deepEqual(ids(core.hotbarPins(items, [])), [], "unpinning everything is a choice");
+  assert.deepEqual(ids(core.hotbarPins(undefined, ["a"])), []);
+  assert.deepEqual(ids(core.hotbarPins(items, [null, 5, {}])), []);
+});
+
+test("routeSteps marks the first step that is not ready and leaves the later ones waiting", () => {
+  const check = (id, state, detail = id + " detail") => ({ id, state, detail });
+  const states = (health) => core.routeSteps(health).map((s) => s.state);
+  const good = [check("proxy", "ready"), check("adb", "ready"), check("tcp", "ready"), check("udp", "disabled"), check("upstream", "ready")];
+  assert.deepEqual(norm(core.routeSteps({ checks: good }).map((s) => [s.label, s.state, s.icon, s.word])),
+    ["Proxy", "MuMu", "Game link", "World"].map((l) => [l, "ok", "check", ", ready"]));
+
+  const broken = core.routeSteps({ checks: good.map((c) => (c.id === "adb" ? check("adb", "problem", "MuMu is closed.") : c)) });
+  assert.deepEqual(norm(broken.map((s) => s.state)), ["ok", "err", "off", "off"]);
+  assert.deepEqual([broken[1].detail, broken[1].icon, broken[1].word, broken[2].word], ["MuMu is closed.", "warn", ", problem", ", waiting"]);
+
+  const half = core.routeSteps({ checks: [check("proxy", "ready"), check("adb", "ready"), check("tcp", "ready"), check("udp", "unknown", "Not mapped yet.")] });
+  assert.deepEqual(norm(half.map((s) => s.state)), ["ok", "ok", "off", "off"]);
+  assert.equal(half[2].detail, "Not mapped yet.");
+  assert.equal(half[3].detail, "");
+  for (const nothing of [null, undefined, {}, { checks: "no" }]) assert.deepEqual(norm(states(nothing)), ["off", "off", "off", "off"]);
+});
+
+test("wearLeft and wornItems describe what wears out and what you have on", () => {
+  assert.equal(core.wearLeft({ durability: 50, max_durability: 200 }), 25);
+  assert.equal(core.wearLeft({ durability: 300, max_durability: 200 }), 100);
+  assert.equal(core.wearLeft({ durability: -1, max_durability: 200 }), 0);
+  assert.equal(core.wearLeft({ max_durability: 10 }), 0);
+  for (const it of [null, undefined, {}, { durability: 5 }, { max_durability: "x" }]) assert.equal(core.wearLeft(it), null);
+
+  const state = { armor: [{ slot: 3, name: "boots" }, { name: "plate" }, null, { slot: 9, name: "odd" }, { slot: 0, name: "" }], offhand: { name: "totem" } };
+  assert.deepEqual(norm(core.wornItems(state).map(([where, it]) => [where, it.name])), [["Feet", "boots"], ["Chest", "plate"], ["Worn", "odd"], ["Off hand", "totem"]]);
+  for (const none of [null, undefined, {}, { armor: "iron" }, { offhand: {} }]) assert.deepEqual(norm(core.wornItems(none)), []);
+});
+
+test("coordsIn takes coordinates however they were copied, and nothing with other words", () => {
+  const at = (t) => norm(core.coordsIn(t));
+  assert.deepEqual(at("120 64 -300"), { x: 120, y: 64, z: -300 });
+  assert.deepEqual(at("X: 120, Z: -300"), { x: 120, y: null, z: -300 });
+  assert.deepEqual(at("  (120, 64, -300) "), { x: 120, y: 64, z: -300 });
+  assert.deepEqual(at("x=1.9 y=70.2 z=-0.5"), { x: 1, y: 70, z: -1 }, "the block you stand in");
+  assert.deepEqual(at("[10; -20]"), { x: 10, y: null, z: -20 });
+  for (const bad of ["", "   ", null, undefined, "5", "1 2 3 4", "go to 1 2", "fly", "- - -", "99999999 0", "1e9 2"]) {
+    assert.equal(core.coordsIn(bad), null, String(bad));
+  }
+});
+
+test("normalizePrefs falls back one value at a time", () => {
+  const def = { size: "normal", sound: false, notify: false, scenery: true };
+  for (const bad of [null, undefined, "large", 5]) assert.deepEqual(norm(core.normalizePrefs(bad)), def);
+  assert.deepEqual(norm(core.normalizePrefs({ size: "huge", sound: "yes", notify: true, scenery: false, extra: 1 })), { ...def, notify: true, scenery: false });
+  assert.deepEqual(norm(core.normalizePrefs({ size: "large", sound: true })), { ...def, size: "large", sound: true });
+  assert.notEqual(core.normalizePrefs(null), core.DEFAULT_PREFS, "a copy, never the defaults themselves");
+});
+
+test("macros can wait for each job by the id the proxy uses", () => {
+  assert.deepEqual(norm(core.MACRO_JOBS), [
+    ["", "any job"], ["miner", "Diamond Miner"], ["area", "Area Mine"], ["automine", "Auto Mine"], ["place", "Auto Place"], ["tunnel", "Tunnel"],
+    ["surface", "Surface"], ["build", "AutoBuild"], ["move", "Move"], ["elytra", "Elytra flight"], ["organize", "Organizer"],
+  ]);
+});
+
+test("moduleMatches wants every word, in any order, spaced or not", () => {
+  const spaced = { hack_id: "autoeat", name: "Auto Eat", category: "Hacks · Player", description: "Eats when hungry." };
+  const joined = { hack_id: "x1", name: "AutoEat" };
+  for (const q of ["autoeat", "auto eat", "eat auto", "AUTO  EAT ", "auto-eat"]) {
+    assert.equal(core.moduleMatches(spaced, q), true, "Auto Eat / " + q);
+    assert.equal(core.moduleMatches(joined, q), true, "AutoEat / " + q);
+  }
+  assert.equal(core.moduleMatches(spaced, "hungry eats"), true, "words from the description");
+  assert.equal(core.moduleMatches(spaced, "auto fly"), false, "every word has to be there");
+  for (const q of ["", "   ", null, undefined]) assert.equal(core.moduleMatches(spaced, q), true, "nothing typed hides nothing");
+  assert.equal(core.moduleMatches(spaced, "!!!"), false);
+  assert.equal(core.moduleMatches({}, "eat"), false);
+});

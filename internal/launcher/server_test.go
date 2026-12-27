@@ -283,7 +283,7 @@ func TestLauncherListsHacksWithSettingsAndActions(t *testing.T) {
 		t.Fatalf("keybinds UI missing from index page (scripts %v)", seen)
 	}
 	css := get("/style.css")
-	for _, path := range []string{"/fonts/handjet.woff2", "/fonts/atkinson-next.woff2"} {
+	for _, path := range []string{"/fonts/jersey-10.woff2", "/fonts/rubik.woff2"} {
 		if font := get(path); font.Code != http.StatusOK || !strings.HasPrefix(font.Body.String(), "wOF2") {
 			t.Fatalf("%s not served: %d", path, font.Code)
 		}
@@ -432,8 +432,8 @@ func TestLauncherDefaultsAndUTF8Charset(t *testing.T) {
 			t.Fatalf("%s /map.html returned %d with %d bytes", method, w.Code, w.Body.Len())
 		}
 	}
-	if font := get("/fonts/handjet.woff2"); font.Code != http.StatusOK || !strings.Contains(font.Header().Get("Content-Type"), "woff2") {
-		t.Fatalf("GET /fonts/handjet.woff2 Content-Type = %q, want a woff2 font type", font.Header().Get("Content-Type"))
+	if font := get("/fonts/jersey-10.woff2"); font.Code != http.StatusOK || !strings.Contains(font.Header().Get("Content-Type"), "woff2") {
+		t.Fatalf("GET /fonts/jersey-10.woff2 Content-Type = %q, want a woff2 font type", font.Header().Get("Content-Type"))
 	}
 
 	// All shell routes serve the single-page app shell and have no duplicate id attributes.

@@ -177,5 +177,7 @@
 
   let lastHackCount = -1;
   onModules(() => { if (hacksCache.length !== lastHackCount) { lastHackCount = hacksCache.length; render(); } });
-  request("/api/binds").then(apply).catch((e) => { feedback.textContent = e.message; });
+  const loadBinds = () => request("/api/binds").then(apply).catch((e) => { feedback.textContent = e.message; });
+  window.addEventListener("launcher:restored", loadBinds);
+  loadBinds();
 })();

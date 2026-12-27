@@ -179,6 +179,7 @@ func (m *AutoBuilder) landedLate(w *World, pos mcstructure.Pos, rid uint32) {
 	if classifyBuilderBlock(inf.meta.block, rid, m.blockName(rid), true) != cellDone {
 		return
 	}
+	m.journalChange(pos, inf.meta.before, rid)
 	delete(m.lateDrops, pos)
 	m.places.clearSkip(pos)
 	delete(m.attempts, pos)
@@ -227,8 +228,9 @@ func (m *AutoBuilder) placeBatch(ctx Ctx, w *World, p *packet.PlayerAuthInput, f
 		use := clickBlockUse(w, sup, c.plan.Face, clicked, slot, item, p.Position)
 		_ = ctx.SendToServer(&packet.InventoryTransaction{TransactionData: &use})
 		m.places.send(c.block.Pos, p.Tick, slot, builderPlaceMeta{
-			block: c.block,
-			left:  m.itemsLeft(w, c.block),
+			block:  c.block,
+			left:   m.itemsLeft(w, c.block),
+			before: m.blockID(w, c.block.Pos),
 		})
 		m.attempts[c.block.Pos]++
 	}

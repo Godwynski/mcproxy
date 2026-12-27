@@ -123,23 +123,29 @@ func (c BuilderConfig) PlacementOrigin(s *mcstructure.Structure) (mcstructure.Po
 	}
 	anchor := s.TransformLocal(c.LocalAnchor, c.Rotation, c.Mirror)
 	x, y, z := int64(c.Anchor.X)-int64(anchor.X), int64(c.Anchor.Y)-int64(anchor.Y), int64(c.Anchor.Z)-int64(anchor.Z)
-	var low, high int64
-	switch c.Dimension {
-	case packet.DimensionOverworld:
-		low, high = -64, 319
-	case packet.DimensionNether:
-		low, high = 0, 127
-	case packet.DimensionEnd:
-		low, high = 0, 255
-	default:
+	low, high, ok := buildRange(c.Dimension)
+	if !ok {
 		return mcstructure.Pos{}, errors.New("choose a supported Bedrock dimension")
 	}
 	const border = 29_999_984
 	if x < -border || z < -border || x+int64(size[0])-1 > border || z+int64(size[2])-1 > border ||
-		y < low || y+int64(size[1])-1 > high {
+		y < int64(low) || y+int64(size[1])-1 > int64(high) {
 		return mcstructure.Pos{}, errors.New("structure extends outside the dimension’s Survival build bounds")
 	}
 	return mcstructure.Pos{X: int32(x), Y: int32(y), Z: int32(z)}, nil
+}
+
+// buildRange is the lowest and highest Y a block can have in a dimension; ok is false for an unknown one.
+func buildRange(dim int32) (low, high int32, ok bool) {
+	switch dim {
+	case packet.DimensionOverworld:
+		return -64, 319, true
+	case packet.DimensionNether:
+		return 0, 127, true
+	case packet.DimensionEnd:
+		return 0, 255, true
+	}
+	return 0, 0, false
 }
 
 func builderContainsLocal(p mcstructure.Pos, size [3]int32) bool {
@@ -312,6 +318,7 @@ func (m *Manager) BindBuilderJob(library mcstructure.Library, path string) error
 		return errors.New("AutoBuild is unavailable")
 	}
 	b.jobLibrary, b.jobPath = library, path
+	b.journal.open(path)
 	if path == "" {
 		return nil
 	}
@@ -379,7 +386,7 @@ func (b *AutoBuilder) prepareJob(config BuilderConfig) (*mcstructure.Blueprint, 
 			break
 		}
 	}
-	if !selected {
+	if !selected && !(config.Terrain && structure.HasAir()) { // a plan may only clear blocks away
 		return nil, nil, errors.New("the selected area has no placeable blocks")
 	}
 	return bp, structure, nil
@@ -435,7 +442,7 @@ func (b *AutoBuilder) checkpoint() error {
 		return nil
 	}
 	b.job.Placed = b.placedCount
-	return b.persistJob(b.job)
+	return errors.Join(b.persistJob(b.job), b.journal.save(b.job.State != "running"))
 }
 
 func (b *AutoBuilder) activateJob(w *World) {

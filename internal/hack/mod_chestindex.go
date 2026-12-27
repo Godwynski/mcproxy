@@ -349,6 +349,22 @@ func (m *ChestIndex) saveLocked() {
 	m.dirty = false
 }
 
+// Forget drops the container at this position and saves, reporting whether it was indexed.
+func (m *ChestIndex) Forget(dim, x, y, z int32) (bool, error) {
+	key := chestindexKey(dim, x, y, z)
+	m.mu.Lock()
+	_, ok := m.entries[key]
+	if ok {
+		delete(m.entries, key)
+		m.changedLocked()
+	}
+	m.mu.Unlock()
+	if !ok {
+		return false, nil
+	}
+	return true, m.Flush()
+}
+
 // Search returns all indexed containers matching query (fuzzy/partial item name).
 // If query is empty, all non-empty containers are returned. If dim is non-nil, results are filtered to *dim.
 func (m *ChestIndex) Search(query string, dim *int32) []ChestMatch {

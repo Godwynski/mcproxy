@@ -298,9 +298,17 @@ func (m *PacketMove) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet
 	return out, false
 }
 
-func (m *PacketMove) OnServerPacket(_ Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
+func (m *PacketMove) OnServerPacket(ctx Ctx, w *World, pk packet.Packet) (packet.Packet, bool) {
 	if m.pup.onServer(w, pk) {
 		return nil, true
+	}
+	switch pk.(type) {
+	case *packet.ChangeDimension, *packet.Respawn:
+		if m.busy() {
+			m.pup.engaged = false // finish would pull the player back to where the walk was
+			m.pup.body.feet = w.Self.Feet()
+			m.finish(ctx, w, "stopped, the game moved you: now")
+		}
 	}
 	return pk, false
 }

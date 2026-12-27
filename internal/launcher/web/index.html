@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>mcproxy</title>
   <link rel="icon" type="image/svg+xml" href="/img/logo.svg">
-  <link rel="preload" href="/fonts/atkinson-next.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/fonts/handjet.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/rubik.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/jersey-10.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/icons.css">
   <link rel="stylesheet" href="/views.css">
@@ -14,13 +14,18 @@
   <script src="/parts.js" defer></script>
   <script src="/ui.js" defer></script>
   <script src="/strata.js" defer></script>
+  <script src="/prefs.js" defer></script>
+  <script src="/hud.js" defer></script>
   <script src="/home.js" defer></script>
   <script src="/jobs.js" defer></script>
   <script src="/automine.js" defer></script>
+  <script src="/organizer.js" defer></script>
+  <script src="/builder.js" defer></script>
   <script src="/macros.js" defer></script>
   <script src="/mods.js" defer></script>
   <script src="/binds.js" defer></script>
   <script src="/end-cities.js" defer></script>
+  <script src="/slime.js" defer></script>
   <script src="/places.js" defer></script>
   <script src="/map.js" defer></script>
   <script src="/autobuild-core.js" defer></script>
@@ -30,15 +35,20 @@
 <body>
   <a class="skip" href="#main">Skip to content</a>
 
-  <!-- The core sample: live depth, always on screen. -->
-  <aside id="core" class="core" aria-label="Depth">
-    <a class="brand" href="/" title="mcproxy"><img class="logo" src="/img/logo.svg" width="28" height="28" alt="mcproxy"></a>
-    <div class="core-body">
-      <canvas id="core-canvas" width="8" height="112" aria-hidden="true"></canvas>
-      <ol id="core-marks" class="core-marks"></ol>
-      <div id="core-you" class="core-you" role="img" aria-label="Your height" hidden><span id="core-y"></span></div>
+  <!-- What you are connected to, the way to find anything, and how many panes. -->
+  <header class="top">
+    <a class="brand" href="/" title="Home"><img class="logo" src="/img/logo.svg" width="28" height="28" alt="mcproxy"></a>
+    <button id="conn" class="conn" type="button" data-state="warn" aria-haspopup="dialog" aria-controls="conn-pop" title="Connection details">
+      <span class="dot" aria-hidden="true"></span><span id="conn-text">Connecting…</span>
+    </button>
+    <button id="quick-play" class="btn primary" type="button" hidden>Play</button>
+    <button id="open-palette" class="find" type="button" title="Search every view, job, module and action, or paste coordinates (Ctrl+K)"><i class="ic sm ic-search"></i><span class="find-text">Find anything</span> <kbd>Ctrl K</kbd></button>
+    <div class="panes-pick" role="group" aria-label="Number of panes">
+      <button type="button" data-panes="1" aria-label="One pane" title="One pane"><svg viewBox="0 0 18 12" width="18" height="12" aria-hidden="true"><path d="M0 0h18v12H0z" fill="currentColor"/></svg></button>
+      <button type="button" data-panes="2" aria-label="Two panes" title="Two panes"><svg viewBox="0 0 18 12" width="18" height="12" aria-hidden="true"><path d="M0 0h8v12H0zM10 0h8v12h-8z" fill="currentColor"/></svg></button>
+      <button type="button" data-panes="3" aria-label="Three panes" title="Three panes"><svg viewBox="0 0 18 12" width="18" height="12" aria-hidden="true"><path d="M0 0h4v12H0zM7 0h4v12H7zM14 0h4v12h-4z" fill="currentColor"/></svg></button>
     </div>
-  </aside>
+  </header>
 
   <div class="sheet">
     <div id="stale" class="stale" role="alert" hidden>
@@ -49,35 +59,23 @@
 
     <main id="main" class="workspace" tabindex="-1">
       <div class="pane" data-slot="0">
-        <nav class="pane-nav" aria-label="First pane">
-          <a href="/" data-view="home" title="Alt+1">Home</a>
-          <a href="/modules" data-view="modules" title="Alt+2">Modules <span class="n"></span></a>
-          <a href="/jobs" data-view="jobs" title="Alt+3">Jobs <span class="n jobs-n"></span></a>
-          <a href="/map" data-view="map" title="Alt+4">Map</a>
-          <a href="/system" data-view="system" title="Alt+5">System <span class="n chat-n"></span></a>
-        </nav>
+        <header class="pane-h"><select class="pane-view" aria-label="First pane shows">
+          <option value="home">Home</option><option value="modules">Modules</option><option value="jobs">Jobs</option><option value="map">Map</option><option value="system">System</option>
+        </select></header>
         <div class="pane-body"></div>
       </div>
       <div class="divider" data-after="0" role="separator" aria-orientation="vertical" aria-label="Resize first and second pane" tabindex="0"></div>
       <div class="pane" data-slot="1">
-        <nav class="pane-nav" aria-label="Second pane">
-          <a href="/" data-view="home" title="Alt+1">Home</a>
-          <a href="/modules" data-view="modules" title="Alt+2">Modules <span class="n"></span></a>
-          <a href="/jobs" data-view="jobs" title="Alt+3">Jobs <span class="n jobs-n"></span></a>
-          <a href="/map" data-view="map" title="Alt+4">Map</a>
-          <a href="/system" data-view="system" title="Alt+5">System <span class="n chat-n"></span></a>
-        </nav>
+        <header class="pane-h"><select class="pane-view" aria-label="Second pane shows">
+          <option value="home">Home</option><option value="modules">Modules</option><option value="jobs">Jobs</option><option value="map">Map</option><option value="system">System</option>
+        </select></header>
         <div class="pane-body"></div>
       </div>
       <div class="divider" data-after="1" role="separator" aria-orientation="vertical" aria-label="Resize second and third pane" tabindex="0"></div>
       <div class="pane" data-slot="2">
-        <nav class="pane-nav" aria-label="Third pane">
-          <a href="/" data-view="home" title="Alt+1">Home</a>
-          <a href="/modules" data-view="modules" title="Alt+2">Modules <span class="n"></span></a>
-          <a href="/jobs" data-view="jobs" title="Alt+3">Jobs <span class="n jobs-n"></span></a>
-          <a href="/map" data-view="map" title="Alt+4">Map</a>
-          <a href="/system" data-view="system" title="Alt+5">System <span class="n chat-n"></span></a>
-        </nav>
+        <header class="pane-h"><select class="pane-view" aria-label="Third pane shows">
+          <option value="home">Home</option><option value="modules">Modules</option><option value="jobs">Jobs</option><option value="map">Map</option><option value="system">System</option>
+        </select></header>
         <div class="pane-body"></div>
       </div>
 
@@ -88,14 +86,16 @@
         <p id="home-wait" class="muted">Checking the connection…</p>
 
         <!-- Shown when not in game -->
-        <section id="connect" class="join" aria-labelledby="connect-h" hidden>
+        <section id="connect" class="win join" aria-labelledby="connect-h" hidden>
           <h2 id="connect-h" class="sr-only">Join a world</h2>
           <button id="current-play" class="play" type="button" disabled>Play</button>
+          <ol id="join-route" class="route" aria-label="Connection steps"></ol>
           <dl id="join-faults" class="checks"></dl>
           <div class="block-h"><h3>Realms</h3>
             <button id="refresh-realms" class="btn sm" type="button">Refresh</button>
             <button id="open-game" class="btn sm" type="button">Open Minecraft only</button></div>
           <ul id="realm-list" class="rows"></ul>
+          <p id="last-session" class="last-session" hidden></p>
           <details id="worlds-fold" class="fold">
             <summary>Local worlds and saved targets</summary>
             <ul id="world-list" class="rows"></ul>
@@ -105,20 +105,29 @@
 
         <!-- Shown in game -->
         <section id="cockpit" class="cockpit" aria-label="In-game status" hidden>
-          <div id="vitals" class="vitals" aria-live="off"></div>
-          <section id="home-jobs" aria-labelledby="home-jobs-h" hidden>
+          <section class="win you" aria-label="Where you are">
+            <div id="vitals" class="vitals" aria-live="off"></div>
+            <div id="worn" class="worn" role="group" aria-label="In your hands and worn"></div>
+            <!-- Your height against the levels that matter. -->
+            <aside id="core" class="core" aria-label="Depth">
+              <canvas id="core-canvas" width="4" height="40" aria-hidden="true"></canvas>
+              <ol id="core-marks" class="core-marks"></ol>
+              <div id="core-you" class="core-you" role="img" aria-label="Your height" hidden><span id="core-y"></span></div>
+            </aside>
+          </section>
+          <section id="home-jobs" class="win" aria-labelledby="home-jobs-h" hidden>
             <div class="block-h"><h3 id="home-jobs-h">Jobs</h3></div>
             <ul id="running" class="job-rows"></ul>
           </section>
 
-          <section class="quick" aria-labelledby="quick-h">
+          <section class="win quick" aria-labelledby="quick-h">
             <div class="block-h"><h3 id="quick-h">Switches</h3>
               <span id="preset-group" class="line" hidden><span class="lbl">Presets</span>
               <span id="preset-quick" class="chips"></span></span></div>
             <div id="quick-chips" class="tiles"></div>
           </section>
 
-          <section class="sight" aria-labelledby="sight-h">
+          <section class="win sight" aria-labelledby="sight-h">
             <div class="block-h"><h3 id="sight-h">X-ray</h3></div>
             <div class="line">
               <div class="seg" role="group" aria-label="What X-ray shows">
@@ -138,7 +147,7 @@
           </section>
 
           <div class="split">
-            <section id="mini-map-dock" class="mini" aria-labelledby="mini-map-heading">
+            <section id="mini-map-dock" class="win mini" aria-labelledby="mini-map-heading">
               <div class="block-h">
                 <h3 id="mini-map-heading">Nearby</h3>
                 <button id="mini-wp-here" class="btn sm" type="button">Add waypoint</button>
@@ -163,7 +172,7 @@
               <p id="mini-map-status" class="small muted"></p>
             </section>
 
-            <section class="feed-box" aria-labelledby="feed-h">
+            <section class="win feed-box" aria-labelledby="feed-h">
               <div class="block-h"><h3 id="feed-h">Activity</h3>
                 <button id="feed-chat" class="btn sm" type="button" aria-pressed="true" title="Show the game chat in Activity">Chat</button>
                 <button id="feed-clear" class="btn sm" type="button">Clear</button></div>
@@ -175,9 +184,9 @@
             </section>
           </div>
 
-          <details id="inv-fold" class="fold">
+          <details id="inv-fold" class="win fold">
             <summary>Inventory <span id="inv-count" class="muted"></span></summary>
-            <div id="hotbar" class="hotbar" aria-label="Hotbar"></div>
+            <div id="hotbar" class="hotbar" aria-label="Items in your hotbar"></div>
             <ol id="inv-list" class="inv"></ol>
           </details>
         </section>
@@ -185,6 +194,7 @@
 
       <!-- ========== MODULES: one tile per module; tasks live in Jobs ========== -->
       <section id="view-modules" class="view" data-view="modules" aria-label="Modules" hidden>
+        <div class="win mods-win">
         <div class="filters">
           <label for="mod-search" class="sr-only">Search modules</label>
           <input id="mod-search" class="txt" type="search" placeholder="Search modules" title="Press / to jump here. Searches names and settings. Enter toggles a single match." autocomplete="off">
@@ -199,10 +209,13 @@
           <form id="preset-save" class="inline-form">
             <input id="preset-name" class="txt sm" maxlength="32" placeholder="Name" aria-label="Preset name">
             <button id="preset-save-btn" class="btn sm" type="submit">Save what is on now</button>
+            <button id="preset-import-btn" class="btn sm" type="button" title="Add a preset from a file">Import</button>
+            <input id="preset-file" type="file" accept=".json,application/json" aria-label="Preset file" hidden>
           </form>
           <span id="presets-msg" class="muted small" role="status"></span>
         </div>
         <p id="addon-note" class="muted small" hidden></p>
+        </div>
         <!-- One module's settings at a time, docked under the tiles so the tiles never move. -->
         <section id="mod-sheet" class="tray" aria-labelledby="mod-sheet-name" tabindex="-1" hidden>
           <header class="tray-h">
@@ -215,6 +228,7 @@
           <footer class="tray-foot">
             <button id="mod-sheet-pin" class="btn sm pin" type="button"></button>
             <button id="mod-sheet-key" class="btn sm" type="button"></button>
+            <button id="mod-sheet-reset" class="btn sm" type="button" hidden></button>
             <button id="mod-sheet-default" class="btn sm" type="button">World default</button>
           </footer>
         </section>
@@ -223,8 +237,13 @@
       <!-- ========== JOBS: every task, one panel at a time ========== -->
       <section id="view-jobs" class="view" data-view="jobs" aria-label="Jobs" hidden>
         <div class="jobs-layout">
-        <nav id="job-strip" class="job-strip" aria-label="Jobs"></nav>
-        <div class="job-stage">
+        <div class="win job-side">
+          <nav id="job-strip" class="job-strip" aria-label="Jobs"></nav>
+          <details id="runs-fold" class="fold"><summary>Recent runs</summary>
+            <ol id="runs-list" class="runs"></ol>
+          </details>
+        </div>
+        <div class="win job-stage">
           <p id="jobs-note" class="note" hidden></p>
           <section id="job-miner" class="job-panel" data-job="miner" aria-labelledby="job-miner-h" hidden>
             <header class="job-head"><h2 id="job-miner-h">Diamond Miner</h2><span id="miner-line" class="task-state" role="status"></span></header>
@@ -320,7 +339,7 @@
                 <div id="am-nearby" class="chips"></div>
               </div>
             </div>
-            <form id="am-form" class="job-sec"><span class="lbl"><b>2</b> By position</span>
+            <form id="am-form" class="job-sec" data-xyz="am-x am-y am-z"><span class="lbl"><b>2</b> By position</span>
               <label class="fl">X <input id="am-x" class="num sm" inputmode="numeric" autocomplete="off"></label>
               <label class="fl">Y <input id="am-y" class="num sm" inputmode="numeric" autocomplete="off"></label>
               <label class="fl">Z <input id="am-z" class="num sm" inputmode="numeric" autocomplete="off"></label>
@@ -340,6 +359,103 @@
               <div class="job-settings" data-settings-for="automine"><p class="muted small">Start proxy.exe to load these settings.</p></div>
             </details>
             <ol class="feed job-log" data-log="automine" aria-label="Auto Mine log"></ol>
+          </section>
+          <section id="job-builder" class="job-panel" data-job="builder" aria-labelledby="job-builder-h" hidden>
+            <header class="job-head"><h2 id="job-builder-h">Builder</h2><span id="bt-line" class="task-state" role="status"></span></header>
+            <p id="bt-off" class="note" role="status" hidden></p>
+            <div id="bt-job" class="bt-job" hidden>
+              <span id="bt-job-text" role="status"></span>
+              <button id="bt-job-open" class="btn sm" type="button">Open AutoBuild</button>
+              <button id="bt-job-stop" class="btn danger" type="button">Stop building</button>
+            </div>
+            <div class="job-sec"><span class="lbl"><b>1</b> Tool</span>
+              <div id="bt-tools" class="bt-tools" role="group" aria-label="Builder tool"></div>
+              <button id="bt-on" class="btn sm" type="button" hidden>Turn the Builder on</button>
+            </div>
+            <div class="job-sec"><span class="lbl"><b>2</b> Points</span>
+              <p id="bt-hint" class="bt-full" role="status"></p>
+              <p id="bt-points" class="bt-full num-text"></p>
+              <button id="bt-aim" class="btn sm" type="button">Where I look</button>
+              <button id="bt-feet" class="btn sm" type="button">My feet</button>
+              <button id="bt-cancel" class="btn sm" type="button">Clear points</button>
+              <details class="fold bt-full"><summary>Type coordinates</summary>
+                <form id="bt-at" class="bt-row">
+                  <label class="fl">Point <select id="bt-at-point" class="sel sm"><option value="0">The next one</option><option value="1">First</option><option value="2">Second</option></select></label>
+                  <label class="fl">X <input id="bt-x" class="num sm" type="number" step="1"></label>
+                  <label class="fl">Y <input id="bt-y" class="num sm" type="number" step="1"></label>
+                  <label class="fl">Z <input id="bt-z" class="num sm" type="number" step="1"></label>
+                  <button id="bt-here" class="btn sm" type="button">Here</button>
+                  <button id="bt-set" class="btn sm" type="submit">Set point</button>
+                </form>
+              </details>
+            </div>
+            <div id="bt-changes" class="job-sec"><span class="lbl"><b>3</b> Changes</span>
+              <p id="bt-none" class="muted bt-full" hidden></p>
+              <div id="bt-replace" class="bt-row"><label class="fl">Replace <select id="bt-from" class="sel sm"></select></label></div>
+              <div id="bt-target" class="bt-row"><label class="fl">With <select id="bt-to" class="sel sm"></select></label>
+                <label id="bt-level-row" class="fl">Floor at Y <input id="bt-level" class="num" type="number" placeholder="first point"></label>
+              </div>
+              <div id="bt-blocks" class="bt-row">
+                <div class="seg" role="group" aria-label="Blocks to build with"><button type="button" data-bt-blocks="held">Held block</button><button type="button" data-bt-blocks="mix">A mix</button><button type="button" data-bt-blocks="gradient">Bottom to top</button></div>
+                <span id="bt-held" class="muted small"></span>
+                <ul id="bt-mix" class="bt-list bt-full"></ul>
+                <button id="bt-mix-add" class="btn sm" type="button">Add a block</button>
+              </div>
+              <div id="bt-fill" class="bt-row">
+                <div class="seg" role="group" aria-label="Full or hollow"><button type="button" data-bt-hollow="false">Full</button><button type="button" data-bt-hollow="true">Hollow</button></div>
+                <label id="bt-thick-row" class="fl">Walls <input id="bt-thickness" class="num sm" type="number" min="1" max="16"> thick</label>
+              </div>
+              <div id="bt-sizes" class="bt-row">
+                <label id="bt-height-row" class="fl"><span id="bt-height-label">Height</span> <input id="bt-height" class="num" type="number" min="0" max="256" placeholder="as tapped"></label>
+                <label id="bt-limit-row" class="fl">At most <input id="bt-limit" class="num" type="number" min="1" max="4096"> blocks</label>
+              </div>
+              <div id="bt-checks" class="bt-row"><label class="fl"><input id="bt-clear" type="checkbox"> Break what is in the way</label></div>
+              <details id="bt-more" class="fold bt-full"><summary id="bt-more-h">Turn, copy, move</summary>
+              <div id="bt-turns" class="bt-row">
+                <label class="fl">Turn <select id="bt-rotation" class="sel sm"><option value="0">Not turned</option><option value="90">Quarter turn</option><option value="180">Half turn</option><option value="270">Three quarters</option></select></label>
+                <label class="fl">Mirror <select id="bt-mirror" class="sel sm"><option value="none">Off</option><option value="x">East to west</option><option value="z">North to south</option></select></label>
+                <label class="fl">Around the middle <select id="bt-symmetry" class="sel sm"><option value="none">Off</option><option value="x">East and west</option><option value="z">North and south</option><option value="both">Mirrored four times</option><option value="radial">All four sides</option></select></label>
+              </div>
+              <div id="bt-repeat" class="bt-row">
+                <label class="fl">Repeat <input id="bt-times" class="num sm" type="number" min="1" max="1000"> times</label>
+                <span id="bt-steps" class="bt-row">
+                  <label class="fl">every <input id="bt-step-x" class="num sm" type="number" aria-label="Blocks east between copies"> east</label>
+                  <label class="fl"><input id="bt-step-y" class="num sm" type="number" aria-label="Blocks up between copies"> up</label>
+                  <label class="fl"><input id="bt-step-z" class="num sm" type="number" aria-label="Blocks south between copies"> south</label>
+                </span>
+              </div>
+              <div id="bt-nudge" class="bt-row">
+                <label class="fl">Nudge by <input id="bt-count" class="num sm" type="number" min="1" max="64" value="1"></label>
+                <span class="bt-row"><button class="btn sm" type="button" data-bt-nudge="north">North</button><button class="btn sm" type="button" data-bt-nudge="south">South</button><button class="btn sm" type="button" data-bt-nudge="west">West</button><button class="btn sm" type="button" data-bt-nudge="east">East</button><button class="btn sm" type="button" data-bt-nudge="up">Up</button><button class="btn sm" type="button" data-bt-nudge="down">Down</button></span>
+              </div>
+                <div id="bt-inside-row" class="bt-row"><label class="fl"><input id="bt-inside" type="checkbox"> Start inside the tapped block</label></div>
+              </details>
+              <button id="bt-copy" class="btn sm" type="button">Copy the box again</button>
+            </div>
+            <div id="bt-plan-sec" class="job-sec"><span class="lbl"><b>4</b> Plan</span>
+              <p id="bt-plan" class="bt-full" role="status"></p>
+              <ul id="bt-materials" class="bt-list bt-full"></ul>
+              <ul id="bt-warnings" class="bt-list bt-full bt-warnings"></ul>
+            </div>
+            <div id="bt-go-sec" class="job-sec job-go"><span class="lbl"><b>5</b> Build</span>
+              <div class="seg" role="group" aria-label="How to build"><button type="button" data-bt-walk="false">Place as I walk</button><button type="button" data-bt-walk="true">Walk for me</button></div>
+              <span class="bt-row bt-full">
+                <button id="bt-build" class="btn primary big" type="button">Build</button>
+                <button id="bt-undo" class="btn" type="button">Undo</button>
+                <button id="bt-redo" class="btn" type="button">Redo</button>
+              </span>
+              <p id="bt-say" class="bt-full" role="status"></p>
+              <details class="fold bt-full"><summary>Save to library</summary>
+              <form id="bt-save" class="bt-row">
+                <label class="fl">Name <input id="bt-name" class="txt sm" type="text" maxlength="80" spellcheck="false"></label>
+                <button id="bt-save-btn" class="btn sm" type="submit">Save to library</button>
+              </form>
+              </details>
+            </div>
+            <details class="fold job-adv"><summary>All settings</summary>
+              <div class="job-settings" data-settings-for="buildtool"><p class="muted small">Start proxy.exe to load these settings.</p></div>
+            </details>
+            <ol class="feed job-log" data-log="builder" aria-label="Builder log"></ol>
           </section>
           <section id="job-place" class="job-panel" data-job="place" aria-labelledby="job-place-h" hidden>
             <header class="job-head"><h2 id="job-place-h">Auto Place</h2><span id="place-line" class="task-state" role="status">No area selected. Choose one below.</span></header>
@@ -421,7 +537,7 @@
               <button class="btn big when-idle" type="button" data-cmd=".autotunnel home" title="Walk back to the start of the saved tunnel, digging out only blocks that fell into the way">Walk home</button>
               <button class="btn danger big when-running" type="button" data-cmd=".autotunnel stop">Stop digging</button>
             </div>
-            <form id="t3-to-form" class="job-sec" data-tmode="3x3" hidden autocomplete="off"><span class="lbl sub">Or to a spot</span>
+            <form id="t3-to-form" data-xyz="t3-x t3-y t3-z" class="job-sec" data-tmode="3x3" hidden autocomplete="off"><span class="lbl sub">Or to a spot</span>
               <label class="fl">X <input id="t3-x" class="num sm" type="number" placeholder="0" required></label>
               <label class="fl">Y <input id="t3-y" class="num sm" type="number" min="-64" max="320" placeholder="flat" title="Optional target Y for automatic 3×3 stairs; leave blank to stay flat"></label>
               <label class="fl">Z <input id="t3-z" class="num sm" type="number" placeholder="0" required></label>
@@ -458,9 +574,9 @@
           <section class="build-card build-stage" aria-labelledby="build-library-title">
             <div class="block-h"><h3 id="build-library-title">Structure</h3><label class="build-pick muted" for="build-library">Library</label><select id="build-library"><option value="">Choose a structure</option></select></div>
             <div id="build-drop" class="build-drop">
-              <input class="sr-only" type="file" id="build-upload" accept=".mcstructure">
+              <input class="sr-only" type="file" id="build-upload" accept=".mcstructure,.litematic,.schem,.nbt">
               <label class="btn sm" id="build-upload-label" for="build-upload">Browse files</label>
-              <span id="build-import-status" class="muted" role="status">Drop a .mcstructure file here.</span>
+              <span id="build-import-status" class="muted" role="status">Drop a .mcstructure, .litematic, .schem or .nbt file here.</span>
             </div>
             <div class="build-canvas-wrap">
               <canvas id="build-canvas" aria-label="Interactive structure preview" aria-describedby="build-canvas-help" tabindex="0"></canvas>
@@ -526,7 +642,7 @@
           <form class="build-card build-settings" id="build-settings">
             <p id="build-live-note" class="muted small" hidden>Building: Air place, Realm-safe timing, auto-select, mob and night options apply right away. Stop to change the rest; Resume goes on from there.</p>
             <div class="block-h"><h3 id="build-place-h">Place &amp; orient</h3><div class="build-controls"><button class="btn sm" id="build-here" type="button" title="Anchor at your feet">Here</button><button class="btn sm" id="build-ahead" type="button">5 blocks ahead</button><button class="btn sm" type="button" data-pick-map="build" title="Open the Map, click a spot, then Use it as the anchor">Pick on map</button></div></div>
-          <fieldset class="build-fieldset"><legend>World anchor</legend><div class="build-coordinates">
+          <fieldset class="build-fieldset"><legend>World anchor</legend><div class="build-coordinates" data-xyz="anchor_x anchor_y anchor_z">
             <label>X <input name="anchor_x" type="number" value="0" required></label>
             <label>Y <input name="anchor_y" type="number" value="0" required></label>
             <label>Z <input name="anchor_z" type="number" value="0" required></label>
@@ -655,7 +771,7 @@
     </section>
           <section id="job-move" class="job-panel" data-job="move" aria-labelledby="job-move-h" hidden>
             <header class="job-head"><h2 id="job-move-h">Move</h2><span id="move-line" class="task-state" role="status"></span></header>
-            <form id="goto-form" class="job-sec"><span class="lbl">Walk to</span>
+            <form id="goto-form" class="job-sec" data-xyz="goto-x goto-y goto-z"><span class="lbl">Walk to</span>
               <label class="fl">X <input id="goto-x" class="num sm" type="number"></label>
               <label class="fl">Y <input id="goto-y" class="num sm" type="number" placeholder="same" title="Leave empty to keep your current height"></label>
               <label class="fl">Z <input id="goto-z" class="num sm" type="number"></label>
@@ -679,7 +795,7 @@
           </section>
           <section id="job-elytra" class="job-panel" data-job="elytra" aria-labelledby="job-elytra-h" hidden>
             <header class="job-head"><h2 id="job-elytra-h">Elytra flight</h2><span id="elytra-line" class="task-state" role="status"></span></header>
-            <form id="efly-form" class="job-sec"><span class="lbl"><b>1</b> Where</span>
+            <form id="efly-form" class="job-sec" data-xyz="efly-x efly-z"><span class="lbl"><b>1</b> Where</span>
               <label class="fl">X <input id="efly-x" class="num sm" type="number" step="1" required></label>
               <label class="fl">Z <input id="efly-z" class="num sm" type="number" step="1" required></label>
               <button class="btn sm" type="button" data-pick-map="fly" title="Open the Map, click a spot or a waypoint, then choose Fly here">Pick on map</button>
@@ -713,6 +829,121 @@
             </form>
             <p id="macros-msg" class="muted small" role="status"></p>
           </section>
+          <section id="job-organize" class="job-panel" data-job="organize" aria-labelledby="job-organize-h" hidden>
+            <header class="job-head"><h2 id="job-organize-h">Organizer</h2><span id="organize-line" class="task-state" role="status"></span></header>
+            <p class="muted small">Moves your items for real. For a first try, use one chest or a small area.</p>
+            <p id="org-note" class="note" hidden></p>
+            <div id="org-now" class="org-now" hidden>
+              <span id="org-activity" role="status"></span>
+              <progress id="org-progress" aria-label="Progress" hidden></progress>
+              <button id="org-pause" class="btn sm" type="button">Pause</button>
+              <button id="org-resume" class="btn sm primary" type="button">Resume</button>
+              <button id="org-stop" class="btn sm danger" type="button">Stop</button>
+            </div>
+            <ul id="org-notes" class="org-notes muted small" aria-label="Latest from the Organizer"></ul>
+
+            <div class="org-part"><h3>My inventory</h3>
+              <div class="btn-row"><button id="org-sort-inv" class="btn sm primary" type="button">Sort</button><button id="org-save-hotbar" class="btn sm" type="button">Save hotbar</button><button id="org-restore-hotbar" class="btn sm" type="button">Restore hotbar</button>
+                <label class="fl"><input id="org-hotbar" type="checkbox"> Move hotbar items too</label></div>
+              <div id="org-slots" class="org-slots" role="group" aria-label="Your inventory. Click a slot to lock it."></div>
+              <p class="muted small">Click a slot to lock it. What is in a locked slot stays put.</p>
+            </div>
+
+            <div class="org-part"><h3>The chest I have open</h3>
+              <div id="org-chest-row" class="btn-row"><button id="org-sort-open" class="btn sm" type="button">Sort</button><button id="org-matching" class="btn sm" type="button">Put matching</button><button id="org-put-all" class="btn sm" type="button">Put everything</button><button id="org-take-all" class="btn sm" type="button">Take everything</button></div>
+              <p id="org-chest-why" class="muted small"></p>
+              <label class="fl"><input id="org-sort-opened" type="checkbox"> Sort chests when I open them</label>
+            </div>
+
+            <div class="org-part"><h3>Around me</h3>
+              <div class="btn-row"><button id="org-unload" class="btn sm" type="button">Unload</button><button id="org-restock" class="btn sm" type="button">Restock my kit</button>
+                <label class="fl">Walk up to <input id="org-distance" class="num sm" type="number" min="0" max="64" value="16"> blocks</label></div>
+              <p class="muted small">Unload puts things into chests that already hold them.</p>
+              <details class="fold"><summary id="org-kit-h">My kit</summary>
+              <ul id="org-kit" class="rows"></ul>
+              <form id="org-kit-form" class="btn-row">
+                <label class="fl">Item <input id="org-kit-item" class="txt sm" list="org-items" autocomplete="off" placeholder="torch"></label>
+                <label class="fl">How many <input id="org-kit-n" class="num sm" type="number" min="1" max="2304" value="64"></label>
+                <button id="org-kit-add" class="btn sm" type="submit">Add to kit</button>
+              </form>
+              </details>
+              <datalist id="org-items"></datalist>
+            </div>
+
+            <div class="org-part"><h3>Whole storage</h3>
+              <div class="org-step"><h4>1. Choose the area</h4>
+                <p id="org-area" class="num-text"></p>
+                <div class="btn-row"><label class="fl">Blocks each way <input id="org-size" class="num sm" type="number" min="1" max="63" value="8"></label><button id="org-around" class="btn sm" type="button">Around me</button><button id="org-forget" class="btn sm" type="button">Forget area</button></div>
+                <details class="fold"><summary>Or two corners</summary>
+                  <div class="org-corners">
+              <span class="together" data-xyz="org-x1 org-y1 org-z1"><b class="small">Corner 1</b>
+                <label class="fl">X <input id="org-x1" class="num sm" inputmode="numeric" autocomplete="off"></label>
+                <label class="fl">Y <input id="org-y1" class="num sm" inputmode="numeric" autocomplete="off"></label>
+                <label class="fl">Z <input id="org-z1" class="num sm" inputmode="numeric" autocomplete="off"></label>
+                <button id="org-here1" class="btn sm" type="button">Here</button>
+                <button class="btn sm" type="button" data-pick-map="org1" title="Open the Map, click a spot, then Set it">Pick on map</button>
+              </span>
+              <span class="together" data-xyz="org-x2 org-y2 org-z2"><b class="small">Corner 2</b>
+                <label class="fl">X <input id="org-x2" class="num sm" inputmode="numeric" autocomplete="off"></label>
+                <label class="fl">Y <input id="org-y2" class="num sm" inputmode="numeric" autocomplete="off"></label>
+                <label class="fl">Z <input id="org-z2" class="num sm" inputmode="numeric" autocomplete="off"></label>
+                <button id="org-here2" class="btn sm" type="button">Here</button>
+                <button class="btn sm" type="button" data-pick-map="org2" title="Open the Map, click a spot, then Set it">Pick on map</button>
+              </span>
+                    <span><button id="org-corners" class="btn sm" type="button">Use these corners</button></span>
+                  </div>
+                </details>
+              </div>
+              <div class="org-step"><h4>2. Scan</h4>
+                <p class="muted small">Walks to every chest of the area and looks into it. Takes nothing.</p>
+                <div class="btn-row"><button id="org-scan" class="btn sm" type="button">Scan</button></div>
+              </div>
+              <div class="org-step"><h4>3. Look at the plan</h4>
+                <p id="org-plan"></p>
+                <ul id="org-plan-notes" class="org-notes small"></ul>
+                <div class="btn-row"><button id="org-plan-make" class="btn sm" type="button">Make a plan</button><button id="org-plan-drop" class="btn sm" type="button">Discard plan</button></div>
+              </div>
+              <div class="org-step"><h4>4. Start</h4>
+                <div class="btn-row"><button id="org-start" class="btn primary big" type="button">Start</button></div>
+              </div>
+              <details class="fold"><summary>Storage options</summary>
+              <div class="btn-row"><label class="fl"><input id="org-pack" type="checkbox"> Pack bulk items into shulker boxes</label><label class="fl"><input id="org-keep" type="checkbox"> Keep the current layout</label><label class="fl"><input id="org-unpack" type="checkbox"> Empty mixed shulker boxes</label><label class="fl"><input id="org-ender" type="checkbox"> Include the ender chest</label>
+                <label class="fl">Sort by <select id="org-order" class="sel sm"><option value="category">Group</option><option value="name">Name</option><option value="count">Count</option></select></label></div>
+              </details>
+              <h4>Containers</h4>
+              <div class="btn-row"><input id="org-filter" class="txt sm" type="search" placeholder="Find by item or name" aria-label="Find containers by item or name">
+                <select id="org-show" class="sel sm" aria-label="Which containers to show"><option value="">All</option><option value="problem">With a problem</option><option value="unlooked">Not looked into</option></select>
+                <span id="org-count" class="muted small" role="status"></span></div>
+              <ul id="org-list" class="rows org-list"></ul>
+              <section id="org-rule" class="tray" aria-labelledby="org-rule-name" tabindex="-1" hidden>
+                <header class="tray-h"><h3 id="org-rule-name"></h3>
+                  <button id="org-rule-close" class="ib ic-x" type="button" aria-label="Close the rule" title="Close (Esc)"></button></header>
+                <div class="tray-body">
+                  <label class="fl">Rule <select id="org-rule-mode" class="sel sm"><option value="auto">Organizer decides</option><option value="only">Only chosen things</option><option value="overflow">Overflow: what fits nowhere else</option><option value="take">Empty it</option><option value="ignore">Leave it alone</option></select></label>
+                  <div id="org-rule-only" class="org-rule-only" hidden>
+                    <div id="org-rule-wants" class="chips"></div>
+                    <select id="org-rule-group" class="sel sm" aria-label="Add a group of items"></select>
+                    <form id="org-rule-form" class="btn-row"><input id="org-rule-item" class="txt sm" list="org-items" autocomplete="off" aria-label="Item to add" placeholder="or one item"><button class="btn sm" type="submit">Add item</button></form>
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <details class="fold org-part-fold"><summary id="org-junk-h">Junk</summary><div class="org-part">
+              <label class="fl"><input id="org-junk" type="checkbox"> Allow throwing away junk</label>
+              <ul id="org-junk-list" class="rows"></ul>
+              <form id="org-junk-form" class="btn-row">
+                <label class="fl">Item <input id="org-junk-item" class="txt sm" list="org-items" autocomplete="off" placeholder="rotten flesh"></label>
+                <button id="org-junk-add" class="btn sm" type="submit">Add to junk</button>
+              </form>
+              <div class="btn-row"><button id="org-drop" class="btn sm danger" type="button">Throw away junk</button></div>
+              <p class="muted small">Anything enchanted, named or worn stays.</p>
+            </div></details>
+            <details class="fold job-adv"><summary>Settings</summary>
+              <div class="job-settings" data-settings-for="organizer"><p class="muted small">Start proxy.exe to load these settings.</p></div>
+            </details>
+            <ol class="feed job-log" data-log="organize" aria-label="Organizer log"></ol>
+          </section>
           <section id="job-cut" class="job-panel" data-job="cut" aria-labelledby="job-cut-h" hidden>
             <header class="job-head"><h2 id="job-cut-h">Packet Cut</h2><span id="cut-line" class="task-state" role="status"></span></header>
             <p class="muted small">Drops the connection without saying goodbye, so the server may not save the last thing you did. You rejoin afterwards.</p>
@@ -738,7 +969,7 @@
         <!-- The map, the list and the labels in game all show one dimension: yours, until you pick another. -->
         <div id="map-dims" class="tabs dims" role="group" aria-label="Dimension"></div>
         <div class="map-layout">
-          <section class="map-main" aria-label="Explored map">
+          <section class="win map-main" aria-label="Explored map">
             <div class="map-canvas-wrap">
               <canvas id="map-canvas" width="640" height="640" tabindex="0" aria-label="World map. Drag to pan, wheel to zoom, arrows pan, click or press Enter to add a waypoint."></canvas>
               <div class="map-tools">
@@ -749,7 +980,8 @@
               <span id="map-hover" class="map-hover num-text"></span>
             </div>
             <div class="map-foot">
-              <p><span id="map-coords" class="num-text"></span> <span id="map-portal" class="num-text muted"></span></p>
+              <p><span id="map-coords" class="num-text"></span> <span id="map-portal" class="num-text muted"></span> <span id="map-slime-here" class="small" hidden>You are in a slime chunk. Slimes spawn here below Y 40.</span></p>
+              <button id="map-slime" class="btn sm" type="button" aria-pressed="false" title="Mark the chunks where slimes spawn below Y 40, in any light">Slime chunks</button>
               <button id="chunkbase-open" class="btn sm" type="button" title="Open the seed map at the spot you see here" disabled>Open in Chunkbase</button>
               <button id="chunkbase-settings" class="ib ic-gear" type="button" aria-label="Chunkbase link" title="Use another seed or Bedrock version" disabled></button>
             </div>
@@ -762,7 +994,7 @@
             </form>
             <p id="map-status" class="muted small"></p>
           </section>
-          <div class="map-side">
+          <div class="win map-side">
             <section aria-labelledby="wp-h">
               <div class="block-h">
                 <h3 id="wp-h">Waypoints</h3>
@@ -772,6 +1004,9 @@
               <input id="wp-filter" class="txt sm" type="search" placeholder="Find a waypoint" aria-label="Find a waypoint" hidden>
               <ul id="wp-list" class="place-list"></ul>
               <p id="wp-empty" class="muted" hidden></p>
+              <details id="deaths-fold" class="fold" hidden><summary>Earlier deaths <span id="deaths-n" class="muted"></span></summary>
+                <ul id="deaths-list" class="place-list"></ul>
+              </details>
             </section>
             <section id="end-cities" aria-labelledby="end-cities-h" hidden>
               <div class="block-h"><h3 id="end-cities-h">End Cities</h3></div>
@@ -791,6 +1026,12 @@
               </form>
               <p id="chest-search-status" class="muted small" role="status"></p>
               <ul id="chest-search-list" class="place-list"></ul>
+              <details id="stock-fold" class="fold"><summary>Everything you own</summary>
+                <input id="stock-filter" class="txt sm" type="search" placeholder="Filter by name" aria-label="Filter everything you own">
+                <p id="stock-status" class="muted small" role="status"></p>
+                <p class="muted small">Chests are as you last opened them and may have changed. Inside shulker boxes is not counted.</p>
+                <ul id="stock-list" class="place-list"></ul>
+              </details>
             </section>
             <details class="fold"><summary>Back up waypoints</summary>
               <div class="btn-row">
@@ -816,18 +1057,23 @@
           </header>
           <div class="tray-body">
             <p><b id="place-far" class="far"></b><span id="place-where" class="num-text"></span> <span id="place-portal" class="num-text muted"></span></p>
-            <form id="place-rename-form" class="inline-form" hidden>
-              <input id="place-rename-name" class="txt sm" maxlength="40" aria-label="New name" required>
-              <button class="btn sm primary" type="submit">Save name</button>
-              <button id="place-rename-cancel" class="btn sm" type="button">Cancel</button>
+            <p id="place-items" class="small" hidden></p>
+            <form id="place-edit-form" class="spot-form" hidden>
+              <label>Name <input id="place-edit-name" class="txt sm" maxlength="40" autocomplete="off" required></label>
+              <label>Coordinates <input id="place-edit-coords" class="txt sm" aria-describedby="place-edit-error" placeholder="X, Z or X, Y, Z" autocomplete="off" required></label>
+              <label>Dimension <select id="place-edit-dim" class="sel sm"><option value="0">Overworld</option><option value="1">Nether</option><option value="2">End</option></select></label>
+              <span class="btn-row"><button class="btn sm primary" type="submit">Save changes</button>
+              <button id="place-edit-cancel" class="btn sm" type="button">Cancel</button></span>
+              <span id="place-edit-error" class="err small" role="alert"></span>
             </form>
           </div>
           <footer class="tray-foot">
             <button id="place-track" class="btn sm" type="button"></button>
             <button id="place-save-wp" class="btn sm" type="button" hidden>Save as waypoint</button>
-            <button id="place-rename" class="btn sm" type="button">Rename</button>
+            <button id="place-edit" class="btn sm" type="button">Edit</button>
             <button id="place-copy" class="btn sm" type="button" data-copy="" aria-label="Copy coordinates" title="Copy coordinates">Copy</button>
             <button id="place-delete" class="btn sm danger" type="button" title="You can undo it">Delete</button>
+            <button id="place-forget" class="btn sm danger" type="button" title="Leave this chest out of the search until you open it again" hidden>Forget chest</button>
           </footer>
         </section>
         <section id="spot-sheet" class="tray" aria-labelledby="spot-h" tabindex="-1" hidden>
@@ -871,6 +1117,7 @@
 
       <!-- ========== SYSTEM: chat, keys, logs, settings, help ========== -->
       <section id="view-system" class="view" data-view="system" aria-label="System" hidden>
+        <div class="win sys-win">
         <nav class="subnav tabs" aria-label="System sections">
           <a class="tab" href="#sec-chat" data-sec="sec-chat">Chat <span class="n chat-n"></span></a>
           <a class="tab" href="#binds-section" data-sec="binds-section">Keys</a>
@@ -888,6 +1135,16 @@
             <span id="chat-count" class="muted small"></span>
             <button id="chat-send" class="btn primary" type="submit">Send</button>
           </form>
+          <details id="past-chat" class="fold"><summary>Past chat</summary>
+            <form id="past-form" class="inline-form">
+              <input id="past-q" class="txt sm" type="search" maxlength="200" placeholder="Words to find" aria-label="Words to find in past chat">
+              <select id="past-day" class="sel sm" aria-label="Day"></select>
+              <button id="past-go" class="btn sm" type="submit">Search</button>
+            </form>
+            <p id="past-msg" class="muted small" role="status"></p>
+            <ol id="past-list" class="feed chat past"></ol>
+            <button id="past-older" class="btn sm" type="button" hidden>Show older</button>
+          </details>
           <h3>Friends and muted players</h3>
           <div id="friends-mutes-bar" class="chips"></div>
           <form id="social-manage-form" class="inline-form">
@@ -938,13 +1195,47 @@
             </form>
           </section>
           <section class="set-sec" aria-labelledby="set-tg-h">
-            <h4 id="set-tg-h">Servers in config.json</h4>
+            <h4 id="set-tg-h">Servers and Realms</h4>
+            <p class="muted small">Where the proxy takes you. It reads this list when it starts.</p>
+            <p id="tg-restart" class="small tg-restart" role="status" hidden>Restart the proxy to use these changes: stop it below, then run scripts\start.ps1.</p>
             <ul id="settings-targets" class="rows"></ul>
+            <form id="target-form" class="inline-form">
+              <label class="fl">Name <input id="tg-name" class="txt sm" maxlength="64" placeholder="No spaces"></label>
+              <label class="fl">Kind <select id="tg-kind" class="sel sm"><option value="server">Server</option><option value="realm">Realm</option></select></label>
+              <label class="fl"><span id="tg-where-name">Address</span> <input id="tg-where" class="txt sm" placeholder="host:19132"></label>
+              <label id="tg-transport-label" class="fl">Connection <select id="tg-transport" class="sel sm"><option value="">Usual</option><option value="raknet">RakNet</option><option value="nethernet">NetherNet</option></select></label>
+              <button id="tg-save" class="btn sm" type="submit">Add</button>
+              <button id="tg-cancel" class="btn sm" type="button" hidden>Cancel</button>
+            </form>
+            <p id="tg-msg" class="err small" role="alert"></p>
+          </section>
+          <section class="set-sec" id="world-copy" aria-labelledby="set-wc-h" hidden>
+            <h4 id="set-wc-h">World tools</h4>
+            <p class="muted small">X-ray blocks, daylight, weather, coordinates and HUD are kept for each world.</p>
+            <form id="world-copy-form" class="inline-form">
+              <label class="fl">Use the ones from <select id="world-copy-from" class="sel sm"></select></label>
+              <button id="world-copy-btn" class="btn sm" type="submit">Copy to this world</button>
+            </form>
+            <p id="world-copy-msg" class="muted small" role="status"></p>
           </section>
           <section class="set-sec" aria-labelledby="set-ui-h">
             <h4 id="set-ui-h">This page</h4>
+            <div class="job-settings">
+              <div class="setting"><label class="s-name" for="pref-size">Text size</label><div class="s-ctl"><select id="pref-size" class="sel sm"><option value="small">Small</option><option value="normal">Normal</option><option value="large">Large</option></select></div></div>
+              <div class="setting is-switch"><label class="s-name" for="pref-notify">Desktop notifications</label><div class="s-ctl"><input id="pref-notify" type="checkbox"></div></div>
+              <div class="setting is-switch"><label class="s-name" for="pref-sound">Sound on warnings</label><div class="s-ctl"><input id="pref-sound" type="checkbox"></div></div>
+              <div class="setting is-switch"><label class="s-name" for="pref-scenery">Scenery behind the windows</label><div class="s-ctl"><input id="pref-scenery" type="checkbox"></div></div>
+            </div>
+            <p id="pref-note" class="muted small" role="status">Notifications and sounds come when a job ends or a warning arrives, only while this page is in the background.</p>
             <div class="line"><button id="reset-ui" class="btn sm" type="button">Reset layout</button>
             <span class="muted small">Puts panes, filters and open tabs back. Pins stay.</span></div>
+          </section>
+          <section class="set-sec" aria-labelledby="set-bk-h">
+            <h4 id="set-bk-h">Backup</h4>
+            <p class="muted small">Module settings, presets, keys, macros, waypoints and friends in one file. Your sign-in is never in it.</p>
+            <div class="line"><button id="backup-save" class="btn sm" type="button">Download backup</button>
+            <input id="backup-file" class="sr-only" type="file" accept="application/json,.json"><label id="backup-load" class="btn sm" for="backup-file">Restore from a file</label>
+            <span id="backup-msg" class="muted small" role="status"></span></div>
           </section>
           <section class="set-sec" aria-labelledby="set-px-h">
             <h4 id="set-px-h">Proxy</h4>
@@ -958,29 +1249,38 @@
           <dl class="keys">
             <div><dt><kbd>Ctrl K</kbd></dt><dd>Find anything</dd></div>
             <div><dt><kbd>/</kbd></dt><dd>Search modules</dd></div>
-            <div><dt><kbd>Alt 1</kbd> to <kbd>5</kbd></dt><dd>Home, Modules, Jobs, Map, System</dd></div>
+            <div><dt><kbd>1</kbd> to <kbd>5</kbd></dt><dd>Home, Modules, Jobs, Map, System. With Alt they work while you type too.</dd></div>
+            <div><dt><kbd>6</kbd> to <kbd>9</kbd></dt><dd>Turn your first four pinned modules on or off</dd></div>
             <div><dt><kbd>Alt Shift 1</kbd> to <kbd>3</kbd></dt><dd>Number of panes</dd></div>
             <div><dt><kbd>Esc</kbd></dt><dd>Close or clear</dd></div>
           </dl>
         </section>
+        </div>
       </section>
     </main>
   </div>
 
-  <!-- Bedrock: the controls every view needs, always at the bottom like the chat line in game. -->
-  <footer class="deck">
-    <button id="conn" class="conn" type="button" data-state="warn" aria-haspopup="dialog" aria-controls="conn-pop" title="Connection details">
-      <span class="dot" aria-hidden="true"></span><span id="conn-text">Connecting…</span>
-    </button>
-    <button id="quick-play" class="btn primary" type="button" hidden>Play</button>
-    <button id="open-palette" class="find" type="button" title="Search every view, job, module and action (Ctrl+K)">Find anything <kbd>Ctrl K</kbd></button>
-    <div class="panes-pick" role="group" aria-label="Number of panes">
-      <button type="button" data-panes="1" aria-label="One pane" title="One pane"><svg viewBox="0 0 18 12" width="18" height="12" aria-hidden="true"><path d="M0 0h18v12H0z" fill="currentColor"/></svg></button>
-      <button type="button" data-panes="2" aria-label="Two panes" title="Two panes"><svg viewBox="0 0 18 12" width="18" height="12" aria-hidden="true"><path d="M0 0h8v12H0zM10 0h8v12h-8z" fill="currentColor"/></svg></button>
-      <button type="button" data-panes="3" aria-label="Three panes" title="Three panes"><svg viewBox="0 0 18 12" width="18" height="12" aria-hidden="true"><path d="M0 0h4v12H0zM7 0h4v12H7zM14 0h4v12h-4z" fill="currentColor"/></svg></button>
+  <!-- The HUD, in the game's own order: hearts, news, food, the XP bar, the hotbar. -->
+  <footer id="hud" class="hud">
+    <canvas id="ground" class="ground" aria-hidden="true"></canvas>
+    <div class="hud-stats">
+      <span id="hud-hp"></span>
+      <button id="hud-line" class="hud-line" type="button" disabled></button>
+      <span id="hud-food"></span>
     </div>
-    <button id="quick-cut" class="btn sm" type="button" data-cmd=".cut now" >Cut</button>
-    <button id="panic" class="panic" type="button" title="Turn every module and macro off now. You can undo it.">Panic</button>
+    <div id="xp" class="xp" role="progressbar" aria-label="Job progress" aria-valuemin="0" aria-valuemax="100" hidden><i id="xp-fill"></i></div>
+    <div class="hud-row">
+      <button id="quick-cut" class="hot-slot cut" type="button" data-cmd=".cut now"><i class="ic ic-cut"></i><span class="hot-name">Cut</span></button>
+      <nav id="hot-nav" class="hot" aria-label="Views">
+        <a class="hot-slot" href="/" data-view="home" title="Home (1)"><span class="hot-n">1</span><i class="ic ic-house"></i><span class="hot-name">Home</span></a>
+        <a class="hot-slot" href="/modules" data-view="modules" title="Modules (2)"><span class="hot-n">2</span><i class="ic ic-cube"></i><span class="hot-name">Modules</span><span class="n mods-n"></span></a>
+        <a class="hot-slot" href="/jobs" data-view="jobs" title="Jobs (3)"><span class="hot-n">3</span><i class="ic ic-pickaxe"></i><span class="hot-name">Jobs</span><span class="n jobs-n"></span></a>
+        <a class="hot-slot" href="/map" data-view="map" title="Map (4)"><span class="hot-n">4</span><i class="ic ic-flag"></i><span class="hot-name">Map</span></a>
+        <a class="hot-slot" href="/system" data-view="system" title="System (5)"><span class="hot-n">5</span><i class="ic ic-gear"></i><span class="hot-name">System</span><span class="n chat-n"></span></a>
+      </nav>
+      <div id="hot-pins" class="hot hot-pins" role="group" aria-label="Pinned modules"></div>
+      <button id="panic" class="panic" type="button" title="Turn every module and macro off now. You can undo it.">Panic</button>
+    </div>
   </footer>
 
   <div id="toasts" class="toasts" role="status" aria-live="polite"></div>

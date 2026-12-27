@@ -28,6 +28,8 @@
     const editable = isLive() && (worldToggle(m) || m.state === "On" || m.state === "Off") && m.available !== false;
     return editable && (data.in_game || !m.transient);
   }
+  // Another tab may have pinned something since; with storage blocked, what this page holds stands.
+  function readPins() { const saved = store.get("launcher.pins", null); if (Array.isArray(saved)) pins = new Set(saved); }
   function savePins() {
     store.set("launcher.pins", [...pins]);
     window.dispatchEvent(new CustomEvent("launcher:pins"));
@@ -56,6 +58,7 @@
         if (opts.undo || !on) toast(`${m.name} ${on ? "on" : "off"}`, { action: { label: "Undo", run: () => toggleModule(id, !on) }, timeout: 5000 });
       } catch (e) {
         errors.set(id, e.message);
+        setTimeout(() => { if (errors.get(id) === e.message) { errors.delete(id); render(); } }, 8000); // it is about that one press
         setLocalState(id, before);
         toast(`${m.name}: ${e.message}`, { error: true });
       } finally {
@@ -246,6 +249,32 @@
     return act;
   }
 
+  // ---------- every setting of one module back to its default ----------
+  const changedSettings = (m) => {
+    const def = data.defaults?.[keyOf(m)] || {};
+    return (m.controls || []).filter((c) => def[c.id] !== undefined && String(def[c.id]) !== String(c.value));
+  };
+  async function writeSettings(m, values) {
+    const failed = [];
+    settingWrites++;
+    try {
+      for (const [setting, value] of values) {
+        try { await request("/api/hack/set", { id: keyOf(m), setting, value: String(value) }); } catch { failed.push(setting); }
+      }
+    } finally { settingWrites--; }
+    bodySig = "";
+    await window.refreshModules();
+    return failed;
+  }
+  async function resetModule(m) {
+    const changed = changedSettings(m);
+    if (!changed.length) return;
+    const def = data.defaults[keyOf(m)], before = changed.map((c) => [c.id, c.value]);
+    const failed = await writeSettings(m, changed.map((c) => [c.id, def[c.id]]));
+    if (failed.length) toast(`${m.name}: could not reset ${failed.join(", ")}.`, { error: true });
+    if (failed.length < changed.length) toast(`${m.name}: ${changed.length - failed.length} setting${changed.length - failed.length === 1 ? "" : "s"} back to default.`, { action: { label: "Undo", run: () => writeSettings(m, before) } });
+  }
+
   // ---------- the settings tray ----------
   const openModule = () => (data.items || []).find((m) => m.id === openId);
   const tileOf = (id) => list.querySelector(`.mod[data-id="${CSS.escape(id)}"]`);
@@ -269,6 +298,9 @@
     const key = bindAction ? window.bindKeyFor?.(bindAction) || "" : "";
     byId("mod-sheet-key").hidden = !bindAction;
     byId("mod-sheet-key").textContent = key ? "Key: " + key : "Set key";
+    const changed = moduleKind(m) === "job" ? 0 : changedSettings(m).length;
+    byId("mod-sheet-reset").hidden = !changed;
+    byId("mod-sheet-reset").textContent = `Reset ${changed} change${changed === 1 ? "" : "s"}`;
     byId("mod-sheet-default").hidden = m.id !== "coordinates";
     byId("mod-sheet-default").disabled = !data.in_game;
 
@@ -287,7 +319,7 @@
       line.append(el("i", "ic sm ic-warn"), document.createTextNode(risk.title));
       parts.push(line);
     }
-    if (m.available === false && m.reason) parts.push(el("p", "err", m.reason));
+    if (m.reason) parts.push(el("p", "err", m.reason));
     const once = MODULE_ACTIONS[m.hack_id];
     if (once) parts.push(actionButtons(once));
     if (moduleKind(m) === "job") parts.push(el("p", "muted", "Its settings are in Jobs, under " + jobById(jobForModule(m.hack_id)).label + "."));
@@ -296,8 +328,29 @@
       grid.append(...settingRows(m));
       parts.push(grid);
     }
+    if (m.hack_id === "gamelook") parts.push(packDownload());
     sheetBody.replaceChildren(...parts);
     if (!sameModule) sheetBody.scrollTop = 0;
+  }
+  // Game Look as a file, for a game that does not join through the proxy.
+  function packDownload() {
+    const row = el("div", "btn-row");
+    const b = el("button", "btn sm", "Download the pack");
+    b.type = "button";
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      try {
+        const response = await fetch("/api/gamelook/pack", { cache: "no-store" });
+        if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || "The pack could not be downloaded.");
+        const a = el("a");
+        a.href = URL.createObjectURL(await response.blob());
+        a.download = "mcproxy-game-look.mcpack";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      } catch (e) { toast(e.message, { error: true }); } finally { b.disabled = false; }
+    });
+    row.append(b, el("span", "muted small", "To play without the proxy: open the file with Minecraft, then turn the pack on under Settings, Global resources. It has no info panel."));
+    return row;
   }
   // The module's one-off actions, such as "Mine this vein".
   function actionButtons(actions) {
@@ -344,6 +397,7 @@
   byId("mod-sheet-go").addEventListener("click", () => primary(openModule())?.run());
   byId("mod-sheet-pin").addEventListener("click", () => togglePin(pinKey(openModule())));
   byId("mod-sheet-key").addEventListener("click", () => { const m = openModule(); if (m) window.captureKey?.(m.hack_id || m.command, byId("mod-sheet-key"), m.name); });
+  byId("mod-sheet-reset").addEventListener("click", () => { const m = openModule(); if (m) resetModule(m); });
   byId("mod-sheet-default").addEventListener("click", () => runCommand(".coords default"));
   document.addEventListener("keydown", (e) => {
     const here = e.target === document.body || byId("view-modules").contains(e.target);
@@ -351,13 +405,15 @@
   });
 
   function togglePin(id) {
-    if (pins.has(id)) pins.delete(id); else pins.add(id);
+    const pinned = pins.has(id); // what the button said when it was pressed
+    readPins();
+    if (pinned) pins.delete(id); else pins.add(id);
     savePins(); // its event draws the change
   }
 
   // ---------- rows ----------
   function rowSig(m) {
-    return JSON.stringify([m.state, m.available, pending.get(keyOf(m)), errors.get(keyOf(m)), openId === m.id,
+    return JSON.stringify([m.state, m.available, m.reason, pending.get(keyOf(m)), errors.get(keyOf(m)), openId === m.id,
       window.bindKeyFor?.(m.hack_id || m.command) || "", isLive(), data.in_game, running.includes(jobForModule(m.hack_id))]);
   }
   function buildRow(m) {
@@ -382,7 +438,7 @@
     main.addEventListener("click", () => (act ? act.run() : openSheet(id)));
     main.append(el("span", "mod-name" + (act?.opens ? " opens" : ""), look.name));
     // The name always gets the first line; everything that qualifies it shares the second.
-    const err = errors.get(keyOf(m));
+    const err = errors.get(keyOf(m)) || (m.available !== false && m.reason); // a reason on a module you can use is a problem it met
     if (err) main.append(el("span", "mod-err", err));
     else {
       const desc = el("span", "mod-desc");
@@ -399,6 +455,7 @@
     r.append(main);
     const key = window.bindKeyFor?.(m.hack_id || m.command) || "";
     if (key) main.append(el("kbd", "", key));
+    if (act && !act.opens) main.append(el("i", "tog")); // looks like the switch it is
     const more = el("button", "ib ic-gear");
     more.type = "button";
     more.setAttribute("aria-expanded", String(open));
@@ -476,7 +533,7 @@
   });
   window.addEventListener("launcher:binds", () => render(true));
   window.addEventListener("launcher:pins", () => {
-    pins = new Set(store.get("launcher.pins", []));
+    readPins();
     render();
   });
   onHealth((h) => {
@@ -507,12 +564,17 @@
   const presetMsg = byId("presets-msg");
   async function loadPresets() {
     try { presets = (await request("/api/presets")).details || []; } catch (e) { presetMsg.textContent = e.message; }
+    presetsDrawn = "";
     renderPresets();
     window.dispatchEvent(new CustomEvent("launcher:presets", { detail: presets }));
   }
+  let presetsDrawn = ""; // drawn again only when something changed, so a chip keeps the focus
   function renderPresets() {
     const box = byId("preset-list");
-    if (box.querySelector('[data-armed="true"]')) return; // keep an armed delete on screen
+    if (box.querySelector('[data-armed="true"], input')) return; // keep an armed delete or a half-typed name on screen
+    const now = JSON.stringify(presets.map((p) => [p.name, presetDiff(p, hacksCache, data.items)]));
+    if (now === presetsDrawn) return;
+    presetsDrawn = now;
     if (!presets.length) { box.replaceChildren(el("span", "muted small", "None yet. Turn on what you want, then save it.")); return; }
     box.replaceChildren(...presets.map((p) => {
       const diff = presetDiff(p, hacksCache, data.items);
@@ -541,21 +603,70 @@
         catch (e) { toast(e.message, { error: true }); }
         loadPresets();
       });
-      wrap.append(load, n, del);
+      const pen = el("button", "ib ic-pencil");
+      pen.type = "button";
+      pen.title = "Rename";
+      pen.setAttribute("aria-label", "Rename preset " + p.name);
+      pen.addEventListener("click", () => renamePreset(p.name, wrap));
+      const out = el("a", "ib ic-open");
+      out.href = "/api/presets/export?name=" + encodeURIComponent(p.name);
+      out.download = "";
+      out.title = "Export to a file";
+      out.setAttribute("aria-label", "Export preset " + p.name);
+      wrap.append(load, n, pen, out, del);
       return wrap;
     }));
   }
+  // The name turns into a field in place: Enter saves, Esc or leaving it puts the chip back.
+  function renamePreset(name, chip) {
+    const field = el("input", "txt sm");
+    field.value = name;
+    field.maxLength = 32;
+    field.setAttribute("aria-label", "New name for " + name);
+    let ended = false;
+    let sending = false;
+    const end = () => { if (ended) return; ended = true; field.remove(); loadPresets(); };
+    field.addEventListener("blur", end);
+    field.addEventListener("keydown", async (e) => {
+      if (e.key === "Escape") { e.preventDefault(); end(); return; }
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      const to = field.value.trim();
+      if (!to || to === name) { end(); return; }
+      if (sending) return;
+      sending = true;
+      try {
+        await request("/api/presets", { action: "rename", name, new_name: to });
+        toast(`Renamed ${name} to ${to}`);
+        presetMsg.textContent = "";
+        ended = true;
+        field.remove();
+        window.dispatchEvent(new CustomEvent("launcher:preset-renamed", { detail: { from: name, to } }));
+        window.dispatchEvent(new CustomEvent("launcher:restored")); // keys, macros and worlds follow the new name: read all again
+      } catch (err) { presetMsg.textContent = err.message; }
+      finally { sending = false; }
+    });
+    chip.replaceChildren(field);
+    field.focus();
+    field.select();
+  }
+  const settingValues = () => (modulesCache?.items || []).flatMap((m) => (m.hack_id ? (m.controls || []).map((c) => [m.hack_id, c.id, c.value]) : []));
   async function loadPreset(name) {
     const before = switchedOn(modulesCache?.items).map((m) => m.id);
+    const values = settingValues();
     try {
       const res = await request("/api/presets", { action: "load", name });
       await window.refreshModules();
       const after = new Set(switchedOn(modulesCache?.items).map((m) => m.id));
       const was = new Set(before);
       const changes = [...new Set([...before, ...after])].filter((id) => was.has(id) !== after.has(id)).map((id) => ({ id, on: was.has(id) }));
+      const newValues = new Map(settingValues().map(([id, setting, value]) => [id + " " + setting, value]));
+      const settings = values.filter(([id, setting, value]) => newValues.has(id + " " + setting) && newValues.get(id + " " + setting) !== value);
+      const count = changes.length + settings.length;
       const warnings = res.warnings || [];
-      toast(`Loaded ${name} (${changes.length} change${changes.length === 1 ? "" : "s"})` + (warnings.length ? ". " + warnings.join("; ") : ""), changes.length ? {
+      toast(`Loaded ${name} (${count} change${count === 1 ? "" : "s"})` + (warnings.length ? ". " + warnings.join("; ") : ""), count ? {
         action: { label: "Undo", run: async () => {
+          for (const [id, setting, value] of settings) { try { await request("/api/hack/set", { id, setting, value }); } catch { /* reported by state */ } }
           for (const c of changes) { try { await request("/api/hack/toggle", c); } catch { /* reported by state */ } }
           window.refreshModules();
         } },
@@ -564,14 +675,72 @@
     loadPresets();
   }
   window.loadPreset = loadPreset;
+  // Saving over a preset takes a second press: the old one cannot be brought back.
+  const saveBtn = byId("preset-save-btn");
+  let overwrite = "";
+  function disarmSave() { overwrite = ""; saveBtn.textContent = "Save what is on now"; saveBtn.classList.remove("danger"); }
+  byId("preset-name").addEventListener("input", disarmSave);
   byId("preset-save").addEventListener("submit", async (e) => {
     e.preventDefault();
     const name = byId("preset-name").value.trim();
     if (!name) { presetMsg.textContent = "Name the preset first."; return; }
-    try { await request("/api/presets", { action: "save", name }); byId("preset-name").value = ""; presetMsg.textContent = ""; toast("Saved preset " + name); }
-    catch (err) { presetMsg.textContent = err.message; }
+    const sure = overwrite === name;
+    try {
+      await request("/api/presets", sure ? { action: "save", name } : { action: "save", name, if_new: true });
+      byId("preset-name").value = "";
+      presetMsg.textContent = "";
+      disarmSave();
+      toast("Saved preset " + name);
+    } catch (err) {
+      if (err.status === 409 && !sure && presets.some((p) => p.name.toLowerCase() === name.toLowerCase())) {
+        overwrite = name;
+        saveBtn.textContent = "Replace " + name;
+        saveBtn.classList.add("danger");
+        presetMsg.textContent = "You already have a preset with that name.";
+      } else presetMsg.textContent = err.message;
+    }
     loadPresets();
   });
+  // Import: one preset from a file. A name you already have takes a second press to replace.
+  const importBtn = byId("preset-import-btn"), importFile = byId("preset-file");
+  let clash = null; // the file waiting for that second press
+  function disarmImport() { clash = null; importBtn.textContent = "Import"; importBtn.classList.remove("danger"); }
+  async function importPreset(file, replace) {
+    try {
+      const res = await request("/api/presets/import", { file, replace });
+      const left = res.skipped || [];
+      disarmImport();
+      presetMsg.textContent = left.length ? "Left out, not in this version: " + left.join(", ") : "";
+      toast(`Imported preset ${res.name}` + (left.length ? `, ${left.length} left out` : ""));
+    } catch (err) {
+      disarmImport();
+      if (err.status === 409 && !replace) {
+        clash = file;
+        importBtn.textContent = "Replace " + file.name;
+        importBtn.classList.add("danger");
+        presetMsg.textContent = "You already have a preset with that name.";
+        setTimeout(() => { if (clash === file) { disarmImport(); presetMsg.textContent = ""; } }, 6000); // not wanted after all
+        return;
+      }
+      presetMsg.textContent = err.message;
+    }
+    loadPresets();
+  }
+  importBtn.addEventListener("click", () => {
+    if (clash) return importPreset(clash, true);
+    importFile.value = ""; // so the same file can be picked again
+    importFile.click();
+  });
+  importFile.addEventListener("change", async () => {
+    disarmImport();
+    const picked = importFile.files?.[0];
+    if (!picked) return;
+    let file = null;
+    try { if (picked.size <= 60000) file = JSON.parse(await picked.text()); } catch { /* reported below */ }
+    if (!file || typeof file !== "object") { presetMsg.textContent = "That is not a preset file."; return; }
+    importPreset(file, false);
+  });
   onModules(() => renderPresets());
+  window.addEventListener("launcher:restored", loadPresets);
   loadPresets();
 })();

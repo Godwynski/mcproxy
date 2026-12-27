@@ -330,3 +330,174 @@ test("two-step preset delete disarms before deleting and removes the chip on re-
   assert.equal(list.querySelector(".chip-main"), null, "deleted chip must be removed after re-render");
   assert.match(list.textContent, /None yet\./);
 });
+
+// A proxy that refuses like the real one: a rename onto a taken name, and a save over a preset unless asked.
+async function presetPage() {
+  const p = load({ initialPresets: [{ name: "mining", enabled: ["killaura"] }, { name: "night", enabled: [] }] });
+  const asked = [], toasts = [];
+  const real = p.ctx.request;
+  p.ctx.toast = (text, opts) => toasts.push([text, opts]);
+  p.ctx.request = async (url, body) => {
+    if (url === "/api/presets" && body) {
+      asked.push({ ...body });
+      const taken = (n) => n === "mining" || n === "night";
+      if ((body.action === "rename" && taken(body.new_name)) || (body.action === "save" && body.if_new && taken(body.name))) {
+        throw Object.assign(new Error("That preset already exists."), { status: 409 });
+      }
+    }
+    return real(url, body);
+  };
+  await settle();
+  const list = p.get("preset-list");
+  const names = () => list.children.map((c) => c.querySelector(".chip-main")?.textContent);
+  const rename = (at, value) => {
+    list.children[at].querySelector(".ic-pencil").click();
+    const field = list.querySelector("input");
+    field.value = value;
+    return field;
+  };
+  const save = async (name) => {
+    if (name !== undefined) { p.get("preset-name").value = name; p.get("preset-name").dispatchEvent(new Event("input")); }
+    p.get("preset-save").dispatchEvent(new Event("submit", { cancelable: true }));
+    await settle(); await settle();
+  };
+  return { ...p, asked, toasts, list, names, rename, save };
+}
+
+test("a preset is renamed in place: Enter saves, Esc does not", async () => {
+  const p = await presetPage();
+  const field = p.rename(0, "quarry");
+  assert.equal(p.document.activeElement, field);
+  p.poll();
+  assert.equal(p.list.querySelector("input"), field, "a poll keeps the half-typed name");
+  field.press("Enter");
+  await settle(); await settle();
+  assert.deepEqual(p.asked, [{ action: "rename", name: "mining", new_name: "quarry" }]);
+  assert.equal(p.list.querySelector("input"), null);
+  assert.equal(p.toasts[0][0], "Renamed mining to quarry");
+
+  p.asked.length = 0;
+  p.rename(0, "other").press("Escape");
+  await settle();
+  assert.deepEqual(p.asked, []);
+  assert.equal(p.list.querySelector("input"), null);
+  assert.deepEqual(p.names(), ["mining", "night"]);
+});
+
+test("the keys, macros and worlds that load a preset are read again after its rename", async () => {
+  const p = await presetPage();
+  let reread = 0;
+  p.ctx.window.addEventListener("launcher:restored", () => { reread++; });
+  p.rename(0, "night").press("Enter"); // taken
+  await settle(); await settle();
+  assert.equal(reread, 0, "nothing changed");
+  p.list.querySelector("input").press("Escape");
+  await settle();
+  p.rename(0, "quarry").press("Enter");
+  await settle(); await settle();
+  assert.equal(reread, 1);
+  assert.deepEqual(p.names(), ["mining", "night"], "the list is back, as the server has it");
+});
+
+test("a refused rename keeps the field and shows why", async () => {
+  const p = await presetPage();
+  const field = p.rename(0, "night");
+  field.press("Enter");
+  await settle();
+  assert.equal(p.list.querySelector("input"), field);
+  assert.equal(field.value, "night");
+  assert.equal(p.get("presets-msg").textContent, "That preset already exists.");
+  assert.deepEqual(p.toasts, []);
+});
+
+test("saving over a preset takes a second press, and only that one may overwrite", async () => {
+  const p = await presetPage();
+  const button = p.get("preset-save-btn");
+  await p.save("mining");
+  assert.deepEqual(p.asked, [{ action: "save", name: "mining", if_new: true }]);
+  assert.equal(button.textContent, "Replace mining");
+  assert.ok(button.classList.contains("danger"));
+  assert.equal(p.get("preset-name").value, "mining");
+  await p.save();
+  assert.deepEqual(p.asked.at(-1), { action: "save", name: "mining" });
+  assert.deepEqual([button.textContent, p.get("preset-name").value, p.toasts.at(-1)[0]], ["Save what is on now", "", "Saved preset mining"]);
+
+  p.asked.length = 0;
+  await p.save("night");
+  await p.save("mining"); // another name: the first press armed nothing for this one
+  assert.deepEqual(p.asked.map((a) => a.if_new), [true, true]);
+  p.get("preset-name").dispatchEvent(new Event("input"));
+  assert.equal(button.textContent, "Save what is on now", "typing disarms");
+  await p.save();
+  assert.equal(p.asked.at(-1).if_new, true);
+});
+
+test("Reset changes writes the defaults back, and Undo restores what was there", async () => {
+  const p = load();
+  const toasts = [];
+  p.ctx.toast = (text, opts) => toasts.push([text, opts]);
+  p.gear("hack_killaura").click();
+  const reset = p.get("mod-sheet-reset");
+  assert.deepEqual([reset.hidden, reset.textContent], [false, "Reset 1 change"]);
+  reset.click();
+  await settle(); await settle();
+  assert.deepEqual(p.posts, [["/api/hack/set", { id: "killaura", setting: "range", value: "3.6" }]]);
+  assert.deepEqual([toasts[0][0], toasts[0][1].action.label], ["KillAura: 1 setting back to default.", "Undo"]);
+  p.posts.length = 0;
+  await toasts[0][1].action.run();
+  assert.deepEqual(p.posts, [["/api/hack/set", { id: "killaura", setting: "range", value: "6" }]]);
+
+  p.gear("hack_breadcrumbs").click();
+  assert.equal(reset.hidden, true, "nothing to reset");
+});
+
+test("a module that met a problem says so on its row and in its tray, and stays usable", () => {
+  const p = load();
+  const [first, ...rest] = modules();
+  p.poll([{ ...first, state: "On", reason: "The last join failed with it on." }, ...rest]);
+  assert.equal(p.tile("hack_killaura").querySelector(".mod-err").textContent, "The last join failed with it on.");
+  assert.equal(p.tile("hack_killaura").querySelector(".mod-main").disabled, false);
+  p.gear("hack_killaura").click();
+  assert.equal(p.get("mod-sheet-body").querySelector(".err").textContent, "The last join failed with it on.");
+  p.poll();
+  assert.equal(p.tile("hack_killaura").querySelector(".mod-err"), null, "it goes away once the problem does");
+});
+
+test("undoing a preset also puts back the settings it changed", async () => {
+  const p = load({ initialPresets: [{ name: "far", enabled: [] }] });
+  const toasts = [];
+  p.ctx.toast = (msg, opts) => toasts.push([msg, opts]);
+  p.ctx.window.refreshModules = async () => p.poll(modules().map((m) => (m.hack_id === "killaura" ? { ...m, controls: m.controls.map((c) => (c.id === "range" ? { ...c, value: "2" } : c)) } : m)));
+  await p.ctx.window.loadPreset("far");
+  assert.equal(toasts[0][0], "Loaded far (1 change)");
+  p.posts.length = 0;
+  await toasts[0][1].action.run();
+  assert.deepEqual(p.posts, [["/api/hack/set", { id: "killaura", setting: "range", value: "6" }]]);
+});
+
+test("a pin made in another tab survives, and blocked storage loses none", () => {
+  const pin = (p, id) => { p.gear(id).click(); p.get("mod-sheet-pin").click(); };
+  const p = load();
+  p.stored["launcher.pins"] = ["autoeat"]; // the other tab
+  pin(p, "hack_breadcrumbs");
+  assert.deepEqual([...p.stored["launcher.pins"]], ["autoeat", "breadcrumbs"]);
+
+  const blocked = load();
+  blocked.ctx.store.set = () => {};
+  const pins = () => blocked.get("mod-chips").textContent.match(/Pinned\s*(\d+)/)?.[1];
+  const before = Number(pins() || 0);
+  const wasPinned = (blocked.gear("hack_breadcrumbs").click(), blocked.get("mod-sheet-pin").getAttribute("aria-pressed") === "true");
+  blocked.get("mod-sheet-pin").click();
+  assert.equal(Number(pins() || 0), before + (wasPinned ? -1 : 1), "only the one you pressed changes");
+});
+
+test("preset chips stay put until something changes", async () => {
+  const p = load({ initialPresets: [{ name: "night", enabled: ["breadcrumbs"] }] });
+  await settle();
+  const chip = () => p.get("preset-list").children[0];
+  const before = chip();
+  p.poll(); p.poll();
+  assert.equal(chip(), before);
+  p.poll(modules().map((m) => (m.hack_id === "breadcrumbs" ? { ...m, state: "On" } : m)));
+  assert.notEqual(chip(), before, "what loading it would change is up to date");
+});

@@ -13,10 +13,12 @@
 
   // Settings already promoted to the main job panel so "More settings" never duplicates them.
   const JOB_SETTINGS_FILTER = {
+    organize: { hide: ["sort_opened", "hotbar", "order", "distance", "junk", "keep_layout", "pack", "unpack", "ender"] },
     miner: { hide: ["move", "unsafe", "areaMode", "areaFillFloor", "areaPlugFluids", "areaUnsafe"] },
     area: { only: ["move", "minHealth", "minHunger", "pickReserve", "allowStepUp", "retreatOnMob", "plugLava"] },
     place: { hide: ["mode"] },
     automine: { hide: ["types"] },
+    builder: { hide: ["walk"] },
     tunnel: { hide: ["mode", "direction", "length", "walk_mode", "pace", "slope", "dig_interior", "build_floor", "build_walls", "build_ceiling", "clear_lava", "mend_pick", "quit_on_stop", "food_reserve"] },
   };
 
@@ -89,19 +91,83 @@
     }
   }
 
+  let chosen = false; // until you pick a job here, the panel follows the one that runs
   function showJob(id) {
     if (id === "tunnel3x3") { setTunnelMode("3x3"); id = "tunnel"; }
     if (!JOB_PANELS.includes(id)) return;
+    chosen = true;
+    openPanel(id);
+    if (!isViewVisible("jobs")) showView("jobs");
+  }
+  function openPanel(id) {
     current = id;
     store.set("ui.job", id);
     for (const [jid, node] of panels) if (node) node.hidden = jid !== id;
     renderStrip();
-    if (!isViewVisible("jobs")) showView("jobs");
     window.dispatchEvent(new CustomEvent("launcher:job", { detail: id }));
     renderSettings();
   }
   window.showJob = showJob;
   window.isJobVisible = (id) => current === id && isViewVisible("jobs");
+
+  // ---------- recent runs: what ended, how long it took, one press to open it again ----------
+  // The proxy records them, so a job that ended while this page was closed is here too.
+  const OLD_RUNS = "launcher.jobRuns"; // where the page used to keep them by itself
+  let runs = [], runsError = "";
+  async function addRuns(list) {
+    // In pieces: the proxy takes at most 64 kB at a time.
+    for (let i = 0; i < list.length; i += 40) await request("/api/history", { action: "add", runs: list.slice(i, i + 40) });
+  }
+  async function loadRuns() {
+    if (!byId("runs-fold").open || !isViewVisible("jobs")) return;
+    try {
+      const old = store.get(OLD_RUNS, null);
+      if (Array.isArray(old) && old.length) {
+        await addRuns(old.map((r) => ({ id: String(r.id), at: Math.round(r.at), ms: Math.round(r.ms), status: String(r.status || "").slice(0, 200) })));
+        store.set(OLD_RUNS, null);
+      }
+      runs = (await request("/api/history")).runs || [];
+      runsError = "";
+    } catch (e) { runsError = e.message; }
+    renderRuns();
+  }
+  async function clearRuns() {
+    try {
+      const removed = (await request("/api/history", { action: "clear" })).removed || [];
+      toast("Cleared the job history", { action: { label: "Undo", run: async () => {
+        try { await addRuns(removed); } catch (e) { toast(e.message, { error: true }); }
+        loadRuns();
+      } } });
+    } catch (e) { toast(e.message, { error: true }); }
+    loadRuns();
+  }
+  function renderRuns() {
+    const list = byId("runs-list");
+    const sum = jobTotals(runs);
+    const clear = el("button", "btn sm", "Clear history");
+    clear.type = "button";
+    clear.addEventListener("click", clearRuns);
+    const last = el("li");
+    last.append(clear);
+    list.replaceChildren(...(runs.length ? runs.slice(0, 12).map((r) => {
+      const j = jobById(r.id), p = jobProgress(r.status);
+      const b = el("button", "run");
+      b.type = "button";
+      b.disabled = !j?.panel;
+      b.title = [r.status, r.why].filter(Boolean).join("\n");
+      const text = el("span", "job-text");
+      text.append(el("span", "job-name", j?.label || r.id), el("span", "run-status", spanText(r.ms) + (p ? `, ${p.done} of ${p.total}` : "") + (r.why ? ". " + r.why : "")));
+      b.append(text, el("span", "muted small", agoText(new Date(r.at + r.ms).toISOString())));
+      b.addEventListener("click", () => showJob(r.id));
+      const li = el("li");
+      li.append(b);
+      return li;
+    }) : [el("li", "muted small", runsError || "Nothing yet. Every job that ends is listed here.")]),
+    ...(sum ? [el("li", "muted small", sum)] : []), ...(runs.length ? [last] : []));
+  }
+  byId("runs-fold").addEventListener("toggle", loadRuns);
+  // The proxy waits a second to be sure a job really stopped before it records it.
+  window.addEventListener("launcher:runs", () => setTimeout(loadRuns, 1500));
 
   // ---------- status: running flags from /api/health, text from /api/live ----------
   function applyRunning() {
@@ -110,11 +176,13 @@
     note.hidden = inGame;
     if (!inGame) note.textContent = health ? "Join a game to run jobs. Options you change now are kept." : "The proxy is not running. Start proxy.exe to run jobs.";
     for (const b of document.querySelectorAll("#view-jobs .job-panel :is(.job-go button, button[data-cmd], .area-picker .together button, button[type=submit], .nudge-pad button, #place-block-btn, #cut-arm, #cut-idle, #t3-here, #goto-here, #am-tap, #am-here, #miner-yaw-test, [data-am])")) {
-      if (b.closest("#job-build") || b.closest("#job-macros")) continue;
+      if (b.closest("#job-build") || b.closest("#job-macros") || b.closest("#job-builder") || b.closest("#job-organize")) continue;
       if (b.dataset.title0 === undefined) b.dataset.title0 = b.title || "";
       b.disabled = !inGame;
       b.title = inGame ? b.dataset.title0 : "Join a game first.";
     }
+    // A step that is settled gets its mark, so the next one stands out.
+    for (const [id, node] of panels) node?.classList.toggle("ready", inGame && /^(area|place)$/.test(id) && Boolean(live) && !areaBlocker(id, live));
     if (!inGame) return;
     for (const [btn, id, mode] of [["area-start", "area"], ["place-start", "place", byId("place-mode").value]]) {
       const why = areaBlocker(id, live, mode);
@@ -126,6 +194,9 @@
     inGame = inGameFromHealth(h);
     if (!inGame) live = null;
     running = (Array.isArray(h?.running_jobs) ? h.running_jobs : []).map((id) => (id === "tunnel3x3" ? "tunnel" : id));
+    const first = running.find((id) => JOB_PANELS.includes(id));
+    if (!chosen && first && !running.includes(current)) openPanel(first);
+    chosen ||= Boolean(first); // only once: a job that starts later never swaps the panel you are reading
     renderStrip();
     applyRunning();
     byId("surface-line").textContent = running.includes("surface") ? "Digging up" : "";
@@ -327,7 +398,7 @@
     if (b) runCommand(`.nudge ${b.dataset.nudge} ${clampInt("nudge-blocks", 1, 64, 1)}`);
   });
 
-  window.addEventListener("launcher:view", (e) => { if (e.detail === "jobs") showJob(current); });
+  window.addEventListener("launcher:view", (e) => { if (e.detail === "jobs") { showJob(current); loadRuns(); } });
   setTunnelMode(tunnelMode);
   for (const [id, node] of panels) if (node) node.hidden = id !== current;
   renderStrip();

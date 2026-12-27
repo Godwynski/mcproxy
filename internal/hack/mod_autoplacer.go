@@ -2,6 +2,7 @@ package hack
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 
+	"mcproxy/internal/miner"
 	"mcproxy/internal/xray"
 )
 
@@ -94,11 +96,11 @@ func (b *placerBox) isOuterWall(p protocol.BlockPos) bool {
 }
 
 func (b *placerBox) volume() int {
-	return int(b.max[0]-b.min[0]+1) * int(b.max[1]-b.min[1]+1) * int(b.max[2]-b.min[2]+1)
+	return boxVolume(miner.Pos{X: b.min[0], Y: b.min[1], Z: b.min[2]}, miner.Pos{X: b.max[0], Y: b.max[1], Z: b.max[2]})
 }
 
 func (b *placerBox) size() string {
-	return fmt.Sprintf("%d×%d×%d", b.max[0]-b.min[0]+1, b.max[1]-b.min[1]+1, b.max[2]-b.min[2]+1)
+	return fmt.Sprintf("%d×%d×%d", int(b.max[0])-int(b.min[0])+1, int(b.max[1])-int(b.min[1])+1, int(b.max[2])-int(b.min[2])+1)
 }
 
 func (b *placerBox) initSweep(feet protocol.BlockPos) {
@@ -215,7 +217,26 @@ func (m *AutoPlacer) resetRun(w *World) {
 	}
 }
 
+// boxProblem says why the selected box cannot be filled, or "" when it can.
+func (m *AutoPlacer) boxProblem(w *World) string {
+	if m.currentMode() == placerModeBrush {
+		return "" // the brush follows the player
+	}
+	switch v := m.box.volume(); {
+	case !m.box.set:
+		return "no area selected. Choose one in Jobs > Auto Place, or use the brush."
+	case v > placerMaxVolume:
+		return fmt.Sprintf("%s is %d cells; limit is %d.", m.box.size(), v, placerMaxVolume)
+	case w != nil && w.Self.Dimension != m.box.dim:
+		return "you are in a different dimension from the selected box."
+	}
+	return ""
+}
+
 func (m *AutoPlacer) OnEnable(_ Ctx, w *World) error {
+	if why := m.boxProblem(w); why != "" {
+		return errors.New(why)
+	}
 	m.resetRun(w)
 	if w != nil && m.box.set {
 		m.box.initSweep(placerFeetPos(w))
@@ -265,6 +286,9 @@ func (m *AutoPlacer) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 				c[i] = int32(n)
 			}
 			pos = protocol.BlockPos{c[0], c[1], c[2]}
+			if !cornerInWorld(miner.Pos{X: c[0], Y: c[1], Z: c[2]}) {
+				return ctx.Say("Place: that corner is outside the world.")
+			}
 		default:
 			return ctx.Say("Place: a corner needs X, Y and Z.")
 		}
@@ -387,16 +411,8 @@ func (m *AutoPlacer) HandleCommand(ctx Ctx, w *World, _ string, args []string) e
 			}
 		}
 		mode := m.currentMode()
-		if mode != placerModeBrush {
-			if !m.box.set {
-				return ctx.Say("Place: no area selected. Choose one in Jobs > Auto Place, or use the brush.")
-			}
-			if v := m.box.volume(); v > placerMaxVolume {
-				return ctx.Say(fmt.Sprintf("Place: %s is %d cells; limit is %d.", m.box.size(), v, placerMaxVolume))
-			}
-			if w != nil && w.Self.Dimension != m.box.dim {
-				return ctx.Say("Place: you are in a different dimension from the selected box.")
-			}
+		if why := m.boxProblem(w); why != "" {
+			return ctx.Say("Place: " + why)
 		}
 		m.box.selecting = 0
 		if !m.Enabled() {
@@ -467,8 +483,11 @@ func (m *AutoPlacer) statusText(w *World) string {
 		line := fmt.Sprintf("Place %s from %d %d %d to %d %d %d (%s)", m.box.size(),
 			m.box.min[0], m.box.min[1], m.box.min[2], m.box.max[0], m.box.max[1], m.box.max[2], mode)
 		if w != nil && w.Self.Dimension == m.box.dim && m.box.volume() <= placerMaxVolume {
-			empty := m.countRemaining(w)
+			empty, unloaded := m.countRemaining(w)
 			line += fmt.Sprintf(": %d empty cells", empty)
+			if unloaded > 0 {
+				line += fmt.Sprintf(" (+%d cells not loaded)", unloaded)
+			}
 		}
 		return line
 	}
@@ -636,7 +655,7 @@ func (m *AutoPlacer) OnClientPacket(ctx Ctx, w *World, pk packet.Packet) (packet
 			m.checkTicks++
 			if m.checkTicks >= 10 {
 				m.checkTicks = 0
-				if m.countRemaining(w) == 0 {
+				if empty, unloaded := m.countRemaining(w); empty+unloaded == 0 {
 					n := m.placed
 					_ = m.OnDisable(ctx, w)
 					m.setEnabled(false)
@@ -867,6 +886,9 @@ func (m *AutoPlacer) collectCandidates(w *World, eye mgl32.Vec3, mode string) []
 		minZ = max(m.box.min[2], fz-r)
 		maxZ = min(m.box.max[2], fz+r)
 	}
+	if low, high, ok := buildRange(w.Self.Dimension); ok {
+		minY, maxY = max(minY, low), min(maxY, high)
+	}
 	if minX > maxX || minY > maxY || minZ > maxZ {
 		return nil
 	}
@@ -941,24 +963,40 @@ func (m *AutoPlacer) collectCandidates(w *World, eye mgl32.Vec3, mode string) []
 	return out
 }
 
-func (m *AutoPlacer) countRemaining(w *World) int {
-	if !m.box.set || w == nil || m.box.volume() > placerMaxVolume {
-		return 0
+// countRemaining counts the cells still to fill. Cells that are not loaded may be empty too, so a job
+// with any left is not finished; a box over the limit is not scanned and counts as not loaded. Cells above
+// or below the world cannot be filled, and a loaded block without a known name is a block.
+func (m *AutoPlacer) countRemaining(w *World) (empty, unloaded int) {
+	if !m.box.set || w == nil {
+		return 0, 0
+	}
+	if v := m.box.volume(); v > placerMaxVolume {
+		return 0, v
 	}
 	hollow := m.currentMode() == placerModeHollow
-	n := 0
+	minY, maxY := m.box.min[1], m.box.max[1]
+	if low, high, ok := buildRange(m.box.dim); ok {
+		minY, maxY = max(minY, low), min(maxY, high)
+	}
 	for x := m.box.min[0]; x <= m.box.max[0]; x++ {
-		for y := m.box.min[1]; y <= m.box.max[1]; y++ {
+		for y := minY; y <= maxY; y++ {
 			for z := m.box.min[2]; z <= m.box.max[2]; z++ {
 				pos := protocol.BlockPos{x, y, z}
 				if hollow && !m.box.isOuterWall(pos) {
 					continue
 				}
-				if name, ok := w.Block(x, y, z); ok && placerIsReplaceable(name) {
-					n++
+				if name, ok := w.Block(x, y, z); !ok {
+					if w.BlockIDAt != nil {
+						_, ok = w.BlockIDAt(x, y, z)
+					}
+					if !ok {
+						unloaded++
+					}
+				} else if placerIsReplaceable(name) {
+					empty++
 				}
 			}
 		}
 	}
-	return n
+	return empty, unloaded
 }

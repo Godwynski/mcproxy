@@ -121,6 +121,7 @@ func (b *AutoBuilder) stopNavigation() {
 }
 
 func (b *AutoBuilder) sessionClose() {
+	_ = b.journal.save(true)
 	n := b.navigator
 	n.mu.Lock()
 	done := n.done

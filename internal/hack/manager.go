@@ -96,7 +96,7 @@ type Manager struct {
 	errs    map[string]time.Time // throttles repeated module error messages
 
 	saveSeq    uint64     // guarded by mu: monotonic sequence for settings snapshots
-	saveMu     sync.Mutex // serializes disk writes outside mu
+	saveMu     sync.Mutex // serializes disk writes; taken after mu (Stop) or without it, and before hacksFileMu
 	writtenSeq uint64     // guarded by saveMu: highest saveSeq written to disk
 
 	tickGID  atomic.Uint64 // goroutine ID currently inside tickOnce (0 when not ticking)
@@ -108,13 +108,18 @@ type Manager struct {
 	formHandler func(raw []byte) error
 	formReopen  func(retries int) error
 	formRetries int
+
+	jobs jobLog // finished runs, see jobhistory.go
 }
 
 // NewManager wires modules to a session. path is the JSON settings file ("" disables saving).
 func NewManager(ctx Ctx, w *World, path string, mods []Module) *Manager {
 	sortModules(mods)
-	m := &Manager{ctx: ctx, world: w, modules: mods, byID: map[string]Module{}, path: path,
+	m := &Manager{world: w, modules: mods, byID: map[string]Module{}, path: path,
 		stop: make(chan struct{}), errs: map[string]time.Time{}}
+	if ctx != nil {
+		m.ctx = sayTap{ctx, &m.jobs}
+	}
 	for _, mod := range mods {
 		m.byID[mod.ID()] = mod
 		if path != "" {
@@ -190,7 +195,10 @@ func (m *Manager) Stop() {
 		m.mu.Unlock()
 		return
 	}
-	path, seq, f, save := m.prepareSaveLocked()
+	if path, seq, f, save := m.prepareSaveLocked(); save {
+		m.writeSave(path, seq, f) // before mu goes: whoever sees stopped may write the file itself, and has the last word
+	}
+	finished := m.closeJobsLocked(time.Now())
 	m.stopped = true // after this nothing may save: the session's modules are all forced off
 	close(m.stop)
 	for _, mod := range m.modules {
@@ -205,9 +213,7 @@ func (m *Manager) Stop() {
 		}
 	}
 	m.mu.Unlock()
-	if save {
-		m.writeSave(path, seq, f)
-	}
+	m.saveRuns(finished)
 }
 
 // Stopped reports whether Stop has already saved state and shut down this manager.
@@ -288,6 +294,7 @@ func (m *Manager) tickOnce() {
 		return
 	}
 	m.tickGID.Store(curGoroutineID())
+	var finished []JobRun
 	func() {
 		defer func() {
 			m.tickGID.Store(0)
@@ -301,7 +308,12 @@ func (m *Manager) tickOnce() {
 				m.report(mod, safeCall(func() error { return mod.OnTick(m.ctx, m.world) }))
 			}
 		}
+		if err := safeCall(func() error { return m.world.tickGhosts(m.ctx) }); err != nil {
+			slog.Debug("see-through blocks", "err", err)
+		}
+		_ = safeCall(func() error { finished = m.followJobsLocked(time.Now()); return nil })
 	}()
+	m.saveRuns(finished)
 	m.drainPostTick()
 }
 
@@ -358,6 +370,9 @@ func (m *Manager) HandleClient(pk packet.Packet) (packet.Packet, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.world.isOwnEquipEcho(pk) {
+		return nil, true
+	}
+	if m.world.guardGhosts(m.ctx, pk) {
 		return nil, true
 	}
 	_ = safeCall(func() error { m.world.Inv.ObserveClient(pk); return nil })
@@ -426,6 +441,8 @@ func (m *Manager) HandleServer(pk packet.Packet) (packet.Packet, bool) {
 		return nil, true
 	}
 	_ = safeCall(func() error { m.world.ObserveServer(pk); return nil })
+	pk = m.world.passFog(pk)
+	m.world.followGhosts(pk)
 	for _, mod := range m.modules {
 		if !mod.Enabled() {
 			if obs, ok := mod.(passiveServerObserver); ok {
@@ -638,20 +655,21 @@ func (m *Manager) prepareSaveLocked() (string, uint64, savedFile, bool) {
 	return m.path, m.saveSeq, snapshotModules(m.modules), true
 }
 
-func (m *Manager) writeSave(path string, seq uint64, f savedFile) {
+func (m *Manager) writeSave(path string, seq uint64, f savedFile) error {
 	m.saveMu.Lock()
 	defer m.saveMu.Unlock()
 	if seq <= m.writtenSeq {
-		return
+		return nil
 	}
 	hacksFileMu.Lock()
 	err := fsutil.WriteJSONAtomic(path, f, 0o600)
 	hacksFileMu.Unlock()
 	if err != nil {
 		slog.Warn("module settings save failed", "path", path, "err", err)
-		return
+		return err
 	}
 	m.writtenSeq = seq
+	return nil
 }
 
 // saveLocked snapshots under m.mu, releases m.mu for disk I/O, then re-acquires m.mu.
@@ -1091,7 +1109,9 @@ func (m *Manager) applyModuleForm(mod Module, raw []byte) error {
 		switch st := s.(type) {
 		case *EnumSetting:
 			if f, ok := v.(float64); ok && int(f) >= 0 && int(f) < len(st.Options) {
-				st.Value = st.Options[int(f)]
+				if o := st.Options[int(f)]; o != st.Value { // unchanged ones come back too, and choosing has effects
+					errs = append(errs, st.Set(o))
+				}
 			}
 		default:
 			if err := s.Set(fmt.Sprint(v)); err != nil {

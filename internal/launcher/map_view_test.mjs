@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 import { makeDom } from "./testdata/fake-dom.mjs";
 
-const scripts = await Promise.all(["core.js", "parts.js", "end-cities.js", "places.js", "map.js"].map((name) => readFile(new URL("./web/" + name, import.meta.url), "utf8")));
+const scripts = await Promise.all(["core.js", "parts.js", "end-cities.js", "slime.js", "places.js", "map.js"].map((name) => readFile(new URL("./web/" + name, import.meta.url), "utf8")));
 const link = "https://www.chunkbase.com/apps/seed-map#seed=1234567890123456789&platform=bedrock_26_0";
 const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(setImmediate); };
 
@@ -21,16 +21,16 @@ const world = (over = {}) => ({
 });
 const many = (n, dimension = 0) => Array.from({ length: n }, (_, i) => ({ id: "w" + i, name: "spot " + i, x: -112 + i * 10, y: 64, z: -1264, dimension }));
 
-async function open(meta = world(), { chests = [], refuse = "" } = {}) {
+async function open(meta = world(), { chests = [], refuse = "", stored = {} } = {}) {
   const { document, get } = makeDom();
   const sheets = ["place-sheet", "spot-sheet", "end-city-selection"];
-  for (const id of [...sheets, "place-rename-form", "chunkbase-form", "mini-wp-popover", "wp-import-form"]) get(id).hidden = true;
-  get("place-sheet").append(get("place-rename-form"), get("place-rename"), get("place-go"), get("place-track"), get("place-delete"));
+  for (const id of [...sheets, "place-edit-form", "chunkbase-form", "mini-wp-popover", "wp-import-form"]) get(id).hidden = true;
+  get("place-sheet").append(get("place-edit-form"), get("place-edit"), get("place-go"), get("place-track"), get("place-delete"));
   get("spot-sheet").append(get("spot-name"), get("spot-coords"), get("spot-go"), get("wp-use-corner"));
   get("view-map").append(get("map-dims"), get("map-canvas"), get("wp-add"), get("wp-filter"), get("wp-list"), get("chest-search-list"), ...sheets.map(get));
   document.body.append(get("view-map"), get("mini-map-canvas"));
   get("end-cities-show").checked = true;
-  const toasts = [], writes = [], commands = [], walks = [], opened = [], tiles = [], saved = new Map(), stored = {};
+  const toasts = [], writes = [], forgets = [], commands = [], walks = [], opened = [], tiles = [], saved = new Map();
   const view = { map: true, home: false };
   const window = Object.assign(new EventTarget(), { open: (...a) => opened.push(a) });
   const state = { meta, refuse };
@@ -48,6 +48,7 @@ async function open(meta = world(), { chests = [], refuse = "" } = {}) {
     request: async (url, body) => {
       if (url === "/api/map/meta") return structuredClone(state.meta);
       if (url.startsWith("/api/map/end-cities")) return { cities: [{ x: 300, y: 60, z: -1200 }] };
+      if (url.startsWith("/api/chests") && body) { assert.equal(url, "/api/chests"); if (state.refuse) throw new Error(state.refuse); forgets.push({ ...body }); return {}; }
       if (url.startsWith("/api/chests")) return { total_count: chests.length, containers: chests };
       assert.equal(url, "/api/waypoints");
       if (state.refuse) throw new Error(state.refuse);
@@ -60,7 +61,7 @@ async function open(meta = world(), { chests = [], refuse = "" } = {}) {
   const canvas = get("map-canvas");
   const rows = () => get("wp-list").children;
   return {
-    get, document, window, view, toasts, writes, commands, walks, opened, tiles, saved, state, poll, canvas, rows,
+    get, document, window, view, toasts, writes, forgets, commands, walks, opened, tiles, saved, stored, state, poll, canvas, rows,
     resized: () => state.resized(),
     names: () => rows().map((li) => li.querySelector(".mod-name").textContent),
     row: (name) => rows().find((li) => li.querySelector(".mod-name").textContent === name),
@@ -196,15 +197,30 @@ test("one tray at a time: a place, a new spot, or an End City; Esc closes it and
   assert.deepEqual([p.trays(), p.document.activeElement], [[], opener(p.row("gateway"))]);
 });
 
-test("rename and delete work on the open place, and Undo puts it back", async () => {
+test("edit and delete work on the open place, and Undo puts it back", async () => {
   const p = await open();
   opener(p.row("home")).click();
-  p.get("place-rename").click();
-  p.get("place-rename-name").value = " base ";
-  p.submit("place-rename-form");
+  p.get("place-edit").click();
+  assert.deepEqual(["name", "coords", "dim"].map((f) => p.get("place-edit-" + f).value), ["home", "-100, 64, -1264", "0"], "the form starts from what is saved");
+  p.get("place-edit-coords").value = "nowhere";
+  p.submit("place-edit-form");
   await settle();
-  assert.deepEqual(p.writes.pop(), { action: "rename", id: "near", name: "base", target_id: "realm:7" });
-  assert.equal(p.get("place-name").textContent, "base");
+  assert.deepEqual([p.writes.length, p.get("place-edit-form").hidden], [0, false], "coordinates that make no sense are never sent");
+  assert.match(p.get("place-edit-error").textContent, /X, Z or X, Y, Z/);
+  p.get("place-edit-name").value = " base ";
+  p.get("place-edit-coords").value = "-90 70 -1260";
+  p.submit("place-edit-form");
+  await settle();
+  assert.deepEqual(p.writes.pop(), { action: "update", target_id: "realm:7", id: "near", name: "base", x: -90, y: 70, z: -1260, dimension: 0 });
+  assert.deepEqual([p.get("place-name").textContent, p.get("place-where").textContent], ["base", "-90, 70, -1260"]);
+  p.toasts.at(-1).action.run();
+  await settle();
+  assert.deepEqual(p.writes.pop(), { action: "update", target_id: "realm:7", id: "near", name: "home", x: -100, y: 64, z: -1264, dimension: 0 });
+  p.get("place-edit").click();
+  p.get("place-edit-name").value = "base";
+  p.submit("place-edit-form");
+  await settle();
+  p.writes.pop();
   p.get("place-delete").click();
   await settle();
   assert.deepEqual(p.writes.pop(), { action: "remove", id: "near", target_id: "realm:7" });
@@ -216,10 +232,10 @@ test("rename and delete work on the open place, and Undo puts it back", async ()
   assert.deepEqual(p.writes.pop(), { action: "add", target_id: "realm:7", name: "base", x: -100, y: 64, z: -1264, dimension: 0 });
 });
 
-test("the last death can be tracked but not renamed or deleted", async () => {
+test("the last death can be tracked but not edited or deleted", async () => {
   const p = await open(world({ last_death: { x: -110, y: 12, z: -1264, dimension: 0 } }));
   opener(p.row("Last death")).click();
-  assert.deepEqual([p.get("place-rename").hidden, p.get("place-delete").hidden], [true, true]);
+  assert.deepEqual([p.get("place-edit").hidden, p.get("place-delete").hidden], [true, true]);
   p.get("place-track").click();
   await settle();
   assert.deepEqual(p.writes, [{ action: "select-death", target_id: "realm:7" }]);
@@ -335,4 +351,167 @@ test("an item found in a chest opens in the place tray with save-as-waypoint opt
   assert.equal(p.get("place-save-wp").hidden, false);
   p.get("place-save-wp").click();
   assert.deepEqual([p.trays(), p.get("spot-name").value, p.get("spot-coords").value], [["spot-sheet"], "Chest: diamond", "4, 70, 9"]);
+});
+
+test("earlier deaths are listed apart, and one opens with Save as waypoint only", async () => {
+  const none = await open(world({ last_death: { x: 1, y: 2, z: 3, dimension: 0 }, deaths: [{ x: 1, y: 2, z: 3, dimension: 0, at: new Date().toISOString() }] }));
+  assert.equal(none.get("deaths-fold").hidden, true, "the newest death is already in the list");
+  const never = await open();
+  assert.equal(never.get("deaths-fold").hidden, true);
+
+  const ago = (h) => new Date(Date.now() - h * 3600e3 - 60000).toISOString();
+  const deaths = [{ x: -110, y: 12, z: -1264, dimension: 0, at: ago(0) }, { x: 8, y: 40, z: -16, dimension: 1, at: ago(2) }, { x: 5, y: 70, z: 6, at: ago(30) }];
+  const p = await open(world({ last_death: deaths[0], deaths }));
+  const rows = p.get("deaths-list").children;
+  assert.equal(p.get("deaths-fold").hidden, false);
+  assert.equal(p.get("deaths-n").textContent, "2");
+  assert.deepEqual(rows.map((li) => [li.querySelector(".mod-name").textContent, li.querySelector(".far").textContent]), [["Died 2 h ago", "Nether"], ["Died 1 day ago", "Overworld"]]);
+  opener(rows[0]).click();
+  assert.deepEqual([p.shown(), p.trays(), p.get("place-name").textContent, p.get("place-where").textContent], [1, ["place-sheet"], "Died 2 h ago", "8, 40, -16"]);
+  assert.deepEqual(["save-wp", "edit", "delete", "track", "forget"].map((b) => p.get("place-" + b).hidden), [false, true, true, true, true]);
+  p.get("place-save-wp").click();
+  assert.deepEqual([p.trays(), p.get("spot-name").value, p.get("spot-coords").value, p.get("spot-dim").value], [["spot-sheet"], "Death", "8, 40, -16", "1"]);
+});
+
+test("forgetting one chest tells the proxy which, and closes the tray", async () => {
+  const chest = { x: -110, y: 70, z: -1264, dimension: 0, count: 3, items: { "minecraft:diamond": 3 } };
+  const p = await open(world(), { chests: [chest] });
+  p.get("chest-search-input").value = "diamond";
+  p.submit("chest-search-form");
+  await settle();
+  opener(p.get("chest-search-list").children[0]).click();
+  assert.equal(p.get("place-forget").hidden, false);
+  p.state.refuse = "The world changed.";
+  p.get("place-forget").click();
+  await settle();
+  assert.deepEqual([p.trays(), p.forgets], [["place-sheet"], []]);
+  assert.deepEqual(p.toasts.at(-1), { text: "The world changed.", error: true });
+  p.state.refuse = "";
+  p.get("place-forget").click();
+  await settle();
+  assert.deepEqual(p.forgets, [{ action: "forget", dimension: 0, x: -110, y: 70, z: -1264 }]);
+  assert.deepEqual([p.trays(), p.writes], [[], []]);
+  assert.match(p.toasts.at(-1).text, /Forgot that chest/);
+});
+
+test("coordinates from the finder open the new-waypoint tray there", async () => {
+  const p = await open();
+  p.view.map = false;
+  p.window.newWaypointAt({ x: 500, y: null, z: -20 });
+  assert.equal(p.view.map, true);
+  assert.deepEqual([p.trays(), p.get("spot-coords").value, p.get("spot-dim").value], [["spot-sheet"], "500, 70, -20", "0"]);
+  assert.equal(p.tiles.at(-1).get("x"), "500", "the map goes there");
+});
+
+test("coordinates given before the map has loaded wait for it", async () => {
+  const p = await open(world({ target_id: "" }));
+  p.window.newWaypointAt({ x: 500, y: 12, z: -20 });
+  assert.deepEqual([p.trays(), p.toasts], [[], []]);
+  await p.poll(world());
+  assert.deepEqual([p.trays(), p.get("spot-coords").value], [["spot-sheet"], "500, 12, -20"]);
+  p.get("spot-close").click();
+  await p.poll();
+  assert.deepEqual(p.trays(), [], "asked once, opened once");
+});
+
+test("a waypoint edited into another dimension takes the map along", async () => {
+  const p = await open();
+  opener(p.row("home")).click();
+  p.get("place-edit").click();
+  p.get("place-edit-dim").value = "1";
+  p.submit("place-edit-form");
+  await settle();
+  assert.equal(p.writes.at(-1).dimension, 1);
+  assert.equal(p.shown(), 1);
+  assert.deepEqual(p.names().toSorted(), ["fortress", "home"]);
+  assert.deepEqual([p.trays(), p.get("place-name").textContent], [["place-sheet"], "home"]);
+});
+
+test("a refused edit keeps the form open with the reason", async () => {
+  const p = await open(world(), { refuse: "A waypoint with that name already exists." });
+  opener(p.row("home")).click();
+  p.get("place-edit").click();
+  p.get("place-edit-name").value = "village";
+  p.submit("place-edit-form");
+  await settle();
+  assert.equal(p.get("place-edit-form").hidden, false);
+  assert.equal(p.get("place-edit-error").textContent, "A waypoint with that name already exists.");
+  assert.deepEqual([p.get("place-edit-name").value, p.get("place-name").textContent, p.writes, p.toasts], ["village", "home", [], []]);
+});
+
+test("the slime chunk layer is a switch on the Overworld map, and stays as you left it", async () => {
+  const p = await open(world({ player: { ...world().player, x: -8, z: 8 } }));
+  const chunks = () => p.canvas.rects.filter((r) => r.w === 32 && r.h === 32); // 16 blocks at 2 pixels each
+  assert.deepEqual([p.get("map-slime").hidden, p.get("map-slime").getAttribute("aria-pressed"), chunks().length], [false, "false", 0]);
+  p.get("map-slime").click();
+  assert.equal(p.get("map-slime").getAttribute("aria-pressed"), "true");
+  assert.ok(chunks().some((r) => r.x === 304 && r.y === 304), "chunk -1, 0, with you in its middle");
+  assert.equal(p.stored["map.slime"], true);
+  p.tabs()[1].click();
+  assert.deepEqual([p.get("map-slime").hidden, chunks().length], [true, 0], "not in the Nether");
+  p.tabs()[0].click();
+  assert.ok(chunks().length > 0);
+  p.get("map-slime").click();
+  assert.equal(chunks().length, 0);
+  const again = await open(world(), { stored: { "map.slime": true } });
+  assert.equal(again.get("map-slime").getAttribute("aria-pressed"), "true");
+});
+
+test("the readout says when you stand in a slime chunk", async () => {
+  const at = (x, z, dimension = 0) => world({ player: { ...world().player, x, z, dimension } });
+  const p = await open(at(-0.5, 3));
+  const says = () => !p.get("map-slime-here").hidden;
+  assert.equal(says(), true, "with the layer off too");
+  await p.poll(at(0.5, 3));
+  assert.equal(says(), false);
+  await p.poll(at(-0.5, 3, 1));
+  assert.equal(says(), false, "the Nether has none");
+  await p.poll(at(-0.5, 3));
+  assert.equal(says(), true);
+  await p.poll(world({ player: { has_position: false } }));
+  assert.equal(says(), false);
+});
+
+test("a death shows how long the dropped items last at least", async () => {
+  const now = new Date().toISOString(), before = new Date(Date.now() - 100e3).toISOString();
+  const deaths = (a, b) => [{ x: -110, y: 12, z: -1264, dimension: 0, at: now, items_left: a }, { x: 8, y: 40, z: -16, dimension: 1, at: before, items_left: b }];
+  const meta = (a, b) => world({ last_death: { x: -110, y: 12, z: -1264, dimension: 0 }, deaths: deaths(a, b) });
+  const p = await open(meta(299, 187));
+  const last = () => p.row("Last death").querySelector(".num-text")?.textContent ?? p.row("Last death").textContent;
+  const old = p.get("deaths-list").children[0];
+  assert.match(last(), /items for 4:59 or more/);
+  assert.match(old.textContent, /items for 3:07 or more/);
+
+  opener(old).click();
+  assert.equal(p.get("place-items").textContent, "What you dropped lasts at least 3:07 more. The clock stops while nobody is near.");
+  await p.poll(meta(240, 60));
+  assert.match(p.get("place-items").textContent, /at least 1:00 more/, "the open tray counts down");
+  assert.equal(p.get("deaths-list").children[0], old, "and so does the row, without being made again");
+  assert.match(old.textContent, /items for 1:00 or more$/);
+
+  await p.poll(meta(5, 0));
+  assert.match(p.get("place-items").textContent, /may be gone/);
+  assert.doesNotMatch(old.textContent, /items/);
+  p.tabs()[0].click(); // the older one took the map to the Nether
+  opener(p.row("Last death")).click();
+  assert.match(p.get("place-items").textContent, /at least 0:05 more/);
+
+  // Kept items or the void: the proxy sends no time, and the page says nothing.
+  await p.poll(meta(undefined, undefined));
+  assert.equal(p.get("place-items").hidden, true);
+  assert.doesNotMatch(last(), /items/);
+  opener(p.row("home")).click();
+  assert.equal(p.get("place-items").hidden, true, "a waypoint has no items");
+});
+
+test("a spot on the map fills the Organizer corner that was asked for", async () => {
+  const p = await open();
+  const got = [];
+  p.window.setOrganizerCorner = (...a) => got.push(a);
+  p.window.newWaypointAt({ x: 12, y: 70, z: -8, dimension: 0 });
+  await settle();
+  p.get("wp-corner-target").value = "org2";
+  p.get("wp-use-corner").click();
+  assert.deepEqual(got, [["org2", 12, 70, -8, 0]]);
+  assert.deepEqual(p.commands, [], "no command goes with it");
 });

@@ -2,8 +2,11 @@ package launcher
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 
 	"mcproxy/internal/config"
 	"mcproxy/internal/hack"
@@ -15,6 +18,13 @@ type presetController interface {
 	LoadPreset(name string) ([]string, error)
 	DeletePreset(name string) error
 }
+
+type presetRenamer interface {
+	RenamePreset(name, newName string) error
+}
+
+// presetWrites makes "save only if new" hold against another request.
+var presetWrites sync.Mutex
 
 type presetSummarizer interface {
 	PresetSummaries() ([]hack.PresetSummary, error)
@@ -65,8 +75,10 @@ func (h *handler) listPresets(w http.ResponseWriter, _ *http.Request) {
 
 func (h *handler) managePreset(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Action string `json:"action"`
-		Name   string `json:"name"`
+		Action  string `json:"action"`
+		Name    string `json:"name"`
+		NewName string `json:"new_name"` // rename
+		IfNew   bool   `json:"if_new"`   // save: refuse to overwrite
 	}
 	if !decode(w, r, &input) {
 		fail(w, http.StatusBadRequest, "Invalid preset request.")
@@ -74,21 +86,51 @@ func (h *handler) managePreset(w http.ResponseWriter, r *http.Request) {
 	}
 	action := strings.ToLower(strings.TrimSpace(input.Action))
 	switch action {
-	case "save", "load", "delete":
+	case "save", "load", "delete", "rename":
 	default:
-		fail(w, http.StatusBadRequest, "Action must be save, load, or delete.")
+		fail(w, http.StatusBadRequest, "Action must be save, load, rename, or delete.")
 		return
 	}
 	if err := hack.ValidatePresetName(input.Name); err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if action == "rename" {
+		if err := hack.ValidatePresetName(input.NewName); err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	c, ok := h.presets(w)
 	if !ok {
 		return
 	}
+	presetWrites.Lock()
+	defer presetWrites.Unlock()
 	switch action {
+	case "rename":
+		renamer, ok := c.(presetRenamer)
+		if !ok {
+			fail(w, http.StatusServiceUnavailable, "Renaming needs the running proxy.")
+			return
+		}
+		if err := renamer.RenamePreset(input.Name, input.NewName); err != nil {
+			failPresetErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "name": input.NewName})
 	case "save":
+		if input.IfNew {
+			names, err := c.ListPresets()
+			if err != nil {
+				failPresetErr(w, err)
+				return
+			}
+			if slices.Contains(names, input.Name) {
+				failPresetErr(w, fmt.Errorf("%w: %q", hack.ErrPresetExists, input.Name))
+				return
+			}
+		}
 		if err := c.SavePreset(input.Name); err != nil {
 			failPresetErr(w, err)
 			return

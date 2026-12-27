@@ -29,6 +29,16 @@ func (s *Structure) ExplicitAir(local Pos, rotation int, mirror string) bool {
 	return s.air[index/64]&(uint64(1)<<(index%64)) != 0
 }
 
+// HasAir reports whether the plan clears any cell.
+func (s *Structure) HasAir() bool {
+	for _, word := range s.air {
+		if word != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // ForEachAir visits authored air coordinates in source order until visit returns false.
 func (s *Structure) ForEachAir(visit func(Pos) bool) {
 	ySize, zSize := s.Size[1], s.Size[2]

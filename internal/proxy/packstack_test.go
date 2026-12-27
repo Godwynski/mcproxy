@@ -9,6 +9,8 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+
+	"mcproxy/internal/clientpack"
 )
 
 // The 1.26.70 Android client fails with "Resource pack failed to load" when the stack carries
@@ -57,8 +59,8 @@ func TestProxyResourcePackStackHoldsOnlyFogPack(t *testing.T) {
 		t.Fatalf("want exactly one ResourcePackStack from the proxy, got %d", len(stacks))
 	}
 	packs := stacks[0].TexturePacks
-	if len(packs) != 1 || packs[0].UUID != clearFogPackHeaderUUID {
-		t.Fatalf("stack should hold only the fog pack %s, got %+v", clearFogPackHeaderUUID, packs)
+	if len(packs) != 1 || packs[0].UUID != clientpack.UUID {
+		t.Fatalf("stack should hold only the fog pack %s, got %+v", clientpack.UUID, packs)
 	}
 	if !stacks[0].TexturePackRequired {
 		t.Fatal("fog pack should stay required")

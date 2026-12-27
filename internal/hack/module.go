@@ -226,6 +226,7 @@ type EnumSetting struct {
 	id, name string
 	Value    string
 	Options  []string
+	onSet    func() // runs after a value was chosen; nil = nothing to do
 }
 
 func (s *EnumSetting) ID() string     { return s.id }
@@ -235,6 +236,9 @@ func (s *EnumSetting) Set(v string) error {
 	for _, o := range s.Options {
 		if strings.EqualFold(o, strings.TrimSpace(v)) {
 			s.Value = o
+			if s.onSet != nil {
+				s.onSet()
+			}
 			return nil
 		}
 	}

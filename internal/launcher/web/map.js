@@ -1,15 +1,16 @@
 // The explored map: one canvas renderer, tile fetcher and poller behind the Map view (#map-canvas) and the
 // Home minimap (#mini-map-canvas). The Map view shows one dimension: yours, until you pick another tab.
-// places.js draws the list and the trays; end-cities.js the predicted End Cities.
+// places.js draws the list and the trays; end-cities.js the predicted End Cities; slime.js the slime chunks.
 (() => {
   const GLOW = "#ffc83d", INK = "#2b2d34", YOU = "#4fd8e8", DEATH = "#ff5a52";
-  const font = (s) => `600 ${s.compact ? 11 : 12}px 'Atkinson Hyperlegible Next', sans-serif`;
+  const font = (s) => `600 ${s.compact ? 11 : 12}px Rubik, sans-serif`;
 
   let lastMeta = null;
   let peekDim = null;        // the dimension picked in the tabs, or null to follow the player
   let trail = null;
   let pollTimer = null;
   let pollVersion = 0;
+  let slimeShown = store.get("map.slime", false) === true;
   let homeAfter = false;     // opening something moved the map off you: closing it goes back
 
   const playerDim = () => lastMeta?.player?.dimension ?? 0;
@@ -112,6 +113,8 @@
       n.textContent = counts[dim] || "";
       you.hidden = !lastMeta?.player?.has_position || dim !== playerDim();
     });
+    byId("map-slime").hidden = viewDim() !== 0; // slime chunks are an Overworld thing
+    byId("map-slime").setAttribute("aria-pressed", String(slimeShown));
   }
   function dimShown() {
     places.dimChanged(viewDim());
@@ -140,6 +143,13 @@
     if (away) dimShown(); else drawScene(fullSurface);
     fetchTile(fullSurface);
   }
+
+  byId("map-slime").addEventListener("click", () => {
+    slimeShown = !slimeShown;
+    store.set("map.slime", slimeShown);
+    renderDims();
+    drawScene(fullSurface);
+  });
 
   // ---------- drawing ----------
   const toScreen = (s, wx, wz) => worldToScreen(wx, wz, s.center, s.scale, s.size);
@@ -313,6 +323,7 @@
       ctx.drawImage(tile.image, px - width / 2, py - width / 2, width, width);
     }
     if (s === fullSurface && dim === 2) endCities.draw(s, toScreen);
+    if (s === fullSurface && dim === 0 && slimeShown) drawSlimeChunks(s);
     if (trail?.points.length > 1 && trail.dimension === dim) {
       ctx.strokeStyle = "rgba(255, 255, 255, 0.8)";
       ctx.lineWidth = 2;
@@ -540,6 +551,7 @@
     const portal = p?.has_position ? portalSide(p.x, p.z, playerDim()) : null;
     byId("map-coords").textContent = p?.has_position ? `You are at ${Math.floor(p.x)}, ${standY(p.y)}, ${Math.floor(p.z)}` : "Not in game";
     byId("map-portal").textContent = portal ? `${portal.x}, ${portal.z} in the ${dimensionBadge(portal.dimension).label}` : "";
+    byId("map-slime-here").hidden = !p?.has_position || playerDim() !== 0 || !inSlimeChunk(p.x, p.z);
     cbOpen.disabled = cbLink.disabled = !lastMeta.target_id;
     byId("mini-wp-here").disabled = !lastMeta.target_id;
   }

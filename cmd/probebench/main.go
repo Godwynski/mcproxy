@@ -11,11 +11,13 @@
 //
 // Environment knobs: TRACE=<packet type substring> (or "all") prints server packets;
 // ROUNDS=1 shortens auto-mine; SYNCTICK=1 numbers inputs by wall-clock ticks like the vanilla client; DIMTEST=1 adds the
-// Nether trip and death to chest-limits. Results of the 2026-12-18 runs, on default and on the
+// Nether trip and death to chest-limits; WHO=21 joins as a saved player; ENCHTABLE=1, ENCHTAKE="shelves item offer"
+// and ENCHKIT=item,item steer enchant (docs/rd/enchanting.md). Results of the 2026-12-18 runs, on default and on the
 // strictest anti-cheat settings: docs/rd/packet-experiments-2026-12-18.md.
 package main
 
 import (
+	"bytes"
 	"context"
 	"flag"
 	"fmt"
@@ -88,6 +90,8 @@ type bench struct {
 	nextReq     int32
 	blocks      map[protocol.BlockPos]uint32 // runtime ids from UpdateBlock
 	joined      time.Time
+	enchant     []protocol.EnchantmentOption // the last offers of an enchanting table
+	enchantSeed int32                        // StartGame
 }
 
 type probeCase struct {
@@ -131,7 +135,27 @@ func main() {
 	if px != nil { // RakNet on loopback: NetherNet would also use the LAN address, which the Windows firewall blocks for a new exe
 		network, raddr = minecraft.RakNet{Logger: slog.New(slog.DiscardHandler)}, px.Addr().String()
 	}
-	conn, err := minecraft.Dialer{TokenSource: src, IdentityData: login.IdentityData{DisplayName: "Prober"}}.DialContextNetwork(ctx, network, raddr)
+	// WHO=<two hex digits> joins as a player the server saves between visits (same seed, same items).
+	identity := login.IdentityData{DisplayName: "Prober"}
+	var client login.ClientData
+	if who := os.Getenv("WHO"); who != "" {
+		identity.Identity = "5b0c7a5e-3c43-4c0e-9a55-0d6c2b1f7e" + who
+		client.SelfSignedID, client.ClientRandomID = "5b0c7a5e-3c43-4c0e-9a55-0d6c2b1f7f"+who, 4242
+	}
+	var enchantSeed int32
+	seedOf := func(h packet.Header, payload []byte, _, _ net.Addr) {
+		if h.PacketID == packet.IDStartGame {
+			defer func() {
+				if r := recover(); r != nil {
+					fmt.Println("startgame:", r)
+				}
+			}() // a packet we cannot read only costs us the seed
+			pk := &packet.StartGame{}
+			pk.Marshal(protocol.NewReader(bytes.NewBuffer(payload), 0, false))
+			enchantSeed = pk.EnchantmentSeed
+		}
+	}
+	conn, err := minecraft.Dialer{TokenSource: src, IdentityData: identity, ClientData: client, PacketFunc: seedOf}.DialContextNetwork(ctx, network, raddr)
 	if err != nil {
 		log.Fatal("dial: ", err)
 	}
@@ -148,6 +172,7 @@ func main() {
 		b.itemNames[int32(it.RuntimeID)] = it.Name
 	}
 	b.joined, b.tick = time.Now(), 0
+	b.enchantSeed = enchantSeed
 	go b.read()
 	fmt.Printf("joined as %s | seed %d | rewind %d | server block breaking %v | movement %v\n", b.name, gd.WorldSeed,
 		gd.PlayerMovementSettings.RewindHistorySize, gd.PlayerMovementSettings.ServerAuthoritativeBlockBreaking, gd.PlayerMovementSettings)
@@ -297,6 +322,8 @@ func (b *bench) read() {
 			}
 		case *packet.SetActorLink:
 			b.links = append(b.links, p.EntityLink)
+		case *packet.PlayerEnchantOptions:
+			b.enchant = p.Options
 		case *packet.CraftingData:
 			b.craftData = p
 		case *packet.ItemRegistry:

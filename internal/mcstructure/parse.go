@@ -136,7 +136,7 @@ func decodeCompound(raw []byte) (map[string]any, error) {
 	return doc, nil
 }
 
-func arraySlice[T byte | int32](value any, limit int) []T {
+func arraySlice[T byte | int32 | int64](value any, limit int) []T {
 	if list, ok := value.([]T); ok && len(list) <= limit {
 		return list
 	}

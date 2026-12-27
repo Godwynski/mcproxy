@@ -45,6 +45,7 @@ func setProfileTool(prof *config.WorldProfile, id string, on bool) error {
 
 // clearProfileTools is what .panic does to the saved tools: all off, coordinates back to the world's own setting.
 func clearProfileTools(prof *config.WorldProfile) error {
+	prof.HideWaypointLabels = true
 	prof.Xray, prof.Daylight, prof.ClearWeather, prof.HUD, prof.Coordinates = false, false, false, false, nil
 	return nil
 }
@@ -240,6 +241,8 @@ func (s *session) toolProfileLocked() config.WorldProfile {
 		Coordinates: s.mods.coordinates,
 		HUD:         s.hudEnabled,
 		Favorites:   s.favorites,
+
+		HideWaypointLabels: !s.beaconsEnabled,
 	}
 	if s.visuals != nil {
 		prof.Daylight = s.visuals.Daylight()
@@ -283,6 +286,7 @@ func (s *session) restoreTools() {
 		s.xray = true // frames are drawn as the chunks arrive
 	}
 	s.hudEnabled = prof.HUD
+	s.beaconsEnabled = !prof.HideWaypointLabels
 	var errs []error
 	if prof.Coordinates != nil {
 		errs = append(errs, s.setCoordinatesLocked(prof.Coordinates))
@@ -299,6 +303,9 @@ func (s *session) restoreTools() {
 		}
 	}
 	s.savedTools = s.toolProfileLocked()
+	if s.currentFilter().SearchBlock() != "" { // carried over from before a reconnect: never the saved choice
+		s.savedTools.XrayPreset, s.savedTools.XrayOres = prof.XrayPreset, prof.XrayOres
+	}
 }
 
 func (s *session) worldPresetState() map[string]bool {

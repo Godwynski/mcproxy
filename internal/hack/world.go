@@ -370,6 +370,8 @@ type World struct {
 	Inv       InvScreen
 	Self      Self
 	actionbar actionbarState
+	fog       fogState
+	ghosts    ghostState
 	DayTime   int32
 	// PickedUp counts items this player picked up this session (from TakeItemActor), by item name.
 	PickedUp map[string]int
@@ -407,6 +409,8 @@ type World struct {
 	ChunkRevision func() uint64
 	// Container is the currently open external container, or nil when none is open.
 	Container *OpenContainer
+
+	injected *packet.PlayerAuthInput // the last input that a module put a click in: it is no tap of the player
 
 	byUnique map[int64]uint64
 }

@@ -1,0 +1,105 @@
+{
+  "namespace": "hud"
+{{- if .NoVignette}},
+
+  "vignette_renderer": {
+    "visible": false
+  }
+{{- end}}
+{{- if .HUDPanel}},
+
+  "mcproxy_panel": {
+    "type": "label",
+    "anchor_from": "{{.Anchor}}",
+    "anchor_to": "{{.Anchor}}",
+    "offset": [ {{.X}}, {{.Y}} ],
+    "layer": 30,
+    "text": "#text",
+    "text_alignment": "{{.Align}}",
+    "font_scale_factor": {{.Scale}},
+    "color": [ 1.0, 1.0, 1.0 ],
+    "shadow": true,
+    "localize": false,
+    "$mcproxy_key": "{{.Key}}",
+    "controls": [
+      {
+        "mcproxy_data": {
+          "type": "panel",
+          "size": [ 0, 0 ],
+          "property_bag": {
+            "#kept_text": ""
+          },
+          "bindings": [
+            {
+              "binding_name": "#hud_title_text_string"
+            },
+            {
+              "binding_name": "#hud_title_text_string",
+              "binding_name_override": "#kept_text",
+              "binding_condition": "visibility_changed"
+            },
+            {
+              "binding_type": "view",
+              "source_property_name": "(not (#hud_title_text_string = #kept_text) and not ((#hud_title_text_string - $mcproxy_key) = #hud_title_text_string))",
+              "target_property_name": "#visible"
+            }
+          ]
+        }
+      },
+      {
+        "mcproxy_box": {
+          "type": "image",
+          "texture": "textures/ui/Black",
+          "alpha": 0.6,
+          "layer": -1,
+          "size": [ "100% + 8px", "100% + 6px" ],
+          "bindings": [
+            {
+              "binding_type": "view",
+              "source_control_name": "mcproxy_data",
+              "source_property_name": "(not ((#kept_text - $mcproxy_key) = ''))",
+              "target_property_name": "#visible",
+              "resolve_sibling_scope": true
+            }
+          ]
+        }
+      }
+    ],
+    "bindings": [
+      {
+        "binding_type": "view",
+        "source_control_name": "mcproxy_data",
+        "source_property_name": "(#kept_text - $mcproxy_key)",
+        "target_property_name": "#text"
+      }
+    ]
+  },
+
+  "root_panel": {
+    "modifications": [
+      {
+        "array_name": "controls",
+        "operation": "insert_back",
+        "value": [
+          { "mcproxy_panel@hud.mcproxy_panel": {} }
+        ]
+      }
+    ]
+  },
+
+  "hud_title_text": {
+    "$mcproxy_key": "{{.Key}}",
+    "bindings": [
+      {
+        "binding_name": "#hud_title_text_string",
+        "binding_type": "global"
+      },
+      {
+        "binding_type": "view",
+        "source_property_name": "((#hud_title_text_string - $mcproxy_key) = #hud_title_text_string)",
+        "target_property_name": "#visible"
+      }
+    ]
+  }
+{{- end}}
+}

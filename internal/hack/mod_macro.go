@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,7 @@ type MacroMod struct {
 	loadMu         sync.Mutex
 	macrosPath     string
 	loaded         bool
+	skipJoin       bool // a manual run is switching the module on: no on_join macros
 	commandRunner  func(line string) error
 	waypointLookup func(name string) (float64, float64, float64, bool)
 
@@ -62,6 +64,10 @@ func (m *MacroMod) SetWaypointStore(store *nav.WaypointStore, targetID string) {
 	m.wpTargetID = targetID
 	m.wpMu.Unlock()
 }
+
+// SetCommandRunner sets what runs a macro's action lines, so they reach the session's own actions
+// (.xray, .hud, .panic, ...) too. It is called without the manager's lock. Set it before Manager.Start.
+func (m *MacroMod) SetCommandRunner(run func(line string) error) { m.commandRunner = run }
 
 func (m *MacroMod) setConfigDir(dir string) {
 	if dir == "" {
@@ -117,8 +123,38 @@ func (m *MacroMod) OnEnable(_ Ctx, _ *World) error {
 			return fmt.Errorf("macros.json: %w", err)
 		}
 	}
-	m.engine.OnJoin()
+	if !m.skipJoin {
+		m.engine.OnJoin()
+	}
 	return nil
+}
+
+// Run starts one macro now, switching the module on for it if needed.
+func (m *MacroMod) Run(name string) error {
+	m.mgr.mu.Lock()
+	if m.mgr.stopped {
+		m.mgr.mu.Unlock()
+		return errStopped
+	}
+	err := m.runLocked(name)
+	path, seq, f, save := m.mgr.prepareSaveLocked()
+	m.mgr.mu.Unlock()
+	if save {
+		m.mgr.writeSave(path, seq, f)
+	}
+	return err
+}
+
+func (m *MacroMod) runLocked(name string) error {
+	if !m.Enabled() && m.mgr != nil {
+		m.skipJoin = true
+		err := m.mgr.setEnabledLocked(m, true, false)
+		m.skipJoin = false
+		if err != nil {
+			return err
+		}
+	}
+	return m.engine.Start(name)
 }
 
 func (m *MacroMod) OnDisable(_ Ctx, _ *World) error {
@@ -144,7 +180,18 @@ func (m *MacroMod) OnTick(ctx Ctx, w *World) error {
 	if !m.Enabled() {
 		return nil
 	}
-	m.engine.Tick(macroEnv{mod: m, ctx: ctx, w: w})
+	env := newMacroEnv(m, ctx, w)
+	if m.mgr == nil || !m.mgr.inTickGoroutine() {
+		m.engine.Tick(env)
+		return nil
+	}
+	// The steps run once the tick has let go of the manager, so each one's error comes back to the
+	// engine and a session action can take the session's lock first.
+	m.mgr.enqueuePostTick(func() {
+		if m.Enabled() {
+			m.engine.Tick(env)
+		}
+	})
 	return nil
 }
 
@@ -172,12 +219,10 @@ func (m *MacroMod) HandleCommand(ctx Ctx, _ *World, _ string, args []string) err
 		if len(args) < 2 {
 			return ctx.Say("Macro: which one?")
 		}
-		if !m.Enabled() && m.mgr != nil {
-			if err := m.mgr.setEnabledLocked(m, true, false); err != nil {
-				return nil // already said why
-			}
-		}
-		if err := m.engine.Start(args[1]); err != nil {
+		var shown ShownError
+		if err := m.runLocked(args[1]); errors.As(err, &shown) {
+			return nil // already said why
+		} else if err != nil {
 			return err
 		}
 		return ctx.Say("Started macro " + args[1] + ".")
@@ -203,10 +248,26 @@ func (m *MacroMod) HandleCommand(ctx Ctx, _ *World, _ string, args []string) err
 	}
 }
 
+// macroEnv is what the engine sees of the game. Its world is a copy made during the tick, because the
+// steps run after it.
 type macroEnv struct {
-	mod *MacroMod
-	ctx Ctx
-	w   *World
+	mod  *MacroMod
+	ctx  Ctx
+	w    *World
+	jobs []string
+}
+
+// newMacroEnv is called with the manager locked.
+func newMacroEnv(m *MacroMod, ctx Ctx, w *World) macroEnv {
+	env := macroEnv{mod: m, ctx: ctx}
+	if w != nil {
+		// ItemNames is only written while the world is made.
+		env.w = &World{Self: w.Self, Inventory: slices.Clone(w.Inventory), ItemNames: w.ItemNames}
+	}
+	if m.mgr != nil {
+		env.jobs = m.mgr.taskJobsLocked()
+	}
+	return env
 }
 
 func (e macroEnv) Health() float64 {
@@ -246,6 +307,8 @@ func (e macroEnv) Position() (float64, float64, float64) {
 	feet := e.w.Self.Feet()
 	return float64(feet.X()), float64(feet.Y()), float64(feet.Z())
 }
+
+func (e macroEnv) Jobs() []string { return e.jobs }
 
 func (e macroEnv) Waypoint(name string) (float64, float64, float64, bool) {
 	if e.mod.waypointLookup != nil {
@@ -324,6 +387,9 @@ func (e macroEnv) RunCommand(line string) error {
 		e.mod.mgr.Panic()
 		return nil
 	}
-	_, err := e.mod.mgr.Command(line)
+	handled, err := e.mod.mgr.Command(line)
+	if err == nil && !handled {
+		return fmt.Errorf("unknown action %q", line)
+	}
 	return err
 }

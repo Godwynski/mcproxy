@@ -109,8 +109,21 @@ func (a *minerArea) contains(p miner.Pos) bool {
 	return a.set && p.X >= a.min.X && p.X <= a.max.X && p.Y >= a.min.Y && p.Y <= a.max.Y && p.Z >= a.min.Z && p.Z <= a.max.Z
 }
 
-func (a *minerArea) volume() int {
-	return int(a.max.X-a.min.X+1) * int(a.max.Y-a.min.Y+1) * int(a.max.Z-a.min.Z+1)
+func (a *minerArea) volume() int { return boxVolume(a.min, a.max) }
+
+// cornerInWorld reports whether a player can build at p in any dimension.
+func cornerInWorld(p miner.Pos) bool {
+	const edge = 30_000_000
+	return p.X >= -edge && p.X <= edge && p.Z >= -edge && p.Z <= edge && p.Y >= -64 && p.Y <= 320
+}
+
+// boxVolume counts the cells from lo to hi. A box outside the world counts as larger than any limit:
+// loops over int32 coordinates never end at the largest one.
+func boxVolume(lo, hi miner.Pos) int {
+	if !cornerInWorld(lo) || !cornerInWorld(hi) {
+		return math.MaxInt
+	}
+	return (int(hi.X) - int(lo.X) + 1) * (int(hi.Y) - int(lo.Y) + 1) * (int(hi.Z) - int(lo.Z) + 1)
 }
 
 func (a *minerArea) setCorners(p, q miner.Pos, dim int32) {
@@ -120,7 +133,7 @@ func (a *minerArea) setCorners(p, q miner.Pos, dim int32) {
 }
 
 func (a *minerArea) size() string {
-	return fmt.Sprintf("%d×%d×%d", a.max.X-a.min.X+1, a.max.Y-a.min.Y+1, a.max.Z-a.min.Z+1)
+	return fmt.Sprintf("%d×%d×%d", int(a.max.X)-int(a.min.X)+1, int(a.max.Y)-int(a.min.Y)+1, int(a.max.Z)-int(a.min.Z)+1)
 }
 
 // initSweep picks the horizontal sweep axis (longer side) and start end closest to feet.
@@ -260,6 +273,9 @@ func (m *DiamondMiner) areaCommand(ctx Ctx, w *World, args []string) error {
 				c[i] = int32(n)
 			}
 			p = miner.Pos{X: c[0], Y: c[1], Z: c[2]}
+			if !cornerInWorld(p) {
+				return ctx.Say("Area: that corner is outside the world.")
+			}
 		default:
 			return ctx.Say("Area: a corner needs X, Y and Z.")
 		}

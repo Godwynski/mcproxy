@@ -32,9 +32,13 @@ func (m *AutoTunnel) boreConfig() boreConfig {
 		}
 		return def
 	}
+	walkMode := valStr(m.walkMode, "auto")
+	if m.targetLen > 0 {
+		walkMode = "auto" // slope and length come from the route's legs
+	}
 	return boreConfig{
 		Direction:    valStr(m.direction, "facing"),
-		WalkMode:     valStr(m.walkMode, "auto"),
+		WalkMode:     walkMode,
 		Pace:         valStr(m.pace, "walk"),
 		Slope:        valStr(m.slope, "flat"),
 		Length:       valInt(m.length, 0),

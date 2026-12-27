@@ -97,7 +97,8 @@ type AutoTunnel struct {
 	stopOnDebris   *BoolSetting
 	debrisMode     bool
 	boreMode       bool
-	customBlock    string
+	targetLen      int    // blocks to dig when this run goes to a place; 0 = the settings decide
+	customBlock    string // a filler that is not in block_source's list; choosing one there clears it
 	bore           boreEngine
 	prevBorePos    mgl32.Vec3
 	hasPrevBorePos bool
@@ -238,6 +239,7 @@ func NewAutoTunnel() *AutoTunnel {
 	m.buildCeiling = b.Bool("build_ceiling", "Build Ceiling", true)
 	m.buildCorners = b.Bool("build_corners", "Build Shell Corners", true)
 	m.blockSource = b.Enum("block_source", "Filler Block", "auto", "auto", "held", "netherrack", "blackstone", "basalt", "cobblestone")
+	m.blockSource.onSet = func() { m.customBlock = "" }
 	m.airPlace = b.Bool("air_place", "Air Place Fallback", false)
 	m.boreReach = b.Int("bore_reach", "Place Reach (blocks)", 5, 3, 7)
 	m.lookahead = b.Int("lookahead", "Lookahead Slices", 4, 1, 6)
@@ -348,6 +350,7 @@ func (m *AutoTunnel) resetRun(w *World, mode string) error {
 	m.state = tunnelStateActive
 	m.debrisMode = debrisMode
 	m.boreMode = boreMode
+	m.targetLen = 0
 	m.autoHome = false
 	m.origin = origin
 	m.dir = dir

@@ -50,6 +50,7 @@
 .ic-ore { --icon: url("/img/ic-ore.svg"); }
 .ic-pencil { --icon: url("/img/ic-pencil.svg"); }
 .ic-people { --icon: url("/img/ic-people.svg"); }
+.ic-picture { --icon: url("/img/ic-picture.svg"); }
 .ic-pickaxe { --icon: url("/img/ic-pickaxe.svg"); }
 .ic-plus { --icon: url("/img/ic-plus.svg"); }
 .ic-potion { --icon: url("/img/ic-potion.svg"); }
@@ -75,6 +76,19 @@
 .ic-torch { --icon: url("/img/ic-torch.svg"); }
 .ic-totem { --icon: url("/img/ic-totem.svg"); }
 .ic-tracer { --icon: url("/img/ic-tracer.svg"); }
+.ic-tool-line { --icon: url("/img/ic-tool-line.svg"); }
+.ic-tool-floor { --icon: url("/img/ic-tool-floor.svg"); }
+.ic-tool-circle { --icon: url("/img/ic-tool-circle.svg"); }
+.ic-tool-cylinder { --icon: url("/img/ic-tool-cylinder.svg"); }
+.ic-tool-sphere { --icon: url("/img/ic-tool-sphere.svg"); }
+.ic-tool-dome { --icon: url("/img/ic-tool-dome.svg"); }
+.ic-tool-pyramid { --icon: url("/img/ic-tool-pyramid.svg"); }
+.ic-tool-stairs { --icon: url("/img/ic-tool-stairs.svg"); }
+.ic-tool-roof { --icon: url("/img/ic-tool-roof.svg"); }
+.ic-tool-copy { --icon: url("/img/ic-tool-copy.svg"); }
+.ic-tool-paste { --icon: url("/img/ic-tool-paste.svg"); }
+.ic-tool-replace { --icon: url("/img/ic-tool-replace.svg"); }
+.ic-tool-level { --icon: url("/img/ic-tool-level.svg"); }
 .ic-trail { --icon: url("/img/ic-trail.svg"); }
 .ic-arc { --icon: url("/img/ic-arc.svg"); }
 .ic-trash { --icon: url("/img/ic-trash.svg"); }

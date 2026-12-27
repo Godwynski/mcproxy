@@ -1,6 +1,8 @@
 package hack
 
 import (
+	"slices"
+
 	"mcproxy/internal/mcstructure"
 
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
@@ -69,7 +71,7 @@ func (b *AutoBuilder) checkTerrain(w *World) builderTerrainReport {
 			report.unloaded++
 			return true
 		}
-		if id == air || name == "minecraft:air" || name == "minecraft:cave_air" || name == "minecraft:void_air" {
+		if id == air || mcstructure.IsReplaceableBlock(name) { // prepareTerrain leaves grass, snow and water
 			return true
 		}
 		report.extras++
@@ -113,4 +115,38 @@ func (b *AutoBuilder) prepareTerrain(ctx Ctx, w *World, p *packet.PlayerAuthInpu
 		}
 		return b.startExcavation(ctx, w, p, pos, "terrain")
 	})
+}
+
+// clearsOnly reports a job that only takes blocks away: it has nothing to place and is done all the same.
+func (b *AutoBuilder) clearsOnly() bool {
+	return b.job != nil && b.job.Config.Terrain && b.blueprint != nil && len(b.blueprint.Blocks) == 0
+}
+
+// walkToDig goes to blocks out of reach that the job has to break.
+func (b *AutoBuilder) walkToDig(w *World, p *packet.PlayerAuthInput) bool {
+	if b.job == nil || !b.job.Config.automatic() || !b.job.Config.Terrain && !b.job.Config.Replace || 
+		w.Self.Tick < b.navigator.nextPlan[walkTouch] || w.Self.Tick < b.digLook {
+		return false
+	}
+	b.digLook = w.Self.Tick + builderPlanWait
+	var targets []mcstructure.Pos
+	if b.job.Config.Terrain {
+		for _, issue := range b.checkTerrain(w).issues {
+			targets = append(targets, issue.Pos)
+		}
+	}
+	if b.job.Config.Replace {
+		for _, block := range b.blueprint.Blocks {
+			if !b.scoped(block) || b.skipCells[block.Pos] {
+				continue
+			}
+			if state, rid, _ := b.classifyWorldCell(w, block); state == cellWrong && !b.tunableBlock(block, rid) {
+				targets = append(targets, block.Pos)
+			}
+		}
+	}
+	targets = slices.DeleteFunc(targets, func(pos mcstructure.Pos) bool {
+		return b.excavation.tries[pos] >= b.maxAttempts.Value || b.attempts[pos] >= b.maxAttempts.Value
+	})
+	return len(targets) > 0 && b.planMovement(w, p.Position, targets, walkTouch)
 }

@@ -26,11 +26,7 @@ func TestLavaGuardFogPushPreserveAndRestore(t *testing.T) {
 	}
 
 	// Upstream sends a biome fog -> LavaGuard preserves it beneath mcproxy:clear_nether.
-	out, drop := m.OnServerPacket(ctx, w, &packet.PlayerFog{Stack: []string{"minecraft:fog_hell"}})
-	if drop {
-		t.Fatal("upstream PlayerFog must not be dropped")
-	}
-	pf := out.(*packet.PlayerFog)
+	pf := w.passFog(&packet.PlayerFog{Stack: []string{"minecraft:fog_hell"}}).(*packet.PlayerFog)
 	if !slices.Equal(pf.Stack, []string{"minecraft:fog_hell", lavaguardFogNether}) {
 		t.Fatalf("rewritten fog stack = %v, want [minecraft:fog_hell %s]", pf.Stack, lavaguardFogNether)
 	}
@@ -39,6 +35,7 @@ func TestLavaGuardFogPushPreserveAndRestore(t *testing.T) {
 	ctx.toClient = nil
 	cd := &packet.ChangeDimension{Dimension: packet.DimensionOverworld}
 	w.ObserveServer(cd)
+	w.passFog(cd)
 	m.OnServerPacket(ctx, w, cd)
 	_ = m.OnTick(ctx, w)
 	fogs = sentTo[*packet.PlayerFog](ctx.toClient)

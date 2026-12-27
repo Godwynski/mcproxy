@@ -3,7 +3,7 @@ type: object
 cluster: world-view
 universe: live
 status: verified
-verified_date: 2026-12-06
+verified_date: 2026-12-25
 entity: internal/social/players.go
 description: Player join/leave/last-seen tracker, daily chat logger with ring buffer, and mute store
 ---
@@ -20,9 +20,10 @@ Disk I/O is kept completely off the packet path: `PlayerTracker` and `DailyLogge
 
 - `PlayerTracker`: observes `PlayerEntry` (`ActionAdd` / `ActionRemove`), tracks `Online`, `InRange`, `Friend`, `FirstSeen`, `LastSeen`, `JoinedAt`, and persists atomically (`atomic.go` / `fsutil`).
 - `RingBuffer` & `DailyLogger` (`chatlog.go`): keeps recent chat in memory for the web UI and appends daily rotated log files with size caps.
+- Past chat (`history.go`): `ChatDays` lists the daily logs and `SearchChat` reads them back newest first with word search and a cursor, bounded per request; served through `internal/proxy/chat_history.go` and `/api/chat/days` + `/api/chat/history`.
 - `MuteStore` (`mute.go`): persists muted player names/XUIDs for client-side chat filtering.
 
-Citations: `internal/social/players.go:15-80`, `internal/social/chatlog.go:45`, `internal/social/chatlog.go:123-127`, `internal/social/mute.go:23`.
+Citations: `internal/social/players.go:15-80`, `internal/social/chatlog.go:45`, `internal/social/chatlog.go:123-127`, `internal/social/mute.go:23`, `internal/social/history.go:64-155`, `internal/proxy/chat_history.go:11-27`.
 
 ## Connected to
 
@@ -33,7 +34,7 @@ Citations: `internal/social/players.go:15-80`, `internal/social/chatlog.go:45`, 
 
 ## If you change this
 
-- **Hits:** `internal/proxy/social.go`, `internal/launcher/social_api.go`, `internal/hack/mod_social.go`, `internal/hack/mod_chatlog.go`, `internal/launcher/web/system.js` (System → Chat) & `home.js` (Activity chat)
+- **Hits:** `internal/proxy/social.go`, `internal/launcher/social_api.go`, `internal/launcher/chat_history_api.go`, `internal/proxy/chat_history.go`, `internal/hack/mod_social.go`, `internal/hack/mod_chatlog.go`, `internal/launcher/web/system.js` (System → Chat) & `home.js` (Activity chat)
 - **Does not hit:** `internal/xray/`, `internal/miner/`, `internal/mcstructure/`
 
 ## Surfaces
@@ -46,4 +47,4 @@ Citations: `internal/social/players.go:15-80`, `internal/social/chatlog.go:45`, 
 
 ## See
 
-- Source: `internal/social/players.go`, `internal/social/chatlog.go`, `internal/social/mute.go`, `internal/proxy/social.go`, `internal/launcher/social_api.go`
+- Source: `internal/social/history.go`, `internal/social/players.go`, `internal/social/chatlog.go`, `internal/social/mute.go`, `internal/proxy/social.go`, `internal/launcher/social_api.go`

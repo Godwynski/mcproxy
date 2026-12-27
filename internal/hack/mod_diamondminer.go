@@ -492,6 +492,7 @@ func (m *DiamondMiner) OnDisable(ctx Ctx, w *World) error {
 	m.sup.reset(w)
 	m.seal = minerSeal{}
 	m.plug = minerPlug{}
+	m.area.active = false // the box stays selected, but switching on again looks for diamonds
 	m.state = minerStateHalted
 	m.endRun(w)
 	m.syncWorldState(w)

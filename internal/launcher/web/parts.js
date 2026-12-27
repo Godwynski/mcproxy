@@ -13,6 +13,16 @@ function iconWell(icon) {
   return well;
 }
 
+// Hearts or food as the game draws them, with the number for a glance.
+function pipRow(kind, label, value) {
+  const row = el("span", "pips pips-" + kind);
+  row.setAttribute("role", "img");
+  row.setAttribute("aria-label", `${label} ${value} of 20`);
+  row.dataset.level = vitalLevel(value);
+  row.append(...pips(value).map((p) => el("i", p)), el("b", "", value));
+  return row;
+}
+
 // A place as a tile: icon, name, then how far away it is and where. Clicking it calls open.
 function placeRow(icon, open) {
   const li = el("li", "mod"), row = el("div", "mod-row"), main = el("button", "mod-main");

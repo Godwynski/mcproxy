@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -22,6 +23,13 @@ import (
 const (
 	// MaxWaypointsPerTarget bounds persisted waypoints per world/Realm target.
 	MaxWaypointsPerTarget = 64
+	// MaxDeathHistory is how many deaths are remembered per world.
+	MaxDeathHistory = 5
+	// sameDeathWindow and sameDeathDistance describe one death reported (or suffered) twice in a row.
+	sameDeathWindow   = 10 * time.Second
+	sameDeathDistance = 4
+	// maxCoordinate is as far from the middle of the world as a waypoint can be, on every axis.
+	maxCoordinate = 30_000_000
 	// MaxWaypointNameLength bounds sanitized waypoint label length in runes.
 	MaxWaypointNameLength = 40
 )
@@ -29,7 +37,8 @@ const (
 var (
 	ErrInvalidTargetID      = errors.New("this world has no usable id for waypoints")
 	ErrInvalidWaypointName  = errors.New("that is not a usable waypoint name")
-	ErrInvalidCoordinates   = errors.New("those are not usable coordinates")
+	ErrInvalidCoordinates   = errors.New("coordinates must be numbers from -30,000,000 to 30,000,000")
+	ErrInvalidDimension     = errors.New("the dimension must be the Overworld (0), the Nether (1) or the End (2)")
 	ErrWaypointExists       = errors.New("a waypoint with that name already exists")
 	ErrWaypointNotFound     = errors.New("there is no such waypoint")
 	ErrWaypointLimitReached = errors.New("this world already has the most waypoints it can hold")
@@ -64,6 +73,8 @@ type waypointFileData struct {
 	Version    int                      `json:"version"`
 	Targets    map[string][]Waypoint    `json:"targets"`
 	LastDeaths map[string]DeathLocation `json:"last_deaths,omitempty"`
+	// Deaths is each world's history, newest first. Files from before it hold only LastDeaths.
+	Deaths map[string][]DeathLocation `json:"deaths,omitempty"`
 }
 
 // WaypointStore persists explicitly created waypoints and last death locations scoped by target ID.
@@ -73,6 +84,7 @@ type WaypointStore struct {
 	maxPerTarget int
 	targets      map[string][]Waypoint
 	lastDeaths   map[string]DeathLocation
+	deaths       map[string][]DeathLocation
 }
 
 // NewWaypointStore opens or initializes a JSON-backed waypoint store with the default per-target cap.
@@ -90,6 +102,7 @@ func NewWaypointStoreWithLimit(path string, maxPerTarget int) (*WaypointStore, e
 		maxPerTarget: maxPerTarget,
 		targets:      make(map[string][]Waypoint),
 		lastDeaths:   make(map[string]DeathLocation),
+		deaths:       make(map[string][]DeathLocation),
 	}
 	if err := s.load(); err != nil {
 		return nil, err
@@ -126,7 +139,7 @@ func (s *WaypointStore) load() error {
 				break
 			}
 			cleanName, err := SanitizeWaypointName(wp.Name)
-			if err != nil || !validCoords(wp.X, wp.Y, wp.Z) {
+			if err != nil || checkPlace(wp.X, wp.Y, wp.Z, wp.Dimension) != nil {
 				continue
 			}
 			wp.Name = cleanName
@@ -146,7 +159,45 @@ func (s *WaypointStore) load() error {
 		}
 		s.lastDeaths[cleanTarget] = d
 	}
+	for targetID, list := range parsed.Deaths {
+		cleanTarget, err := sanitizeTargetID(targetID)
+		if err != nil {
+			continue
+		}
+		list = slices.DeleteFunc(list, func(d DeathLocation) bool { return !d.Valid || !validCoords(d.X, d.Y, d.Z) })
+		s.deaths[cleanTarget] = list[:min(len(list), MaxDeathHistory)]
+	}
+	// An old file, or one an older build wrote since, has a death the history does not lead with.
+	for target, last := range s.lastDeaths {
+		s.deaths[target] = addDeath(s.deaths[target], last)
+	}
 	return nil
+}
+
+// addDeath returns a new history with d in front, replacing the newest entry when both are one death.
+func addDeath(list []DeathLocation, d DeathLocation) []DeathLocation {
+	if len(list) > 0 && sameDeath(list[0], d) {
+		list = list[1:]
+	}
+	next := append([]DeathLocation{d}, list...)
+	return next[:min(len(next), MaxDeathHistory)]
+}
+
+func sameDeath(a, b DeathLocation) bool {
+	dx, dy, dz := float64(a.X-b.X), float64(a.Y-b.Y), float64(a.Z-b.Z)
+	return a.Dimension == b.Dimension && a.Timestamp.Sub(b.Timestamp).Abs() <= sameDeathWindow &&
+		math.Sqrt(dx*dx+dy*dy+dz*dz) <= sameDeathDistance
+}
+
+// Deaths returns the remembered deaths of targetID, newest first.
+func (s *WaypointStore) Deaths(targetID string) []DeathLocation {
+	cleanTarget, err := sanitizeTargetID(targetID)
+	if err != nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return slices.Clone(s.deaths[cleanTarget])
 }
 
 func (s *WaypointStore) saveLocked() error {
@@ -157,6 +208,7 @@ func (s *WaypointStore) saveLocked() error {
 		Version:    1,
 		Targets:    s.targets,
 		LastDeaths: s.lastDeaths,
+		Deaths:     s.deaths,
 	}
 	return fsutil.WriteJSONAtomic(s.path, payload, 0o600)
 }
@@ -188,7 +240,10 @@ func (s *WaypointStore) SetLastDeath(targetID string, d DeathLocation) error {
 	defer s.mu.Unlock()
 	prev, had := s.lastDeaths[cleanTarget]
 	s.lastDeaths[cleanTarget] = d
+	history := s.deaths[cleanTarget]
+	s.deaths[cleanTarget] = addDeath(history, d)
 	if err := s.saveLocked(); err != nil {
+		s.deaths[cleanTarget] = history
 		if had {
 			s.lastDeaths[cleanTarget] = prev
 		} else {
@@ -238,6 +293,19 @@ func validCoords(x, y, z float32) bool {
 	return true
 }
 
+// checkPlace says why a waypoint cannot be there. A death is where the server says, so it only needs validCoords.
+func checkPlace(x, y, z float32, dimension int32) error {
+	for _, v := range []float32{x, y, z} {
+		if !(v >= -maxCoordinate && v <= maxCoordinate) { // also when it is not a number
+			return ErrInvalidCoordinates
+		}
+	}
+	if dimension < DimensionOverworld || dimension > DimensionEnd {
+		return ErrInvalidDimension
+	}
+	return nil
+}
+
 func newWaypointID() string {
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -256,8 +324,8 @@ func (s *WaypointStore) Add(targetID, name string, x, y, z float32, dimension in
 	if err != nil {
 		return Waypoint{}, err
 	}
-	if !validCoords(x, y, z) {
-		return Waypoint{}, ErrInvalidCoordinates
+	if err := checkPlace(x, y, z, dimension); err != nil {
+		return Waypoint{}, err
 	}
 
 	s.mu.Lock()
@@ -381,6 +449,58 @@ func (s *WaypointStore) Rename(targetID, idOrName, name string) (Waypoint, error
 		return Waypoint{}, err
 	}
 	return list[index], nil
+}
+
+// WaypointPatch is an edit of one waypoint; nil fields stay as they are. X, Y and Z go together.
+type WaypointPatch struct {
+	Name      *string
+	X, Y, Z   *float32
+	Dimension *int32
+}
+
+// Update edits the waypoint with this ID in place, keeping its ID and creation time.
+func (s *WaypointStore) Update(targetID, id string, patch WaypointPatch) (Waypoint, error) {
+	target, err := sanitizeTargetID(targetID)
+	if err != nil {
+		return Waypoint{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := s.targets[target]
+	index := slices.IndexFunc(list, func(wp Waypoint) bool { return wp.ID == id })
+	if index < 0 {
+		return Waypoint{}, ErrWaypointNotFound
+	}
+	next := list[index]
+	if patch.Name != nil {
+		if next.Name, err = SanitizeWaypointName(*patch.Name); err != nil {
+			return Waypoint{}, err
+		}
+		for i, wp := range list {
+			if i != index && strings.EqualFold(wp.Name, next.Name) {
+				return Waypoint{}, ErrWaypointExists
+			}
+		}
+	}
+	if patch.X != nil || patch.Y != nil || patch.Z != nil {
+		if patch.X == nil || patch.Y == nil || patch.Z == nil {
+			return Waypoint{}, ErrInvalidCoordinates
+		}
+		next.X, next.Y, next.Z = *patch.X, *patch.Y, *patch.Z
+	}
+	if patch.Dimension != nil {
+		next.Dimension = *patch.Dimension
+	}
+	if err := checkPlace(next.X, next.Y, next.Z, next.Dimension); err != nil {
+		return Waypoint{}, err
+	}
+	prev := list[index]
+	list[index] = next
+	if err := s.saveLocked(); err != nil {
+		list[index] = prev
+		return Waypoint{}, err
+	}
+	return next, nil
 }
 
 // List returns a copy of all waypoints saved for targetID.
@@ -613,7 +733,7 @@ func (s *WaypointStore) Import(targetID, filePath string) (added int, skipped in
 			continue
 		}
 		cleanName, nerr := SanitizeWaypointName(wp.Name)
-		if nerr != nil || !validCoords(wp.X, wp.Y, wp.Z) || hasName(cleanName) {
+		if nerr != nil || checkPlace(wp.X, wp.Y, wp.Z, wp.Dimension) != nil || hasName(cleanName) {
 			skipped++
 			continue
 		}

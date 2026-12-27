@@ -3,6 +3,7 @@ package keybind
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -178,6 +179,68 @@ func (s *Store) SneakAction() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.binds.SneakDoubleTap
+}
+
+// ReplaceAction makes every key, and the double sneak, that does exactly from do to.
+func (s *Store) ReplaceAction(from, to string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev, changed := s.binds, false
+	next := Binds{Keys: maps.Clone(prev.Keys), SneakDoubleTap: prev.SneakDoubleTap}
+	for key, action := range next.Keys {
+		if action == from {
+			next.Keys[key], changed = to, true
+		}
+	}
+	if next.SneakDoubleTap == from {
+		next.SneakDoubleTap, changed = to, true
+	}
+	if !changed {
+		return nil
+	}
+	s.binds = next
+	err := s.saveLocked()
+	if err != nil {
+		s.binds = prev
+	}
+	s.reindex()
+	return err
+}
+
+// Check returns b with canonical keys, or why one of its keys cannot be used.
+func (b Binds) Check() (Binds, error) {
+	out := Binds{Keys: make(map[string]string, len(b.Keys)), SneakDoubleTap: strings.TrimSpace(b.SneakDoubleTap)}
+	for key, action := range b.Keys {
+		canon, err := Normalize(key)
+		if err != nil {
+			return Binds{}, err
+		}
+		if action = strings.TrimSpace(action); action == "" {
+			continue
+		}
+		if _, twice := out.Keys[canon]; twice {
+			return Binds{}, fmt.Errorf("%s is bound twice", canon)
+		}
+		out.Keys[canon] = action
+	}
+	return out, nil
+}
+
+// Replace makes b the only binds and saves them.
+func (s *Store) Replace(b Binds) error {
+	next, err := b.Check()
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev := s.binds
+	s.binds = next
+	if err = s.saveLocked(); err != nil {
+		s.binds = prev
+	}
+	s.reindex()
+	return err
 }
 
 func (s *Store) saveLocked() error {

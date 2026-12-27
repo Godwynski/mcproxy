@@ -33,6 +33,8 @@ type WorldProfile struct {
 	NightVision      bool            `json:"night_vision"`
 	HUD              bool            `json:"hud"`
 	Favorites        []string        `json:"favorites,omitempty"`
+	// HideWaypointLabels keeps the in-game waypoint labels off; they are on unless the player says so.
+	HideWaypointLabels bool `json:"hide_waypoint_labels,omitempty"`
 }
 
 // XrayStyleOrDefault returns the saved X-ray visual style, defaulting to "outline".

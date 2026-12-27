@@ -20,6 +20,8 @@ func cases() []probeCase {
 		{"mine-sustain: 20 blocks in a row, no pauses", (*bench).mineSustain},
 		{"mine-parallel: several blocks at once", (*bench).mineParallel},
 		{"auto-mine: 200 marked blocks through the proxy, three times", (*bench).autoMine},
+		{"organizer: sort, unload and a whole storage through the proxy", (*bench).organizer},
+		{"builder: a wall, undo, redo and replace through the proxy", (*bench).builder},
 		{"mine-reach: break distance and through walls", (*bench).mineReach},
 		{"click-reach: open a chest from far away / through a wall", (*bench).clickReach},
 		{"chest-carry: keep a chest open while walking away", (*bench).chestCarry},
@@ -35,6 +37,7 @@ func cases() []probeCase {
 		{"bow: release early at full power", (*bench).bow},
 		{"water: place a water bucket standing still", (*bench).water},
 		{"gapple-spam: golden apples back to back", (*bench).gappleSpam},
+		{"enchant: who controls the enchanting table", (*bench).enchanting},
 		{"fly: claim flight without the ability", (*bench).fly},
 	}
 }

@@ -18,6 +18,7 @@ func (e *reentrantEnv) Hunger() float64                       { return 20 }
 func (e *reentrantEnv) Dead() bool                            { return false }
 func (e *reentrantEnv) HasItem(string) bool                   { return false }
 func (e *reentrantEnv) ModuleEnabled(string) bool             { return true }
+func (e *reentrantEnv) Jobs() []string                        { return nil }
 func (e *reentrantEnv) Position() (float64, float64, float64) { return 0, 64, 0 }
 func (e *reentrantEnv) Waypoint(string) (float64, float64, float64, bool) {
 	return 0, 0, 0, false

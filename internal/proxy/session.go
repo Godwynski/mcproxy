@@ -70,6 +70,8 @@ type session struct {
 	hotbar             [9]protocol.ItemInstance
 	hudEnabled         bool
 	hudStop            chan struct{}
+	look               *hack.GameLook // nil when private modules are disabled
+	panel              hudPanel
 	favorites          []string
 	savedTools         config.WorldProfile // world tools as last saved, so only real changes are written
 	mods               modMenuState
@@ -165,6 +167,9 @@ func (s *session) clientToServer() error {
 				if writeErr != nil {
 					return writeErr
 				}
+				if s.hacks != nil {
+					s.hacks.GhostsCovered(resp)
+				}
 				continue
 			}
 		case *packet.CommandRequest:
@@ -250,6 +255,9 @@ func (s *session) serverToClient() error {
 						"dim", nav.DimensionTag(d.Dimension))
 				}
 			}
+			if notice := s.nav.TakeItemNotice(now); notice != "" && s.privateAllowed {
+				_ = s.say(notice)
+			}
 		}
 		if s.entities != nil {
 			s.entities.ObserveServerPacket(pk, now)
@@ -272,6 +280,7 @@ func (s *session) serverToClient() error {
 			pk = raw // the game needs the original to swap the falling entity for the block without a flicker
 		}
 		err = s.client.WritePacket(pk)
+		s.panel.observe(pk, now)
 		if err == nil && s.xray {
 			switch seen.(type) {
 			case *packet.ChangeDimension:
@@ -319,14 +328,8 @@ func (s *session) runHUDLoop() {
 			if err == nil && s.beaconsEnabled && s.privateAllowed && s.client != nil && time.Since(s.lastBeaconSync) >= beaconMinInterval {
 				err = s.syncBeaconsLocked()
 			}
-			if err == nil && s.hudEnabled && s.privateAllowed && s.client != nil {
-				if s.hacks == nil || !s.hacks.World().ActionbarBusy(hack.ActionbarHUD) {
-					text := s.formatHUDLocked()
-					err = s.client.WritePacket(&packet.SetTitle{
-						ActionType: packet.TitleActionSetActionBar,
-						Text:       text,
-					})
-				}
+			if err == nil && s.client != nil {
+				err = s.showHUDLocked(time.Now())
 			}
 			s.mu.Unlock()
 			if err != nil {
@@ -622,13 +625,11 @@ func (s *session) clearOutlinesLocked() error {
 
 func (s *session) setHUDLocked(enabled bool) error {
 	s.hudEnabled = enabled
-	if !enabled { // the line fades by itself; a title "clear" would only wipe the server's titles
-		return s.say("Actionbar HUD §cOFF")
+	if err := s.showHUDLocked(time.Now()); err != nil {
+		return err
 	}
-	if text := s.formatHUDLocked(); text != "" {
-		if err := s.client.WritePacket(&packet.SetTitle{ActionType: packet.TitleActionSetActionBar, Text: text}); err != nil {
-			return err
-		}
+	if !enabled { // the action bar line fades by itself; a title "clear" would only wipe the server's titles
+		return s.say("Actionbar HUD §cOFF")
 	}
 	return s.say("Actionbar HUD §aON")
 }
@@ -645,6 +646,7 @@ func (s *session) panicLocked() error {
 	if err := s.clearOutlinesLocked(); err != nil {
 		return err
 	}
+	s.beaconsEnabled = false
 	if err := s.clearBeaconsLocked(); err != nil {
 		return err
 	}
@@ -664,6 +666,9 @@ func (s *session) panicLocked() error {
 		}
 	}
 	s.hudEnabled = false
+	if err := s.hidePanelLocked(); err != nil {
+		return err
+	}
 	s.selectedWP = nil
 	// Clear any pending local mod menu actions, leaving m.upstreamForms completely intact.
 	s.mods.menuActions = nil

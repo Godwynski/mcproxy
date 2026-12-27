@@ -1,14 +1,17 @@
-// Shared shell: requests, storage, toasts, tabs, bottom bar (status, Find anything, Panic), palette, shortcuts.
+// Shared shell: requests, storage, toasts, panes, the top bar (connection, Find anything), Panic, palette, shortcuts.
 // Globals other scripts use: byId, el, request, store, toast, runCommand, showView, currentView,
 // isViewVisible, hacksCache, onHealth, onModules, onLive, onFeed, onChat, goTo, pickOnMap.
 
 const byId = (id) => document.getElementById(id);
+const POLLS = ["/api/health", "/api/live", "/api/modules"]; // asked again soon anyway, so a hung one is given up early
 async function request(path, payload) {
-  const response = await fetch(path, payload === undefined ? { cache: "no-store" } : {
+  const signal = typeof AbortSignal === "undefined" ? undefined : AbortSignal.timeout(POLLS.includes(path) ? 5000 : 60000);
+  const response = await fetch(path, payload === undefined ? { cache: "no-store", signal } : {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
-  });
+    signal,
+  }).catch(() => { throw new Error("The proxy is not answering."); });
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     const err = new Error((data && data.error) || "The launcher could not complete that request.");
@@ -35,6 +38,7 @@ function toast(message, opts = {}) {
   if (!box || !message) return;
   const t = el("div", "toast");
   t.dataset.error = opts.error ? "true" : "false";
+  if (opts.icon) t.append(iconWell(opts.icon));
   t.append(el("span", "msg", message));
   if (opts.action) {
     const b = el("button", "btn sm" + (opts.action.primary ? " primary" : ""), opts.action.label);
@@ -85,6 +89,7 @@ const PATHS = { home: "/", modules: "/modules", jobs: "/jobs", map: "/map", syst
 // Direct references: a view is briefly detached while two panes swap, and byId cannot see it then.
 const viewNodes = Object.fromEntries(PANE_VIEWS.map((v) => [v, byId("view-" + v)]));
 const paneEls = [...document.querySelectorAll(".pane[data-slot]")];
+const navLinks = [...document.querySelectorAll("#hot-nav a[data-view]")];
 const dividerEls = [...document.querySelectorAll(".divider[data-after]")];
 let layout = normalizeLayout(store.get("ui.layout"));
 let shownViews = [];
@@ -114,12 +119,14 @@ function renderLayout() {
     if (moved) body.replaceChildren(node);
     if (node) node.hidden = !on;
     if (moved) body.scrollTop = layout.views[i] === "home" ? 0 : viewScroll.get(node) || 0;
-    for (const a of pane.querySelectorAll(".pane-nav a[data-view]")) {
-      const v = a.dataset.view;
-      if (v === layout.views[i]) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current");
-      a.classList.toggle("elsewhere", v !== layout.views[i] && shownViews.includes(v));
-    }
+    pane.querySelector(".pane-view").value = layout.views[i];
   });
+  // One hotbar for every pane: the held slot is the pane you last used, a mark shows what else is open.
+  for (const a of navLinks) {
+    const v = a.dataset.view;
+    if (v === focusedView()) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current");
+    a.classList.toggle("elsewhere", v !== focusedView() && shownViews.includes(v));
+  }
   // Views no pane shows go back to the workspace, hidden.
   for (const v of VIEWS) {
     if (shownViews.includes(v)) continue;
@@ -129,6 +136,7 @@ function renderLayout() {
   dividerEls.forEach((d, i) => { d.hidden = !(slots.length > 1 && i < slots.length - 1); });
   for (const b of document.querySelectorAll(".panes-pick [data-panes]")) b.setAttribute("aria-pressed", String(Number(b.dataset.panes) === layout.count));
   document.body.classList.toggle("map-open", shownViews.includes("map"));
+  document.body.classList.toggle("is-split", slots.length > 1);
   document.body.dataset.tab = focusedView();
   store.set("ui.layout", layout);
   for (const v of shownViews) if (!before.has(v)) window.dispatchEvent(new CustomEvent("launcher:view", { detail: v }));
@@ -159,11 +167,9 @@ window.resetLayout = () => {
 };
 
 paneEls.forEach((pane, slot) => {
-  pane.querySelector(".pane-nav").addEventListener("click", (e) => {
-    const a = e.target.closest("a[data-view]");
-    if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    e.preventDefault();
-    layout = placeView(layout, slot, a.dataset.view);
+  // The name of a pane is a list: picking a view another pane holds swaps the two.
+  pane.querySelector(".pane-view").addEventListener("change", (e) => {
+    layout = placeView(layout, slot, e.target.value);
     renderLayout();
     syncURL(true);
   });
@@ -174,6 +180,13 @@ paneEls.forEach((pane, slot) => {
     syncURL(false);
   }, true);
 });
+for (const a of navLinks) {
+  a.addEventListener("click", (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return; // a new tab is still yours to open
+    e.preventDefault();
+    showView(a.dataset.view);
+  });
+}
 for (const b of document.querySelectorAll(".panes-pick [data-panes]")) {
   b.addEventListener("click", () => { layout = setPaneCount(layout, Number(b.dataset.panes)); renderLayout(); syncURL(false); });
 }
@@ -213,7 +226,7 @@ let resizeTimer = 0;
 window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderLayout, 100); });
 window.addEventListener("popstate", () => showView(LEGACY[location.pathname] || "home", { push: false }));
 
-// ---------- bottom bar: connection ----------
+// ---------- top bar: connection ----------
 const connBtn = byId("conn");
 const connText = byId("conn-text");
 const stale = byId("stale");
@@ -259,7 +272,8 @@ function renderConn() {
 
 let healthBusy = false;
 async function pollHealth() {
-  if (healthBusy || document.hidden) return;
+  // Notifications and sounds are for when you are not on this page, so they keep this one poll going.
+  if (healthBusy || (document.hidden && !window.announcing?.())) return;
   healthBusy = true;
   try {
     let data;
@@ -319,7 +333,7 @@ window.refreshModules = () => pollModules(true);
 function setBadge(selector, n) {
   for (const b of document.querySelectorAll(selector)) b.textContent = n ? String(n) : "";
 }
-onModules((d) => setBadge('.pane-nav a[data-view="modules"] .n', onCount(d.items)));
+onModules((d) => setBadge(".mods-n", onCount(d.items)));
 onHealth((h) => setBadge(".jobs-n", runningJobs(h).length));
 
 // Chat unread: the badge rides on /api/health chat_seq; reading chat (System, Chat, or Home's
@@ -331,7 +345,8 @@ function markChatRead() {
 }
 window.markChatRead = markChatRead;
 onHealth((h) => {
-  const latest = Number(h?.chat_seq) || 0;
+  if (!h) return; // an outage is not a restart
+  const latest = Number(h.chat_seq) || 0;
   if (chatRead === null || latest < chatRead) chatRead = chatRead === null ? latest : 0;
   setBadge(".chat-n", unreadCount(latest, chatRead));
 });
@@ -345,14 +360,17 @@ function onChat(fn) { chatListeners.push(fn); }
 function onLive(fn) { liveListeners.push(fn); if (lastLive) fn({ in_game: true, state: lastLive }); }
 let feedAfter = 0;
 let feedBusy = false;
+let feedLoaded = false; // the lines from before this page opened are in
 async function pullFeed(force = false) {
-  const latest = Number(lastHealth?.feed_seq) || 0;
+  if (!lastHealth || feedBusy) return;
+  const latest = Number(lastHealth.feed_seq) || 0;
   if (latest < feedAfter) feedAfter = 0; // proxy restarted
-  if (feedBusy || (!force && latest <= feedAfter)) return;
+  if (!force && latest <= feedAfter) { feedLoaded = true; return; }
   feedBusy = true;
   try {
-    const first = feedAfter === 0;
     const lines = (await request("/api/feed?after=" + feedAfter)).lines || [];
+    const first = !feedLoaded;
+    feedLoaded = true;
     for (const l of lines) feedAfter = Math.max(feedAfter, l.seq || 0);
     if (lines.length) for (const fn of feedListeners) { try { fn(lines, first); } catch (e) { console.error(e); } }
   } catch { /* top bar shows outage */ } finally { feedBusy = false; }
@@ -361,7 +379,8 @@ let chatAfter = 0;
 let chatBusy = false;
 window.chatWanted = () => false; // Home and System replace this with "is chat on screen"
 async function pullChat(force = false) {
-  const latest = Number(lastHealth?.chat_seq) || 0;
+  if (!lastHealth) return;
+  const latest = Number(lastHealth.chat_seq) || 0;
   if (latest < chatAfter) chatAfter = 0;
   if (chatBusy || !window.chatWanted() || (!force && latest <= chatAfter)) return;
   chatBusy = true;
@@ -375,7 +394,7 @@ async function pullChat(force = false) {
 window.pullChat = pullChat;
 onHealth(() => { pullFeed(); pullChat(); });
 
-// Live player state: polled once a second in game; the depth rail shows it in every view.
+// Live player state: polled once a second in game; the HUD shows it in every view.
 let lastLive = null;
 let liveBusy = false;
 async function pollLive() {
@@ -497,7 +516,19 @@ const palInput = byId("palette-input");
 const palList = byId("palette-list");
 let palItems = [];
 let palIdx = 0;
-const VIEW_ICONS = { home: "house", modules: "cube", jobs: "pickaxe", map: "flag", system: "hud" };
+const VIEW_ICONS = { home: "house", modules: "cube", jobs: "pickaxe", map: "flag", system: "gear" };
+// Pasted or typed coordinates become things to do there.
+function placeItems(query) {
+  const p = coordsIn(query);
+  if (!p) return [];
+  const game = inGameFromHealth(lastHealth), at = [p.x, p.y, p.z].filter((v) => v !== null).join(" ");
+  const items = [{ kind: "place", icon: "flag", label: "Save a waypoint at " + at, hint: "Enter: name it", run: () => window.newWaypointAt?.(p) }];
+  if (game) items.unshift(
+    { kind: "place", icon: "steps", label: "Walk to " + at, hint: "Enter: go", run: () => goTo(p.x, p.y ?? "", p.z) },
+    ...(lastLive?.dimension === 1 ? [] : [{ kind: "place", icon: "elytra", label: `Fly to ${p.x} ${p.z}`, hint: "Enter: fly", run: () => flyTo(p.x, p.z) }]),
+  );
+  return items;
+}
 function paletteSource() {
   const items = [];
   for (const v of VIEWS) items.push({ kind: "view", icon: VIEW_ICONS[v], label: v[0].toUpperCase() + v.slice(1), run: () => showView(v) });
@@ -516,17 +547,27 @@ function paletteSource() {
 }
 function renderPalette() {
   const q = palInput.value;
-  palItems = paletteMatches(q, paletteSource(), 30);
+  const all = paletteSource();
+  // Before you type, what you used last comes first: you came back for it more often than not.
+  const recent = q.trim() ? [] : store.get("launcher.recent", []).map((label) => all.find((it) => it.label === label)).filter(Boolean);
+  palItems = [...placeItems(q), ...recent, ...paletteMatches(q, all, 30).filter((it) => !recent.includes(it))];
   if (palIdx >= palItems.length) palIdx = 0;
   palList.replaceChildren(...palItems.map((it, i) => {
     const li = el("li", it.on ? "on" : "");
     li.setAttribute("role", "option");
     li.setAttribute("aria-selected", String(i === palIdx));
     li.append(iconWell(it.icon), el("span", "sr-only", it.kind), el("span", "p-label", it.label), el("span", "p-hint", it.hint || ""));
-    li.addEventListener("click", () => { closePalette(); it.run(); });
+    li.addEventListener("click", () => runPalette(it));
     return li;
   }));
+  if (!palItems.length) palList.append(el("li", "muted p-none", "Nothing by that name. Try one word, like mine or eat, or paste coordinates."));
   palList.children[palIdx]?.scrollIntoView({ block: "nearest" });
+}
+function runPalette(it) {
+  closePalette();
+  if (!it) return;
+  if (it.kind !== "place") store.set("launcher.recent", [it.label, ...store.get("launcher.recent", []).filter((l) => l !== it.label)].slice(0, 5));
+  it.run();
 }
 let palReturn = null;
 function openPalette() {
@@ -543,7 +584,7 @@ palInput.addEventListener("input", () => { palIdx = 0; renderPalette(); });
 palInput.addEventListener("keydown", (e) => {
   if (e.key === "ArrowDown") { e.preventDefault(); palIdx = Math.min(palItems.length - 1, palIdx + 1); renderPalette(); }
   else if (e.key === "ArrowUp") { e.preventDefault(); palIdx = Math.max(0, palIdx - 1); renderPalette(); }
-  else if (e.key === "Enter") { e.preventDefault(); const it = palItems[palIdx]; closePalette(); it?.run(); }
+  else if (e.key === "Enter") { e.preventDefault(); runPalette(palItems[palIdx]); }
   else if (e.key === "Escape") { e.preventDefault(); closePalette(); }
 });
 palette.addEventListener("mousedown", (e) => { if (e.target === palette) closePalette(); });
@@ -561,7 +602,21 @@ document.addEventListener("keydown", (e) => {
   const t = e.target;
   const typing = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
   if (typing || e.ctrlKey || e.altKey || e.metaKey) return;
-  if (e.key === "/") { e.preventDefault(); showView("modules"); byId("mod-search").focus(); }
+  if (e.key === "/") { e.preventDefault(); showView("modules"); byId("mod-search").focus(); return; }
+  // The page's hotbar works like the game's. Held keys must not flicker a module on and off.
+  if (/^[1-9]$/.test(e.key) && !e.shiftKey && !e.repeat && palette.hidden && byId("bind-overlay").hidden && window.pressHotbar?.(Number(e.key))) e.preventDefault();
+});
+
+// Pasting "120 64 -300" into any coordinate box fills the whole group (data-xyz names its boxes: X Y Z or X Z).
+document.addEventListener("paste", (e) => {
+  const group = e.target?.closest?.("[data-xyz]");
+  const p = group && coordsIn(e.clipboardData?.getData("text"));
+  if (!p) return;
+  const boxes = group.dataset.xyz.split(" ").map((id) => byId(id) || group.querySelector(`[name="${id}"]`));
+  if (!boxes.includes(e.target)) return;
+  e.preventDefault();
+  const values = boxes.length === 2 ? [p.x, p.z] : [p.x, p.y ?? "", p.z];
+  boxes.forEach((box, i) => { box.value = values[i]; box.dispatchEvent(new Event("input", { bubbles: true })); box.dispatchEvent(new Event("change", { bubbles: true })); });
 });
 document.addEventListener("mousedown", (e) => {
   const pop = byId("conn-pop");

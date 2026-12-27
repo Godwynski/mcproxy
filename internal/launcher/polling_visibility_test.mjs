@@ -33,7 +33,7 @@ function makeUI() {
     addEventListener: EventTarget.prototype.addEventListener,
     dispatchEvent: EventTarget.prototype.dispatchEvent,
     location: { pathname: "/" },
-    history: { replaceState() {} },
+    history: { replaceState() {}, pushState() {} },
   });
   const ctx = createContext({
     document,
@@ -253,7 +253,7 @@ async function bootAutobuild(answer = () => undefined) {
     },
   });
   // Add required stub elements accessed unconditionally inside renderStatus/fetchView.
-  for (const name of ["mode", "rotation", "mirror", "material", "region_enabled", "region_min_x", "region_min_y", "region_min_z", "region_max_x", "region_max_y", "region_max_z", "filter_block", "anchor_x", "anchor_y", "anchor_z", "dimension", "scaffold", "max_scaffold", "storage"]) {
+  for (const name of ["mode", "rotation", "mirror", "material", "region_enabled", "region_min_x", "region_min_y", "region_min_z", "region_max_x", "region_max_y", "region_max_z", "filter_block", "anchor_x", "anchor_y", "anchor_z", "local_anchor_x", "local_anchor_y", "local_anchor_z", "dimension", "scaffold", "max_scaffold", "storage"]) {
     const node = new Element("input");
     node.name = name;
     node.value = name === "mode" ? "semi" : name === "rotation" ? "0" : name === "mirror" ? "none" : name === "material" ? "stock" : "0";
@@ -316,4 +316,150 @@ test("Use chests near me lists the containers around the player and turns chests
   page.field("mode").value = "semi";
   await page.show();
   assert.equal(page.get("build-supply").hidden, true, "Easy place fetches nothing");
+});
+
+// ---------- Find anything ----------
+async function palette({ inGame = true, recent } = {}) {
+  const ui = makeUI();
+  const sent = [], waypoints = [];
+  ui.setFetch(async (path, opts) => {
+    if (path === "/api/command") sent.push(JSON.parse(opts.body).line);
+    const body = path === "/api/health" ? { active_sessions: inGame ? 1 : 0, upstream_state: inGame ? "connected" : "idle", checks: [] }
+      : path === "/api/modules" ? { items: [] } : path === "/api/live" ? { in_game: inGame, state: { x: 0, y: 70, z: 0, dimension: 0 } } : {};
+    return { ok: true, status: 200, json: async () => body };
+  });
+  await settle();
+  ui.runInterval(2000);
+  await settle();
+  ui.runInterval(1000);
+  await settle();
+  if (recent) ui.ctx.localStorage.setItem("launcher.recent", JSON.stringify(recent));
+  ui.ctx.window.newWaypointAt = (p) => waypoints.push({ x: p.x, y: p.y, z: p.z });
+  const get = (id) => ui.document.getElementById(id);
+  get("open-palette").click();
+  const input = get("palette-input");
+  const rows = () => get("palette-list").children;
+  return {
+    get, sent, waypoints, rows,
+    labels: () => rows().map((li) => li.querySelector(".p-label")?.textContent),
+    type: (text) => { input.value = text; input.dispatchEvent(new Event("input")); },
+    enter: () => input.press("Enter"),
+  };
+}
+
+test("typed coordinates offer to walk, fly and save a waypoint", async () => {
+  const p = await palette();
+  p.type("120 64 -300");
+  assert.deepEqual(p.labels().slice(0, 3), ["Walk to 120 64 -300", "Fly to 120 -300", "Save a waypoint at 120 64 -300"]);
+  p.enter();
+  await settle();
+  assert.deepEqual(p.sent, [".goto 120 64 -300"]);
+  assert.equal(p.get("palette").hidden, true);
+
+  p.get("open-palette").click();
+  p.type("120 64 -300");
+  p.rows()[1].click();
+  await settle();
+  assert.match(p.sent[1], /^\.efly .*120 -300$/);
+
+  p.get("open-palette").click();
+  p.type("X: 5, Z: 9");
+  p.rows()[2].click();
+  assert.deepEqual(p.waypoints, [{ x: 5, y: null, z: 9 }]);
+});
+
+test("out of game typed coordinates only offer the waypoint", async () => {
+  const p = await palette({ inGame: false });
+  p.type("120 64 -300");
+  assert.deepEqual(p.labels().filter((l) => /^(Walk|Fly|Save a)/.test(l || "")), ["Save a waypoint at 120 64 -300"]);
+  p.enter();
+  assert.deepEqual([p.waypoints, p.sent], [[{ x: 120, y: 64, z: -300 }], []]);
+});
+
+test("before you type, recent choices come first and only once", async () => {
+  const p = await palette({ recent: ["System", "A job that is gone", "Map"] });
+  assert.deepEqual(p.labels().slice(0, 3), ["System", "Map", "Home"]);
+  assert.equal(p.labels().filter((l) => l === "Map").length, 1);
+  p.type("jobs");
+  assert.equal(p.labels()[0], "Jobs", "typing ranks by the words, not by history");
+  p.enter();
+  p.get("open-palette").click();
+  assert.deepEqual(p.labels().slice(0, 3), ["Jobs", "System", "Map"], "what you just used moves to the front");
+});
+
+test("with notifications or sounds on, a hidden page still watches for what they announce", async () => {
+  const ui = makeUI();
+  await settle();
+  ui.setHidden(true);
+  ui.calls.length = 0;
+  ui.ctx.window.announcing = () => true;
+  ui.runInterval(2000); ui.runInterval(2500); ui.runInterval(1000);
+  await settle();
+  assert.deepEqual(ui.calls, ["/api/health"], "one poll, not all of them");
+});
+
+test("a proxy that does not answer is named, and an outage does not repeat Activity", async () => {
+  const ui = makeUI();
+  await settle();
+  const batches = [];
+  ui.ctx.lines = (l, first) => batches.push([l.map((x) => x.text), first]);
+  runInContext("onFeed(lines)", ui.ctx);
+  let seq = 0, down = false;
+  ui.setFetch(async (path) => {
+    if (down) throw new TypeError("Failed to fetch");
+    const after = Number(path.split("after=")[1] || 0);
+    const body = path === "/api/health" ? { active_sessions: 0, upstream_state: "idle", checks: [], feed_seq: seq }
+      : path.startsWith("/api/feed") ? { lines: Array.from({ length: seq - after }, (_, i) => ({ seq: after + i + 1, text: "line " + (after + i + 1) })) } : { items: [] };
+    return { ok: true, status: 200, json: async () => body };
+  });
+  const poll = async () => { ui.runInterval(2000); await settle(); await settle(); };
+  await poll();
+  seq = 1; await poll();
+  assert.deepEqual(batches, [[["line 1"], false]], "the first line of a fresh proxy is news, not history");
+
+  down = true;
+  await poll(); await poll();
+  await assert.rejects(runInContext('request("/api/presets")', ui.ctx), /The proxy is not answering/);
+  assert.equal(ui.document.getElementById("stale").hidden, false);
+  down = false; seq = 2;
+  await poll();
+  assert.deepEqual(batches.at(-1), [["line 2"], false]);
+  assert.equal(batches.length, 2, "nothing was shown twice");
+});
+
+test("AutoBuild sends what you typed while an earlier change was on its way", async () => {
+  const waiting = [], sent = [];
+  const view = { target_id: "server:x", session: "s1", defaults: { anchor: { x: 0, y: 64, z: 0 }, local_anchor: { x: 0, y: 0, z: 0 } }, build: { state: "running", config: { anchor: { x: 0, y: 64, z: 0 }, local_anchor: { x: 0, y: 0, z: 0 }, max_scaffold: 64 } } };
+  const page = await bootAutobuild((path, body) => {
+    if (path === "/api/autobuild") return view;
+    if (path !== "/api/autobuild/action") return undefined;
+    sent.push(JSON.parse(JSON.stringify(body)));
+    return new Promise((done) => waiting.push(() => done(view)));
+  });
+  page.get("build-settings").reportValidity = () => true;
+  await page.show();
+  page.field("storage").value = "";
+  page.field("region_enabled").type = "checkbox";
+  const type = (value) => { const f = page.field("max_scaffold"); f.value = value; const e = new Event("input"); Object.defineProperty(e, "target", { value: f }); page.get("build-settings").dispatchEvent(e); };
+  type("1"); await settle();
+  type("12"); type("128"); await settle();
+  assert.equal(sent.length, 1);
+  waiting.shift()(); await settle(); await settle();
+  assert.equal(sent.length, 2, "one more, with the last value");
+  assert.match(JSON.stringify(sent[1]), /"max_scaffold":128/);
+  waiting.shift()(); await settle(); await settle();
+  assert.equal(sent.length, 2);
+});
+
+test("the AutoBuild library is asked for again when it failed", async () => {
+  let fail = true;
+  const page = await bootAutobuild((path) => { if (path === "/api/autobuild/structures" && fail) throw new Error("The proxy is not answering."); return undefined; });
+  await page.show();
+  const asked = () => page.calls.filter((c) => c === "/api/autobuild/structures").length;
+  assert.equal(asked(), 1);
+  fail = false;
+  await page.show();
+  assert.equal(asked(), 2);
+  await page.show();
+  assert.equal(asked(), 2, "and once it is there, not every time");
 });

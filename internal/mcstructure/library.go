@@ -29,15 +29,23 @@ type LibraryEntry struct {
 	Name   string   `json:"name"`
 	Size   [3]int32 `json:"size"`
 	Blocks int      `json:"blocks"`
+	// Draft marks a plan the Builder made and nobody saved by name: List leaves it out.
+	Draft bool `json:"draft,omitempty"`
 }
 
 var libraryWrites sync.Mutex
 
+// Import adds a structure file to the library. A file that is there already keeps its name, unless it was a draft.
 func (l Library) Import(name string, raw []byte) (LibraryEntry, error) {
+	return l.store(name, raw, false)
+}
+
+func (l Library) store(name string, raw []byte, draft bool) (LibraryEntry, error) {
 	name = strings.TrimSpace(name)
+	ext := strings.ToLower(filepath.Ext(name))
 	if len(name) > 180 || strings.ContainsAny(name, `/\:<>"|?*`) ||
-		strings.IndexFunc(name, unicode.IsControl) >= 0 || !strings.HasSuffix(strings.ToLower(name), ".mcstructure") {
-		return LibraryEntry{}, errors.New("choose a file named .mcstructure without a path")
+		strings.IndexFunc(name, unicode.IsControl) >= 0 || ext != ".mcstructure" && javaParsers[ext] == nil {
+		return LibraryEntry{}, errors.New("choose a .mcstructure, .litematic, .schem or .nbt file, without a path")
 	}
 	if len(raw) > UploadLimit {
 		return LibraryEntry{}, fmt.Errorf("structure upload exceeds %d MiB", UploadLimit>>20)
@@ -45,19 +53,28 @@ func (l Library) Import(name string, raw []byte) (LibraryEntry, error) {
 	if l.Dir == "" {
 		return LibraryEntry{}, errors.New("structure library is unavailable")
 	}
+	if ext != ".mcstructure" { // Java files are stored converted, under their own name
+		converted, err := javaToStructure(ext, raw)
+		if err != nil {
+			return LibraryEntry{}, err
+		}
+		raw = converted
+	}
 	structure, err := Parse(raw)
 	if err != nil {
 		return LibraryEntry{}, err
 	}
 	digest := sha256.Sum256(raw)
 	id := hex.EncodeToString(digest[:])
-	entry := LibraryEntry{ID: id, Name: name, Size: structure.Size, Blocks: structure.Imported}
+	entry := LibraryEntry{ID: id, Name: name, Size: structure.Size, Blocks: structure.Imported, Draft: draft}
 
 	libraryWrites.Lock()
 	defer libraryWrites.Unlock()
 	existing, err := l.entry(id)
 	if err == nil {
-		entry = existing
+		if draft || !existing.Draft {
+			entry = existing
+		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return LibraryEntry{}, err
 	}
@@ -70,6 +87,7 @@ func (l Library) Import(name string, raw []byte) (LibraryEntry, error) {
 	return entry, nil
 }
 
+// List is the library without its drafts, by name.
 func (l Library) List() ([]LibraryEntry, error) {
 	items := []LibraryEntry{}
 	if l.Dir == "" {
@@ -95,7 +113,9 @@ func (l Library) List() ([]LibraryEntry, error) {
 			slog.Warn("skipping unreadable structure library entry", "id", id, "err", err)
 			continue
 		}
-		items = append(items, item)
+		if !item.Draft {
+			items = append(items, item)
+		}
 	}
 	sort.Slice(items, func(i, j int) bool {
 		a, b := strings.ToLower(items[i].Name), strings.ToLower(items[j].Name)

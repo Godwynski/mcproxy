@@ -16,6 +16,7 @@ import (
 var (
 	ErrPresetNotFound    = errors.New("preset not found")
 	ErrInvalidPresetName = errors.New("that preset name does not work")
+	ErrPresetExists      = errors.New("a preset with that name already exists")
 )
 
 type presetFile struct {
@@ -261,8 +262,13 @@ func (m *Manager) savePresetWithWorld(name string, world map[string]bool) error 
 
 // LoadPreset restores a named snapshot, world tools included. Unknown modules, unknown settings,
 // and invalid setting values are ignored and returned as warnings.
-func (m *Manager) LoadPreset(name string) ([]string, error) {
-	warnings, world, err := m.LoadPresetWithWorld(name)
+func (m *Manager) LoadPreset(name string) ([]string, error) { return m.loadPreset(name, false) }
+
+// LoadPresetOnJoin is LoadPreset for the preset a world loads by itself: it never starts a Transient module.
+func (m *Manager) LoadPresetOnJoin(name string) ([]string, error) { return m.loadPreset(name, true) }
+
+func (m *Manager) loadPreset(name string, onJoin bool) ([]string, error) {
+	warnings, world, err := m.loadPresetModules(name, onJoin)
 	if err == nil && m.setWorldTools != nil {
 		m.setWorldTools(world)
 	}
@@ -272,6 +278,10 @@ func (m *Manager) LoadPreset(name string) ([]string, error) {
 // LoadPresetWithWorld restores the modules of a named snapshot and returns its saved world tool
 // states for the caller to apply.
 func (m *Manager) LoadPresetWithWorld(name string) ([]string, map[string]bool, error) {
+	return m.loadPresetModules(name, false)
+}
+
+func (m *Manager) loadPresetModules(name string, onJoin bool) ([]string, map[string]bool, error) {
 	if err := ValidatePresetName(name); err != nil {
 		return nil, nil, err
 	}
@@ -337,6 +347,9 @@ func (m *Manager) LoadPresetWithWorld(name string) ([]string, map[string]bool, e
 		}
 		sm, inPreset := snap.Modules[mod.ID()]
 		wantOn := inPreset && sm.Enabled
+		if _, transient := mod.(Transient); transient && onJoin {
+			wantOn = false
+		}
 		if err := m.switchLocked(mod, wantOn); err != nil {
 			warnings = append(warnings, fmt.Sprintf("%s: %v", mod.Name(), err))
 		}
@@ -397,6 +410,55 @@ func (m *Manager) DeletePreset(name string) error {
 	}
 	m.mu.Unlock()
 	return DeletePresetFile(m.path, name)
+}
+
+// renameIn moves presets[name] to newName; names are case-sensitive, like the map they live in.
+func renameIn(presets map[string]savedFile, name, newName string) error {
+	snap, ok := presets[name]
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrPresetNotFound, name)
+	}
+	if _, taken := presets[newName]; taken {
+		return fmt.Errorf("%w: %q", ErrPresetExists, newName)
+	}
+	presets[newName] = snap
+	delete(presets, name)
+	return nil
+}
+
+// RenamePresetFile renames a preset in the presets file alongside hacksPath.
+func RenamePresetFile(hacksPath, name, newName string) error {
+	if err := errors.Join(ValidatePresetName(name), ValidatePresetName(newName)); err != nil {
+		return err
+	}
+	p := PresetsPath(hacksPath)
+	if p == "" {
+		return fmt.Errorf("%w: %q", ErrPresetNotFound, name)
+	}
+	presetFileMu.Lock()
+	defer presetFileMu.Unlock()
+	pf, err := readPresetsFile(p)
+	if err != nil {
+		return err
+	}
+	if err := renameIn(pf.Presets, name, newName); err != nil {
+		return err
+	}
+	return writePresetsFile(p, pf)
+}
+
+// RenamePreset renames a saved preset. It never replaces another one.
+func (m *Manager) RenamePreset(name, newName string) error {
+	if err := errors.Join(ValidatePresetName(name), ValidatePresetName(newName)); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	if PresetsPath(m.path) == "" {
+		defer m.mu.Unlock()
+		return renameIn(m.presets, name, newName)
+	}
+	m.mu.Unlock()
+	return RenamePresetFile(m.path, name, newName)
 }
 
 func (m *Manager) handlePresetCommand(args []string) error {

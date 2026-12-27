@@ -7,6 +7,7 @@ import (
 	"math"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"mcproxy/internal/hack"
 	"mcproxy/internal/nav"
@@ -196,6 +197,75 @@ func (p *Proxy) WorldRenameWaypoint(targetID, id, name string) (nav.Waypoint, er
 	return wp, nil
 }
 
+// WorldUpdateWaypoint edits a saved waypoint in place; a tracked one is followed to its new spot.
+func (p *Proxy) WorldUpdateWaypoint(targetID, id string, patch nav.WaypointPatch) (nav.Waypoint, error) {
+	if targetID == "" || p.WorldTargetID() != targetID {
+		return nav.Waypoint{}, errors.New("Map target changed. Refresh the map and try again.")
+	}
+	p.mu.RLock()
+	store := p.waypoints
+	p.mu.RUnlock()
+	if store == nil {
+		return nav.Waypoint{}, errors.New("waypoint store unavailable")
+	}
+	wp, err := store.Update(targetID, id, patch)
+	if err != nil {
+		return nav.Waypoint{}, err
+	}
+	p.waypointsChanged(targetID, func(s *session) {
+		if s.selectedWP != nil && s.selectedWP.ID == wp.ID {
+			s.selectedWP = &wp
+		}
+	})
+	return wp, nil
+}
+
+// WorldDeaths returns the remembered deaths in targetID, newest first.
+func (p *Proxy) WorldDeaths(targetID string) []nav.DeathLocation {
+	p.mu.RLock()
+	store := p.waypoints
+	p.mu.RUnlock()
+	if store == nil {
+		return nil
+	}
+	return store.Deaths(targetID)
+}
+
+// chestForgets keeps two offline edits of the saved chest index from losing each other.
+var chestForgets sync.Mutex
+
+// WorldForgetChest drops one container from the chest index and reports whether it was there.
+func (p *Proxy) WorldForgetChest(dim, x, y, z int32) (bool, error) {
+	if m, err := p.activeHacks(); err == nil {
+		if mod, ok := m.Module("chestindex"); ok {
+			if ci, ok := mod.(*hack.ChestIndex); ok {
+				return ci.Forget(dim, x, y, z)
+			}
+		}
+	}
+	chestForgets.Lock()
+	defer chestForgets.Unlock()
+	ci, err := p.savedChestIndex()
+	if err != nil {
+		return false, err
+	}
+	return ci.Forget(dim, x, y, z)
+}
+
+// savedChestIndex loads the selected target's chest index for use while no game is running.
+func (p *Proxy) savedChestIndex() (*hack.ChestIndex, error) {
+	dir := p.resolvedDataDir()
+	if dir == "" {
+		return nil, ErrNotInGame
+	}
+	ci := hack.NewChestIndex()
+	if tid := p.WorldTargetID(); tid != "" {
+		ci.SetTarget(tid)
+	}
+	_ = hack.NewManager(nil, &hack.World{}, filepath.Join(dir, "hacks.json"), []hack.Module{ci})
+	return ci, nil
+}
+
 // WorldSelectWaypoint points the existing HUD guidance at a saved waypoint or the last death.
 func (p *Proxy) WorldSelectWaypoint(targetID, id string, death bool) error {
 	s := p.activeSession()
@@ -248,15 +318,10 @@ func (p *Proxy) WorldSearchChests(query string) ([]hack.ChestMatch, error) {
 			}
 		}
 	}
-	dir := p.resolvedDataDir()
-	if dir == "" {
-		return nil, ErrNotInGame
+	ci, err := p.savedChestIndex()
+	if err != nil {
+		return nil, err
 	}
-	ci := hack.NewChestIndex()
-	if tid := p.WorldTargetID(); tid != "" {
-		ci.SetTarget(tid)
-	}
-	_ = hack.NewManager(nil, &hack.World{}, filepath.Join(dir, "hacks.json"), []hack.Module{ci})
 	return ci.Search(query, nil), nil
 }
 

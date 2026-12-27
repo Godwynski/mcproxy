@@ -1,7 +1,7 @@
 ---
 type: process
 status: verified
-verified_date: 2026-12-24
+verified_date: 2026-12-25
 description: Boot sequence from CLI flags and config.json through OAuth, listener, stores, keybinds, and World Launcher
 consumes: [../objects/relay/config.md, ../objects/relay/target.md]
 produces: [../objects/relay/proxy.md, ../objects/surfaces/world-launcher.md, ../objects/relay/mumu-bridge.md]
@@ -22,7 +22,7 @@ Signing in and checking port availability before starting background goroutines 
 ## Steps
 
 1. Parse CLI flags (`-config`, `-target`, `-debug`, `-version`, `-doctor` read-only preflight checks, `-log-file`, `-log-level`, `-log-json`, `-launcher`, `-control`, `-mumu-*`, `-keybinds`, `-autoreconnect`), initialize rotating `slog` + `LogBuffer` tee, and route fatal runtime crashes to `crash.log` beside the log file via `logging.CaptureCrashes` (`cmd/proxy/main.go:32-88`, `internal/logging/crash.go:18-34`).
-2. Load and validate `config.json` (including `remote_transport`) and select the active target (`cmd/proxy/main.go:93-106`, `internal/config/config.go:37-129`).
+2. Load and validate `config.json` (including `remote_transport`) and select the active target (`cmd/proxy/main.go:93-106`, `internal/config/config.go:37-134`).
 3. Probe UDP4 listen port and TCP4 launcher port to fail fast on duplicate instances (`cmd/proxy/main.go:107-110`, `cmd/proxy/main.go:374-392`).
 4. Load or refresh Microsoft OAuth token from `token.json` (`cmd/proxy/main.go:112-121`, `internal/auth/token.go:21-39`).
 5. Resolve upstream `Target` or open `RealmDirectory` when `-launcher` is enabled (`cmd/proxy/main.go:123-144`).

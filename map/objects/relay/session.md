@@ -22,12 +22,12 @@ Two goroutines (`clientToServer` and `serverToClient`) pump packets independentl
 - Action router (lines from the launcher, keys and macros; chat is never read for them): `.xray`, `.mods`, `.panic`, `.hud`, `.daylight`, `.weather`, `.nightvision`, `.coords`, `.pos`, `.ping`, `.death`, `.wp`, `.cut` (incl. `.cut idle [1-60]`: abort upstream N s after the last ItemStackRequest), `.dropcut`, plus delegation to `hack.Manager`.
 - Access gate: `privateAllowed` / `privateReason` disables private modules and falls back to plain passthrough on target/identity mismatch.
 
-Citations: `internal/proxy/session.go:25-88`, `internal/proxy/session.go:102-112`, `internal/proxy/session.go:118-167`, `internal/proxy/session.go:237-335`, `internal/proxy/session.go:404-470`.
+Citations: `internal/proxy/session.go:25-88`, `internal/proxy/session.go:104-114`, `internal/proxy/session.go:120-169`, `internal/proxy/session.go:237-335`, `internal/proxy/session.go:407-473`.
 
 ## Connected to
 
 - **owns:** [../modules/hack-manager.md](../modules/hack-manager.md), [../world-view/xray.md](../world-view/xray.md) (`ChunkCache`, `Filter`, `OutlineTracker`, `Visuals`), [../world-view/worldmap.md](../world-view/worldmap.md), [../world-view/navigation.md](../world-view/navigation.md) (`Tracker`, `EntityIndex`, `beaconTracker`)
-- **owned-by:** [proxy.md](proxy.md) (`p.handle` at `internal/proxy/relay.go:702`)
+- **owned-by:** [proxy.md](proxy.md) (`p.handle` at `internal/proxy/relay.go:727`)
 - **joins:** [../surfaces/module-catalog.md](../surfaces/module-catalog.md), [../modules/input-automation.md](../modules/input-automation.md) (`macro_bridge.go`, `keybinds.go`), [../world-view/social.md](../world-view/social.md) (`social.go`)
 - **looks-like-but-is-not:** [../modules/hack-world.md](../modules/hack-world.md) (`hack.World` is the game state mirror inside `hack.Manager`, not the packet relay)
 

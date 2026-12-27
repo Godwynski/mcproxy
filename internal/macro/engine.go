@@ -34,6 +34,9 @@ type Engine struct {
 	lastErr       map[string]string
 	healthLatched map[string]bool
 	intervalLast  map[string]time.Time
+	followJobs    bool                 // some macro waits for a job to end
+	jobs          map[string]time.Time // jobs seen running -> when they stopped (zero = still running)
+	lastRan       map[string]time.Time // when each macro last ended
 	lastActionAt  time.Time
 	lastChatAt    time.Time
 }
@@ -51,6 +54,8 @@ func NewEngine(clock func() time.Time) *Engine {
 		lastErr:       map[string]string{},
 		healthLatched: map[string]bool{},
 		intervalLast:  map[string]time.Time{},
+		jobs:          map[string]time.Time{},
+		lastRan:       map[string]time.Time{},
 	}
 }
 
@@ -61,9 +66,11 @@ func (e *Engine) Load(f *File) {
 	e.order = nil
 	e.rr = 0
 	e.macros = map[string]Macro{}
-	e.running = map[string]*instance{}
+	e.endAllLocked()
 	e.healthLatched = map[string]bool{}
 	e.intervalLast = map[string]time.Time{}
+	e.followJobs = false
+	e.jobs = map[string]time.Time{}
 	if f == nil {
 		return
 	}
@@ -75,6 +82,7 @@ func (e *Engine) Load(f *File) {
 		if m.Trigger.Type == TriggerInterval {
 			e.intervalLast[key] = now
 		}
+		e.followJobs = e.followJobs || m.Trigger.Type == TriggerOnJobDone
 	}
 }
 
@@ -136,7 +144,7 @@ func (e *Engine) Stop(name string) error {
 	defer e.mu.Unlock()
 	key := strings.ToLower(strings.TrimSpace(name))
 	if key == "" {
-		e.running = map[string]*instance{}
+		e.endAllLocked()
 		return nil
 	}
 	if _, ok := e.macros[key]; !ok {
@@ -145,7 +153,7 @@ func (e *Engine) Stop(name string) error {
 	if _, active := e.running[key]; !active {
 		return fmt.Errorf("%w: %s", ErrNotRunning, name)
 	}
-	delete(e.running, key)
+	e.endLocked(key)
 	return nil
 }
 
@@ -153,8 +161,9 @@ func (e *Engine) Stop(name string) error {
 func (e *Engine) StopAll() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.running = map[string]*instance{}
+	e.endAllLocked()
 	e.healthLatched = map[string]bool{}
+	e.jobs = map[string]time.Time{}
 }
 
 // OnJoin fires all macros with trigger type "on_join".
@@ -198,6 +207,7 @@ func (e *Engine) Tick(env Env) {
 	e.mu.Lock()
 	now := e.clock()
 	e.checkTriggersLocked(now, env)
+	e.checkJobsLocked(now, env)
 
 	canAct := e.lastActionAt.IsZero() || now.Sub(e.lastActionAt) >= TickInterval
 	var pending *pendingStep
@@ -357,7 +367,7 @@ func (e *Engine) pruneFinishedLocked(key string, inst *instance) {
 		}
 		inst.stack = inst.stack[:len(inst.stack)-1]
 	}
-	delete(e.running, key)
+	e.endLocked(key)
 }
 
 func evalCondition(c *Condition, env Env) bool {
@@ -375,6 +385,8 @@ func evalCondition(c *Condition, env Env) bool {
 		return env.ModuleEnabled(c.Module)
 	case CondModuleOff:
 		return !env.ModuleEnabled(c.Module)
+	case CondJobRunning:
+		return jobRunning(c.Job, env.Jobs())
 	case CondWithinRadius:
 		var tx, ty, tz float64
 		if c.Waypoint != "" {

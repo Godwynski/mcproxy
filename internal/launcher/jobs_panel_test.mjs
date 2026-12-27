@@ -181,7 +181,10 @@ test("running jobs mark their panel and Start buttons explain why they are disab
   const tabs = j.get("job-strip").children.filter((b) => String(b.className || "").includes("job-tab"));
   assert.deepEqual(tabs.filter((b) => b.className.includes(" on")).map((b) => b.children[1].textContent), ["Tunnel", "Surface"]);
   assert.equal(tabs[0].children[0].children[0].className, "ic ic-gem", "each job tab carries its icon");
-  assert.equal(tabs[0].getAttribute("aria-pressed"), "true");
+  const pressed = () => j.get("job-strip").children.filter((b) => b.getAttribute?.("aria-pressed") === "true").map((b) => b.children[1].textContent);
+  assert.deepEqual(pressed(), ["Tunnel"], "until you pick a job, the panel shows the one that runs");
+  for (const fn of j.listeners.health) fn({ active_sessions: 1, upstream_state: "connected", bridge: { status: "healthy" }, running_jobs: ["area"] });
+  assert.deepEqual(pressed(), ["Tunnel"], "a job that starts later never swaps the panel you are reading");
   assert.equal(j.get("jobs-note").hidden, true);
 });
 

@@ -1,0 +1,40 @@
+{
+  "format_version": "1.16.100",
+  "minecraft:fog_settings": {
+    "description": {
+      "identifier": "mcproxy:clear_nether"
+    },
+    "distance": {
+      "air": {
+        "fog_start": 1000.0,
+        "fog_end": 1000.0,
+        "fog_color": "#1a0b0b",
+        "render_distance_type": "fixed"
+      },
+      "weather": {
+        "fog_start": 1000.0,
+        "fog_end": 1000.0,
+        "fog_color": "#1a0b0b",
+        "render_distance_type": "fixed"
+      },
+      "water": {
+        "fog_start": 1000.0,
+        "fog_end": 1000.0,
+        "fog_color": "#1a3c6b",
+        "render_distance_type": "fixed"
+      },
+      "lava": {
+        "fog_start": 1000.0,
+        "fog_end": 1000.0,
+        "fog_color": "#ff4500",
+        "render_distance_type": "fixed"
+      },
+      "lava_resistance": {
+        "fog_start": 1000.0,
+        "fog_end": 1000.0,
+        "fog_color": "#ff4500",
+        "render_distance_type": "fixed"
+      }
+    }
+  }
+}

@@ -160,3 +160,56 @@ test("Chat says why its controls are off without a game, and names the player on
   }
   assert.equal(off.get("players-line").textContent, "not in game");
 });
+
+const profiles = (over = {}) => ({ current: "realm:7", items: [{ id: "realm:7" }, { id: "server:play.example.net:19132" }], ...over });
+
+test("World tools copy is hidden until there is another world to copy from", async () => {
+  for (const answer of [profiles({ items: [{ id: "realm:7" }] }), { current: "realm:7", items: [] }, new Error("not found")]) {
+    const s = load({ routes: settingsRoutes({ "/api/world-profiles": answer }) });
+    await settle();
+    assert.equal(s.get("world-copy").hidden, true);
+  }
+  const s = load({ routes: settingsRoutes({ "/api/world-profiles": profiles() }) });
+  await settle();
+  assert.equal(s.get("world-copy").hidden, false);
+  assert.deepEqual(s.get("world-copy-from").children.map((o) => o.value), ["", "server:play.example.net:19132"]);
+  assert.equal(s.get("world-copy-btn").disabled, false);
+
+  const nowhere = load({ routes: settingsRoutes({ "/api/world-profiles": profiles({ current: "" }) }) });
+  await settle();
+  assert.deepEqual([nowhere.get("world-copy-btn").disabled, nowhere.get("world-copy-btn").title], [true, "Pick a world on Home first."]);
+});
+
+test("copying world tools needs two presses and says when it applies later", async () => {
+  let applied = false;
+  const s = load({ routes: settingsRoutes({ "/api/world-profiles": (body) => (body ? { applied } : profiles()) }) });
+  await settle();
+  s.submit("world-copy-form");
+  await settle();
+  assert.equal(s.get("world-copy-msg").textContent, "Choose a world to copy from.");
+  s.get("world-copy-from").value = "server:play.example.net:19132";
+  s.submit("world-copy-form");
+  await settle();
+  assert.deepEqual(s.posts, [], "the first press only arms it");
+  assert.match(s.get("world-copy-btn").textContent, /Click again to replace/);
+  s.submit("world-copy-form");
+  await settle();
+  assert.deepEqual(s.posts, [["/api/world-profiles", { action: "copy", from: "server:play.example.net:19132" }]]);
+  assert.equal(s.get("world-copy-msg").textContent, "They are used the next time you join.");
+  assert.deepEqual(s.toasts.at(-1), ["Copied the world tools", false]);
+});
+
+test("Logs start over when the proxy restarted and counts from one again", async () => {
+  let run = [{ level: "INFO", message: "old run" }], seq = 90;
+  const asked = [];
+  const answer = (since) => { asked.push(since); return { entries: since < seq ? run : [], last_seq: seq }; };
+  const s = load({ section: "sec-logs", routes: { "/api/logs?since=0": () => answer(0), "/api/logs?since=90": () => answer(90) } });
+  const show = async () => { s.ctx.window.dispatchEvent(new CustomEvent("launcher:view", { detail: "system" })); await settle(); };
+  await show();
+  assert.match(s.get("log-viewport").textContent, /old run/);
+  run = [{ level: "ERROR", message: "new failure" }]; seq = 2;
+  asked.length = 0;
+  await show();
+  assert.deepEqual(asked, [90, 0]);
+  assert.match(s.get("log-viewport").textContent, /new failure/);
+});

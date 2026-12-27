@@ -151,6 +151,65 @@
   byId("chat-service-fold")?.addEventListener("toggle", renderChatServiceSettings);
   onModules(() => { if (visible("sec-chat")) renderChatServiceSettings(); });
 
+  // ---------- past chat: the daily files, newest first. Read when asked, never polled ----------
+  const pastList = byId("past-list"), pastMsg = byId("past-msg"), pastOlder = byId("past-older"), pastDay = byId("past-day");
+  let pastAsk = 0, older = "", pastQuery = null, lastDay = "";
+  const dayName = (date) => new Date(date + "T12:00:00").toLocaleDateString([], { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+  function pastRow(l) {
+    const at = new Date(l.time);
+    const li = el("li", l.muted ? "muted" : "");
+    const line = el("span", "");
+    if (l.sender) line.append(el("b", "", l.sender + ":"), document.createTextNode(" "));
+    line.append(document.createTextNode(l.message));
+    // A line without a stamp reads back as year 1.
+    li.append(el("time", "t", at.getFullYear() > 1 ? at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : ""), line);
+    return li;
+  }
+  async function showPast(more) {
+    const ask = ++pastAsk;
+    if (!more) {
+      pastQuery = { q: byId("past-q").value.trim(), day: pastDay.value || "" };
+      older = ""; lastDay = "";
+      pastList.replaceChildren();
+    }
+    pastOlder.hidden = true;
+    pastMsg.textContent = "Looking…";
+    const params = Object.entries({ ...pastQuery, before: more ? older : "" }).filter(([, v]) => v)
+      .map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");
+    try {
+      const page = await request("/api/chat/history" + (params ? "?" + params : ""));
+      if (ask !== pastAsk) return; // a newer search took over
+      for (const l of page.lines || []) {
+        if (l.date !== lastDay) pastList.append(el("li", "day", dayName(l.date)));
+        lastDay = l.date;
+        pastList.append(pastRow(l));
+      }
+      older = page.older || "";
+      pastOlder.hidden = !older;
+      pastMsg.textContent = pastList.children.length ? ""
+        : older ? "Nothing in the newest days. Show older to look further back."
+        : pastQuery.q || pastQuery.day ? "Nothing found. Try fewer words or another day." : "No chat saved yet.";
+    } catch (e) {
+      if (ask !== pastAsk) return;
+      pastMsg.textContent = e.message;
+      pastOlder.hidden = !older;
+    }
+  }
+  async function loadPastDays() {
+    try {
+      const d = await request("/api/chat/days");
+      fillSelect(pastDay, "Every day", (d.days || []).map((x) => [x.date, dayName(x.date)]));
+    } catch { /* the search below says what is wrong */ }
+  }
+  byId("past-chat").addEventListener("toggle", () => {
+    if (!byId("past-chat").open) return;
+    loadPastDays();
+    showPast(false);
+  });
+  byId("past-form").addEventListener("submit", (e) => { e.preventDefault(); showPast(false); });
+  pastDay.addEventListener("change", () => showPast(false));
+  pastOlder.addEventListener("click", () => showPast(true));
+
   // ---------- logs ----------
   let logs = [];
   let logSeq = 0;
@@ -169,7 +228,8 @@
     try {
       const d = await request("/api/logs?since=" + logSeq);
       const incoming = d.entries || [];
-      if (typeof d.last_seq === "number" && d.last_seq > logSeq) logSeq = d.last_seq;
+      if (d.last_seq < logSeq) { logSeq = 0; return pollLogs(); } // the proxy restarted and counts from 1 again
+      if (typeof d.last_seq === "number") logSeq = d.last_seq;
       if (incoming.length) { logs.push(...incoming); if (logs.length > 600) logs = logs.slice(-600); renderLogs(); }
     } catch { /* retry */ }
   }
@@ -221,29 +281,140 @@
 
   async function loadSettingsHub() {
     try {
-      const [cfg, tgts, realms] = await Promise.all([
+      const [cfg, tgts, realms, file] = await Promise.all([
         request("/api/config/settings"),
         request("/api/targets"),
         request("/api/realms").catch(() => ({ items: [] })), // signed out: the servers still work
+        request("/api/config/targets").catch((e) => ({ error: e.message })),
       ]);
       cfgSettings = cfg || { auto_presets: {} };
       worlds = worldChoices(tgts, realms);
       settingsMsg.textContent = "";
-      const tList = byId("settings-targets");
-      if (tList) {
-        const items = tgts.items || [];
-        tList.replaceChildren(...(items.length ? items.map((x) => {
-          const li = el("li");
-          li.append(el("span", "name", x.name), el("span", "muted small", x.realm || x.remote_addr || ""));
-          if (x.name === tgts.active) li.append(el("span", "end muted small", "in use"));
-          return li;
-        }) : [el("li", "muted small", "Only one, set in config.json.")]));
-      }
+      inUse = tgts.active || "";
+      showTargets(file);
       renderSettingsHub();
+      loadWorldTools();
     } catch (e) {
       if (settingsMsg) settingsMsg.textContent = e.message;
     }
   }
+
+  // ---------- servers and Realms in config.json: every change sends the whole list, so Undo sends the old one ----------
+  let targets = [], inUse = "", editing = "", removing = false;
+  const tgMsg = byId("tg-msg"), tgKind = byId("tg-kind"), tgWhere = byId("tg-where"), tgName = byId("tg-name"), tgTransport = byId("tg-transport");
+  function showTargets(file) {
+    targets = file.items || [];
+    const list = byId("settings-targets");
+    byId("tg-restart").hidden = !file.restart_needed;
+    byId("tg-save").disabled = Boolean(file.error);
+    byId("tg-save").title = file.error || "";
+    if (file.error) { list.replaceChildren(el("li", "muted small", file.error)); return; }
+    list.replaceChildren(...(targets.length ? targets.map((t) => {
+      const li = el("li");
+      li.append(el("span", "name", t.name), el("span", "muted small", t.realm ? "Realm " + t.realm : "Server " + t.remote_addr));
+      if (t.default) li.append(el("span", "muted small", "✓ default"));
+      if (t.name === inUse) li.append(el("span", "muted small", "in use"));
+      const end = el("span", "end");
+      const button = (label, run) => {
+        const b = el("button", "btn sm", label);
+        b.type = "button";
+        b.setAttribute("aria-label", label + " " + t.name);
+        b.addEventListener("click", run);
+        end.append(b);
+        return b;
+      };
+      button("Edit", () => editTarget(t));
+      if (!t.default) button("Make default", () => saveTargets(targets.map((x) => ({ ...x, default: x.name === t.name })), t.name + " is now the default"));
+      const rm = button("Remove", async () => {
+        if (removing) return; // the next row slides under the pointer: a double click must not take that one too
+        removing = true;
+        if (editing === t.name) editTarget(null);
+        await saveTargets(targets.filter((x) => x.name !== t.name), "Removed " + t.name);
+        setTimeout(() => { removing = false; }, 600);
+      });
+      rm.disabled = targets.length < 2;
+      rm.title = rm.disabled ? "Keep at least one server or Realm." : "";
+      li.append(end);
+      return li;
+    }) : [el("li", "muted small", "None listed yet. Add one below.")]));
+  }
+  function showKind() {
+    const realm = tgKind.value === "realm";
+    byId("tg-where-name").textContent = realm ? "Realm name" : "Address";
+    tgWhere.placeholder = realm ? "As the game shows it" : "host:19132";
+    byId("tg-transport-label").hidden = realm;
+  }
+  function editTarget(t) {
+    editing = t?.name || "";
+    tgName.value = t?.name || "";
+    tgKind.value = t?.realm ? "realm" : "server";
+    tgWhere.value = t?.realm || t?.remote_addr || "";
+    tgTransport.value = t?.remote_transport || "";
+    byId("tg-save").textContent = t ? "Save" : "Add";
+    byId("tg-cancel").hidden = !t;
+    tgMsg.textContent = "";
+    showKind();
+    if (t) tgName.focus();
+  }
+  async function saveTargets(next, done, undoing = false) {
+    const before = targets;
+    try {
+      showTargets(await request("/api/config/targets", { items: next }));
+      tgMsg.textContent = "";
+      toast(done, undoing ? {} : { action: { label: "Undo", run: () => saveTargets(before, "Put back", true) } });
+      return true;
+    } catch (e) {
+      tgMsg.textContent = e.message;
+      toast(e.message, { error: true });
+      return false;
+    }
+  }
+  tgKind.addEventListener("change", showKind);
+  byId("tg-cancel").addEventListener("click", () => editTarget(null));
+  byId("target-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = tgName.value.trim(), where = tgWhere.value.trim();
+    if (!name || !where) { tgMsg.textContent = "Give it a name and " + (tgKind.value === "realm" ? "the Realm name." : "an address."); return; }
+    const old = targets.find((t) => t.name === editing);
+    const entry = tgKind.value === "realm" ? { name, realm: where } : { name, remote_addr: where };
+    if (entry.remote_addr && tgTransport.value) entry.remote_transport = tgTransport.value;
+    if (old?.default) entry.default = true;
+    const next = old ? targets.map((t) => (t === old ? entry : t)) : [...targets, entry];
+    if (await saveTargets(next, (old ? "Saved " : "Added ") + name)) editTarget(null);
+  });
+
+  // ---------- world tools: take over what another world uses ----------
+  const copyFrom = byId("world-copy-from"), copyMsg = byId("world-copy-msg");
+  async function loadWorldTools() {
+    let d;
+    try { d = await request("/api/world-profiles"); } catch { byId("world-copy").hidden = true; return; } // an older proxy
+    const others = (d.items || []).filter((x) => x.id !== d.current);
+    const name = (x) => { const known = worldName(x.id); return x.name || (known !== x.id ? known : x.id.startsWith("realm:") ? "A Realm you left" : x.id.replace(/^server:/, "")); };
+    byId("world-copy").hidden = !others.length;
+    fillSelect(copyFrom, "another world", others.map((x) => [x.id, name(x)]));
+    byId("world-copy-btn").disabled = !d.current;
+    byId("world-copy-btn").title = d.current ? "" : "Pick a world on Home first.";
+  }
+  byId("world-copy-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const from = copyFrom.value;
+    if (!from) { copyMsg.textContent = "Choose a world to copy from."; return; }
+    const btn = byId("world-copy-btn");
+    // It replaces what this world had, so it takes a second press.
+    if (btn.dataset.armed !== from) {
+      btn.dataset.armed = from;
+      btn.textContent = "Click again to replace this world's tools";
+      setTimeout(() => { delete btn.dataset.armed; btn.textContent = "Copy to this world"; }, 4000);
+      return;
+    }
+    try {
+      const r = await request("/api/world-profiles", { action: "copy", from });
+      copyMsg.textContent = r.applied ? "" : "They are used the next time you join.";
+      copyFrom.value = "";
+      toast("Copied the world tools");
+      window.refreshModules?.();
+    } catch (err) { copyMsg.textContent = err.message; }
+  });
 
   async function saveConfigSettings(payload, okMsg) {
     try {
@@ -287,6 +458,7 @@
         const r = await request("/api/shutdown", {});
         toast(r.message || "Proxy stopping…");
         if (byId("shutdown-msg")) byId("shutdown-msg").textContent = r.message || "Proxy shutting down.";
+        setTimeout(() => { shutBtn.disabled = false; shutBtn.textContent = "Stop proxy"; byId("shutdown-msg")?.replaceChildren(); }, 15000); // it may be running again by then
       } catch (e) {
         shutBtn.disabled = false;
         shutBtn.textContent = "Stop proxy";
@@ -295,6 +467,7 @@
     });
   }
 
+  window.addEventListener("launcher:restored", () => { if (visible("sec-settings")) loadSettingsHub(); });
   window.addEventListener("launcher:presets", (e) => {
     knownPresets = e.detail || [];
     renderSettingsHub();

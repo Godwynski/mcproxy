@@ -122,41 +122,70 @@ func normKeys(keys string) string {
 func (m *MuMu) holdKeysLocked(ctx context.Context, keys string) error {
 	keys = normKeys(keys)
 	if m.walkKind == "touch" || (m.walkKind == "keyboard" && m.keysHeld == "") {
-		_ = m.releaseWalkLocked(ctx, false)
+		if err := m.releaseWalkLocked(ctx, false); err != nil {
+			return err // still held: taking over now would forget the finger or key that is down
+		}
 	}
 	if m.keyDev == "" {
-		if keys == "" {
+		if keys == "" && m.keysHeld == "" {
 			return nil
 		}
-		if err := m.connect(ctx); err != nil {
+		info, err := m.probeWalkLocked(ctx)
+		if err != nil {
 			return err
 		}
-		out, err := m.adb(ctx, "shell", walkProbeScript)
-		if err != nil {
-			return fmt.Errorf("probe emulator keyboard: %w", err)
-		}
-		dev := parseWalkProbe(string(out)).pickKeyboard()
+		dev := info.pickKeyboard()
 		if !isInputEventName(dev) {
 			return errors.New("no emulator keyboard found for key movement")
 		}
-		m.keyDev = "/dev/input/" + dev
+		if m.keysHeld != "" && m.keysDev != dev {
+			if !info.lostKeyboard(m.keysDev) {
+				if err := m.sendKeysLocked(ctx, m.keysDev, m.keysHeld, ""); err != nil {
+					return err
+				}
+			}
+			m.keysHeld = "" // let go, or gone with the emulator that restarted
+		}
+		m.keyDev = dev
 	}
-	var parts []string
+	var up, down string
 	for _, r := range m.keysHeld {
 		if !strings.ContainsRune(keys, r) {
-			parts = append(parts, fmt.Sprintf("sendevent %s 1 %d 0", m.keyDev, moveKeyCodes[r]))
+			up += string(r)
 		}
 	}
 	for _, r := range keys {
 		if !strings.ContainsRune(m.keysHeld, r) {
-			parts = append(parts, fmt.Sprintf("sendevent %s 1 %d 1", m.keyDev, moveKeyCodes[r]))
+			down += string(r)
 		}
 	}
-	if len(parts) == 0 {
+	if err := m.sendKeysLocked(ctx, m.keyDev, up, down); err != nil {
+		m.keyDev = "" // re-probe next time (display may have changed)
+		return err
+	}
+	m.keysHeld, m.keysDev = keys, m.keyDev
+	if keys == "" {
+		m.walkKind = ""
+	} else {
+		m.walkKind = "keys"
+	}
+	return nil
+}
+
+// sendKeysLocked lets go of the keys in up and presses those in down on keyboard dev.
+func (m *MuMu) sendKeysLocked(ctx context.Context, dev, up, down string) error {
+	if up+down == "" {
 		return nil
 	}
-	parts = append(parts, fmt.Sprintf("sendevent %s 0 0 0", m.keyDev))
-	line := strings.Join(parts, "; ")
+	node := "/dev/input/" + dev
+	var parts []string
+	for _, r := range up {
+		parts = append(parts, fmt.Sprintf("sendevent %s 1 %d 0", node, moveKeyCodes[r]))
+	}
+	for _, r := range down {
+		parts = append(parts, fmt.Sprintf("sendevent %s 1 %d 1", node, moveKeyCodes[r]))
+	}
+	line := strings.Join(append(parts, fmt.Sprintf("sendevent %s 0 0 0", node)), "; ")
 	var err error
 	if m.run != nil {
 		_, err = m.adb(ctx, "shell", line) // tests inject adb; no persistent shell
@@ -164,15 +193,7 @@ func (m *MuMu) holdKeysLocked(ctx context.Context, keys string) error {
 		err = m.keys.send(ctx, m.serial(), line)
 	}
 	if err != nil {
-		dev := m.keyDev
-		m.keyDev = "" // re-probe next time (display may have changed)
-		return fmt.Errorf("key movement on %s: %w", dev, err)
-	}
-	m.keysHeld = keys
-	if keys == "" {
-		m.walkKind = ""
-	} else {
-		m.walkKind = "keys"
+		return fmt.Errorf("key movement on %s: %w", node, err)
 	}
 	return nil
 }

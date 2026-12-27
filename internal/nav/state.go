@@ -31,6 +31,7 @@ type DeathLocation struct {
 	Dimension int32     `json:"dimension"`
 	Timestamp time.Time `json:"timestamp"`
 	Valid     bool      `json:"valid"`
+	KeptItems bool      `json:"kept_items,omitempty"` // the keepInventory game rule was on: nothing was dropped
 }
 
 // Snapshot is an immutable point-in-time view of tracked player navigation state.
@@ -63,6 +64,9 @@ type Tracker struct {
 	predicted       bool
 	dead            bool
 	lastDeath       DeathLocation
+	keepInventory   bool
+	noticeOwed      bool // died this session, not alive again yet
+	noticeDue       bool // alive again: TakeItemNotice has something to say
 	updatedAt       time.Time
 }
 
@@ -173,6 +177,10 @@ func (t *Tracker) ObserveServerPacket(pk packet.Packet, now time.Time) {
 		t.speed = 0
 		t.dead = false
 		t.updatedAt = now
+		t.observeRulesLocked(p.GameRules)
+
+	case *packet.GameRulesChanged:
+		t.observeRulesLocked(p.GameRules)
 
 	case *packet.MovePlayer:
 		if t.runtimeEntityID != 0 && p.EntityRuntimeID != t.runtimeEntityID {
@@ -237,8 +245,10 @@ func (t *Tracker) ObserveServerPacket(pk packet.Packet, now time.Time) {
 			if attr.Name == "minecraft:health" {
 				if attr.Value <= 0 {
 					t.recordDeathLocked(now)
-				} else if t.dead {
+				} else {
 					t.dead = false
+					t.noticeDue = t.noticeDue || t.noticeOwed
+					t.noticeOwed = false
 				}
 			}
 		}
@@ -256,8 +266,10 @@ func (t *Tracker) recordDeathLocked(now time.Time) {
 		Dimension: t.dimension,
 		Timestamp: now,
 		Valid:     true,
+		KeptItems: t.keepInventory,
 	}
 	t.dead = true
+	t.noticeOwed = true
 }
 
 func (t *Tracker) updatePositionLocked(newX, newY, newZ float32, now time.Time, resetSpeed bool) {

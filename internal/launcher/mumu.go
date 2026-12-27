@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,6 +57,7 @@ type MuMu struct {
 	walkX       int    // touch X coordinate for the matching UP
 	walkY       int    // touch Y coordinate for the matching UP
 	keysHeld    string // movement keys currently held (walkKind "keys"), see holdKeysLocked
+	keysDev     string // keyboard node keysHeld is down on
 	keyDev      string // cached /dev/input node of Minecraft's display keyboard
 	keys        keyShell
 }
@@ -509,6 +511,7 @@ const (
 )
 
 type walkProbeInfo struct {
+	displays   []int // every display there is; none = the probe did not say
 	displayID  int
 	hasDisplay bool
 	width      int
@@ -584,6 +587,7 @@ func parseWalkProbe(raw string) walkProbeInfo {
 				idStr = idStr[:sp]
 			}
 			if id, err := strconv.Atoi(idStr); err == nil {
+				info.displays = append(info.displays, id)
 				curDisp = &dispEntry{id: id}
 				displays[id] = curDisp
 			}
@@ -744,6 +748,17 @@ func (p walkProbeInfo) pickKeyboard() string {
 	return p.keyboards[len(p.keyboards)-1].event
 }
 
+// lostKeyboard reports whether dev went away, as after an emulator restart. A probe that lists no
+// keyboard at all proves nothing.
+func (p walkProbeInfo) lostKeyboard(dev string) bool {
+	return p.pickKeyboard() != "" && p.bareEvent != dev &&
+		!slices.ContainsFunc(p.keyboards, func(kb evdevKeyboard) bool { return kb.event == dev })
+}
+
+func (p walkProbeInfo) lostDisplay(id int) bool {
+	return len(p.displays) > 0 && !slices.Contains(p.displays, id)
+}
+
 func clampInt(v, lo, hi int) int {
 	if v < lo {
 		return lo
@@ -853,29 +868,45 @@ func (m *MuMu) HoldForwardWith(req hack.WalkRequest) error {
 	return nil
 }
 
+// probeWalkLocked looks at the emulator's displays and keyboards.
+func (m *MuMu) probeWalkLocked(ctx context.Context) (walkProbeInfo, error) {
+	if err := m.connect(ctx); err != nil {
+		return walkProbeInfo{}, err
+	}
+	out, err := m.adb(ctx, "shell", walkProbeScript)
+	if err != nil {
+		return walkProbeInfo{}, fmt.Errorf("probe emulator input: %w", err)
+	}
+	return parseWalkProbe(string(out)), nil
+}
+
 func (m *MuMu) releaseWalkLocked(ctx context.Context, probeKeyboardIfIdle bool) error {
 	switch m.walkKind {
 	case "keys":
 		return m.holdKeysLocked(ctx, "")
 	case "touch":
 		disp, x, y := m.walkDisplay, m.walkX, m.walkY
-		m.walkKind = ""
 		cmd := fmt.Sprintf("input touchscreen -d %d motionevent UP %d %d", disp, x, y)
 		if _, err := m.adb(ctx, "shell", cmd); err != nil {
-			return fmt.Errorf("release touch on display %d: %w", disp, err)
+			if info, probeErr := m.probeWalkLocked(ctx); probeErr != nil || !info.lostDisplay(disp) {
+				return fmt.Errorf("release touch on display %d: %w", disp, err) // still held: the next release tries again
+			}
 		}
+		m.walkKind = ""
 		return nil
 	case "keyboard":
 		dev := m.walkDev
-		m.walkKind = ""
-		m.walkDev = ""
 		if !isInputEventName(dev) {
+			m.walkKind, m.walkDev = "", ""
 			return nil
 		}
 		node := "/dev/input/" + dev
 		if _, err := m.adb(ctx, "shell", fmt.Sprintf("sendevent %s 1 %d 0 && sendevent %s 0 0 0", node, keyW, node)); err != nil {
-			return fmt.Errorf("release W on %s: %w", node, err)
+			if info, probeErr := m.probeWalkLocked(ctx); probeErr != nil || !info.lostKeyboard(dev) {
+				return fmt.Errorf("release W on %s: %w", node, err)
+			}
 		}
+		m.walkKind, m.walkDev = "", ""
 		return nil
 	default:
 		if !probeKeyboardIfIdle {

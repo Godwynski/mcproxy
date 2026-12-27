@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"mcproxy/internal/hack"
 	"mcproxy/internal/nav"
@@ -27,6 +28,27 @@ type MapDeathMeta struct {
 	Y         float32 `json:"y"`
 	Z         float32 `json:"z"`
 	Dimension int32   `json:"dimension"`
+}
+
+// MapDeathEntry is one remembered death in /api/map/meta, newest first.
+type MapDeathEntry struct {
+	MapDeathMeta
+	At time.Time `json:"at,omitzero"`
+	// ItemsLeft is the least number of seconds the dropped items still have, 0 when they may be gone.
+	// Absent when there is nothing to fetch.
+	ItemsLeft *int `json:"items_left,omitempty"`
+}
+
+type deathHistory interface {
+	WorldDeaths(targetID string) []nav.DeathLocation
+}
+
+type waypointUpdater interface {
+	WorldUpdateWaypoint(targetID, id string, patch nav.WaypointPatch) (nav.Waypoint, error)
+}
+
+type chestForgetter interface {
+	WorldForgetChest(dim, x, y, z int32) (bool, error)
 }
 
 // worldProvider is optionally implemented by RuntimeProvider (e.g. *proxy.Proxy)
@@ -64,6 +86,7 @@ func (h *handler) registerWorldRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/waypoints", h.listWaypoints)
 	mux.HandleFunc("POST /api/waypoints", h.mutateWaypoints)
 	mux.HandleFunc("GET /api/chests", h.searchChests)
+	mux.HandleFunc("POST /api/chests", h.mutateChests)
 	mux.HandleFunc("GET /api/map.png", h.serveMapPNG)
 	mux.HandleFunc("GET /api/map/meta", h.serveMapMeta)
 	mux.HandleFunc("GET /api/map/end-cities", h.serveEndCities)
@@ -102,7 +125,7 @@ func (h *handler) listWaypoints(w http.ResponseWriter, r *http.Request) {
 func (h *handler) mutateWaypoints(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Action    string   `json:"action"`
-		Name      string   `json:"name"`
+		Name      *string  `json:"name"`
 		ID        string   `json:"id"`
 		TargetID  string   `json:"target_id"`
 		X         *float32 `json:"x"`
@@ -119,13 +142,17 @@ func (h *handler) mutateWaypoints(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := strings.ToLower(strings.TrimSpace(input.Action))
+	name := ""
+	if input.Name != nil {
+		name = *input.Name
+	}
 	if input.TargetID != "" && input.TargetID != p.WorldTargetID() {
 		fail(w, http.StatusConflict, "Map target changed. Refresh the map and try again.")
 		return
 	}
 	switch action {
 	case "add":
-		if strings.TrimSpace(input.Name) == "" {
+		if strings.TrimSpace(name) == "" {
 			fail(w, http.StatusBadRequest, "Waypoint name is required.")
 			return
 		}
@@ -133,7 +160,7 @@ func (h *handler) mutateWaypoints(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, "Provide x, y, and z together, or omit all three to use player position.")
 			return
 		}
-		wp, err := p.WorldAddWaypoint(input.Name, input.X, input.Y, input.Z, input.Dimension)
+		wp, err := p.WorldAddWaypoint(name, input.X, input.Y, input.Z, input.Dimension)
 		if err != nil {
 			fail(w, http.StatusConflict, err.Error())
 			return
@@ -145,7 +172,7 @@ func (h *handler) mutateWaypoints(w http.ResponseWriter, r *http.Request) {
 	case "remove", "del", "delete":
 		needle := strings.TrimSpace(input.ID)
 		if needle == "" {
-			needle = strings.TrimSpace(input.Name)
+			needle = strings.TrimSpace(name)
 		}
 		if needle == "" {
 			fail(w, http.StatusBadRequest, "Waypoint name or id is required.")
@@ -172,7 +199,7 @@ func (h *handler) mutateWaypoints(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if action == "rename" {
-			name, err := nav.SanitizeWaypointName(input.Name)
+			name, err := nav.SanitizeWaypointName(name)
 			if err != nil {
 				fail(w, http.StatusBadRequest, "Enter a waypoint name of 1 to 40 characters.")
 				return
@@ -187,8 +214,32 @@ func (h *handler) mutateWaypoints(w http.ResponseWriter, r *http.Request) {
 		if !waypointEditError(w, editor.WorldSelectWaypoint(input.TargetID, input.ID, action == "select-death")) {
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		}
+	case "update":
+		updater, ok := p.(waypointUpdater)
+		if !ok {
+			fail(w, http.StatusServiceUnavailable, "Waypoint editing needs the running proxy.")
+			return
+		}
+		if input.TargetID == "" || strings.TrimSpace(input.ID) == "" {
+			fail(w, http.StatusBadRequest, "Choose a waypoint on the current map.")
+			return
+		}
+		if (input.X != nil || input.Y != nil || input.Z != nil) && (input.X == nil || input.Y == nil || input.Z == nil) {
+			fail(w, http.StatusBadRequest, "Provide x, y, and z together, or omit all three.")
+			return
+		}
+		if input.Name != nil {
+			if _, err := nav.SanitizeWaypointName(name); err != nil {
+				fail(w, http.StatusBadRequest, "Enter a waypoint name of 1 to 40 characters.")
+				return
+			}
+		}
+		waypoint, err := updater.WorldUpdateWaypoint(input.TargetID, input.ID, nav.WaypointPatch{Name: input.Name, X: input.X, Y: input.Y, Z: input.Z, Dimension: input.Dimension})
+		if !waypointEditError(w, err) {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "waypoint": waypoint})
+		}
 	default:
-		fail(w, http.StatusBadRequest, "Action must be add, remove, rename, select, or select-death.")
+		fail(w, http.StatusBadRequest, "Action must be add, remove, rename, update, select, or select-death.")
 	}
 }
 
@@ -231,6 +282,34 @@ func (h *handler) searchChests(w http.ResponseWriter, r *http.Request) {
 		TotalCount: total,
 		Containers: matches,
 	})
+}
+
+func (h *handler) mutateChests(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Action    string `json:"action"`
+		Dimension *int32 `json:"dimension"`
+		X         *int32 `json:"x"`
+		Y         *int32 `json:"y"`
+		Z         *int32 `json:"z"`
+	}
+	if !decode(w, r, &input) || input.Action != "forget" || input.Dimension == nil || input.X == nil || input.Y == nil || input.Z == nil {
+		fail(w, http.StatusBadRequest, "Choose a container to forget.")
+		return
+	}
+	p, ok := h.runtime.(chestForgetter)
+	if !ok {
+		fail(w, http.StatusServiceUnavailable, "World tools need the running proxy.")
+		return
+	}
+	found, err := p.WorldForgetChest(*input.Dimension, *input.X, *input.Y, *input.Z)
+	switch {
+	case err != nil:
+		fail(w, http.StatusConflict, err.Error())
+	case !found:
+		fail(w, http.StatusNotFound, "That container is not in the index.")
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	}
 }
 
 func (h *handler) serveMapPNG(w http.ResponseWriter, r *http.Request) {
@@ -326,6 +405,17 @@ func (h *handler) serveMapMeta(w http.ResponseWriter, r *http.Request) {
 			Dimension: snap.LastDeath.Dimension,
 		}
 	}
+	deaths := []MapDeathEntry{}
+	if dh, ok := p.(deathHistory); ok {
+		for _, d := range dh.WorldDeaths(targetID) {
+			entry := MapDeathEntry{MapDeathMeta: MapDeathMeta{X: d.X, Y: d.Y, Z: d.Z, Dimension: d.Dimension}, At: d.Timestamp}
+			if left, ok := d.ItemsLeft(time.Now()); ok {
+				sec := int(left.Seconds())
+				entry.ItemsLeft = &sec
+			}
+			deaths = append(deaths, entry)
+		}
+	}
 	beacons := false
 	if br, ok := p.(beaconReporter); ok {
 		beacons = br.WorldBeaconsEnabled()
@@ -339,18 +429,20 @@ func (h *handler) serveMapMeta(w http.ResponseWriter, r *http.Request) {
 		seed = sr.WorldSeed()
 	}
 	writeJSON(w, http.StatusOK, struct {
-		TargetID  string         `json:"target_id"`
-		Seed      int64          `json:"seed,string,omitempty"` // a string: JavaScript numbers lose digits of it
-		Player    MapPlayerMeta  `json:"player"`
-		LastDeath *MapDeathMeta  `json:"last_death,omitempty"`
-		Waypoints []nav.Waypoint `json:"waypoints"`
-		Beacons   bool           `json:"beacons"`
-		Tracking  string         `json:"tracking"`
+		TargetID  string          `json:"target_id"`
+		Seed      int64           `json:"seed,string,omitempty"` // a string: JavaScript numbers lose digits of it
+		Player    MapPlayerMeta   `json:"player"`
+		LastDeath *MapDeathMeta   `json:"last_death,omitempty"`
+		Deaths    []MapDeathEntry `json:"deaths"`
+		Waypoints []nav.Waypoint  `json:"waypoints"`
+		Beacons   bool            `json:"beacons"`
+		Tracking  string          `json:"tracking"`
 	}{
 		TargetID:  targetID,
 		Seed:      seed,
 		Player:    player,
 		LastDeath: lastDeath,
+		Deaths:    deaths,
 		Waypoints: wps,
 		Beacons:   beacons,
 		Tracking:  tracking,

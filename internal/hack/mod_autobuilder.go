@@ -53,6 +53,7 @@ type builderPlaceMeta struct {
 	scaffold  bool
 	adjusting bool
 	was       uint32 // adjusting: the block when it was clicked
+	before    uint32 // what stood there when the placement was sent, for undo
 }
 
 type builderCandidate struct {
@@ -118,6 +119,7 @@ type AutoBuilder struct {
 	mgr       *Manager
 	configDir string
 
+	clearing   clearingCells // for the see-through preview
 	structure  *mcstructure.Structure
 	loadedFile string
 	blueprint  *mcstructure.Blueprint
@@ -213,6 +215,8 @@ type AutoBuilder struct {
 	returning            bool
 	defendAfter          uint64
 	tuneOwned            map[mcstructure.Pos]bool
+	journal              buildJournal
+	digLook              uint64 // when walkToDig may look again
 }
 
 func init() { Register(func() Module { return NewAutoBuilder() }) }
@@ -513,6 +517,9 @@ func (m *AutoBuilder) confirmBlockUpdate(w *World, pos mcstructure.Pos, rid uint
 }
 
 func (m *AutoBuilder) settlePlacement(w *World, pos mcstructure.Pos, inf inFlightPlacement[builderPlaceMeta], state builderCellState, rid uint32) {
+	if !inf.meta.scaffold && (state == cellDone || state == cellWrong || state == cellNeedsMore) {
+		m.journalChange(pos, inf.meta.before, rid)
+	}
 	switch {
 	case state == cellDone:
 		m.places.clearConfirmed(pos, true)
@@ -755,7 +762,7 @@ func (m *AutoBuilder) onClientPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 		if m.refill(ctx, w, p) || m.fetch(ctx, w, p, p.Tick >= m.idleFrom+builderPlanWait) || m.tryTuneState(ctx, w, p) || m.planMovement(w, p.Position, nil, walkPlace) || m.walkToTune(w, p) {
 			return p, false
 		}
-		if m.wadeOut(w, p) || m.stopWater(ctx, w, p, false) || m.repairNearby(ctx, w, p) || m.prepareTerrain(ctx, w, p) || m.tryCraft(ctx, w, p) ||
+		if m.wadeOut(w, p) || m.stopWater(ctx, w, p, false) || m.repairNearby(ctx, w, p) || m.prepareTerrain(ctx, w, p) || m.walkToDig(w, p) || m.tryCraft(ctx, w, p) ||
 			m.tryFurnace(w, p) || m.gatherNearby(ctx, w, p) || m.mayWalkOn(w) || m.tryScaffold(ctx, w, p) ||
 			m.walkToUnsupported(w, p) || m.startClimb(ctx, w, p) {
 			return p, false
@@ -816,8 +823,9 @@ func (m *AutoBuilder) onClientPacket(ctx Ctx, w *World, pk packet.Packet) (packe
 		}
 		m.activity = "Waiting for server confirmation"
 		m.places.send(cand.block.Pos, p.Tick, slot, builderPlaceMeta{
-			block: cand.block,
-			left:  m.itemsLeft(w, cand.block),
+			block:  cand.block,
+			left:   m.itemsLeft(w, cand.block),
+			before: m.blockID(w, cand.block.Pos),
 		})
 		m.attempts[cand.block.Pos]++
 		m.places.uses.note(w, slot, 1, p.Tick)
@@ -913,7 +921,7 @@ func (m *AutoBuilder) OnTick(ctx Ctx, w *World) error {
 		(m.tick == 1 || m.tick%10 == 0 || m.lastStatsPlaced != m.placedCount) {
 		m.lastStatsPlaced = m.placedCount
 		stats := m.computeStats(w, w.Self.Pos)
-		if stats.total > 0 && stats.remaining == 0 && !m.completedAnnounced && (m.job == nil || m.job.Smelting == nil) &&
+		if (stats.total > 0 || m.clearsOnly()) && stats.remaining == 0 && !m.completedAnnounced && (m.job == nil || m.job.Smelting == nil) &&
 			(m.mode.Value == "build" || m.job != nil && m.job.State == "running") {
 			if m.job != nil {
 				if m.tick%20 == 0 || m.terrainReport.extras == 0 {
@@ -947,8 +955,11 @@ func (m *AutoBuilder) OnTick(ctx Ctx, w *World) error {
 			}
 			m.releaseBorrowedSlot(ctx, w)
 			_ = m.clearHologram(ctx)
-			_ = ctx.Say(fmt.Sprintf("§aAutoBuild:§r completed %s (%d/%d blocks placed)",
-				m.displayName(), stats.done, stats.total))
+			done := "§aAutoBuild:§r completed " + jobTitle(m)
+			if stats.total > 0 { // a job that only clears blocks places none
+				done += fmt.Sprintf(" (%d/%d blocks placed)", stats.done, stats.total)
+			}
+			_ = ctx.Say(done)
 			_ = ctx.SendToClient(&packet.PlaySound{
 				SoundName:                "note.pling",
 				Position:                 w.Self.Pos,

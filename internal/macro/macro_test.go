@@ -17,6 +17,7 @@ type fakeEnv struct {
 	modules   map[string]bool
 	pos       [3]float64
 	waypoints map[string][3]float64
+	jobs      []string
 	actions   []string
 	chats     []string
 }
@@ -42,6 +43,7 @@ func (f *fakeEnv) HasItem(substr string) bool {
 	return false
 }
 func (f *fakeEnv) ModuleEnabled(id string) bool { return f.modules[id] }
+func (f *fakeEnv) Jobs() []string               { return f.jobs }
 func (f *fakeEnv) Position() (float64, float64, float64) {
 	return f.pos[0], f.pos[1], f.pos[2]
 }

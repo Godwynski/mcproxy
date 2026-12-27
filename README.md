@@ -79,19 +79,23 @@ Optional auto-start on Windows sign-in (uses your user Startup folder, no admin 
 
 ### World Launcher
 
-Open **`http://127.0.0.1:8787/`** in your browser while the proxy is running. It is a split workspace: up to three panes side by side, each showing any view. The bottom bar is always there: connection status (click for every check and **Reconnect MuMu**), **Find anything** (search every view, job, module and action; also `Ctrl+K`), the pane picker, **Cut** (drops the connection now), and a one-click **Panic** with Undo (jobs and macros stay stopped).
+Open **`http://127.0.0.1:8787/`** in your browser while the proxy is running. It is laid out like the game's own screen, and up to three views fit side by side.
 
-The strip down the left edge is a cross-section of the dimension you are in. It marks the levels that matter (Overworld ores, the Nether lava sea and debris, End stone) at their real heights, and a blue pointer follows your own height in every view. Anything glowing yellow is on or running, and the yellow counts beside Modules and Jobs say how many. Every module and job has its own pixel icon, the same one in every view; its square turns dark when the thing is on.
+- **Top:** connection status (click for every check and **Reconnect MuMu**), **Find anything** (also `Ctrl+K`) and the pane picker. The finder searches every view, job, module and action, and shows what you used last. Type or paste coordinates there to walk, fly or save a waypoint.
+- **Bottom:** hearts, food and one line of news, like in the game. The XP bar is the progress of the running job. The hotbar opens the views (`1` to `5`) and flips your first four pinned modules (`6` to `9`). **Cut** (drops the connection now) is in the left corner and a one-click **Panic** with Undo in the right one (jobs and macros stay stopped).
+- **Background:** where you are. Sky, stone, Nether or End, and the blocks under your feet. Turn it off in **System → Settings**.
+
+Green means on, running or go, red means stop or a problem. The green counts on Modules and Jobs say how many are on. When a job ends, a message says how long it took and how much it did, and **Jobs → Recent runs** keeps it, also when the page was closed.
 
 | View | Purpose |
 | --- | --- |
-| `/` Home | State, not configuration. In game: position (click to copy), facing, hearts and food. **Jobs** lists your pinned jobs in a fixed order, then anything else that is running (including VeinMiner and TreeChop), each with what it is doing and one Start or Stop (Start uses the last settings; the name opens its panel). Move has nudge arrows while you stand still and Packet Cut its cut buttons in their row. **Switches** holds pinned modules as tiles that keep their place when toggled, plus presets (which include built-in render tools). **X-ray** is one bar: Off, All ores, Overworld, Nether, Storage, or **Pick ores…** (opens Modules → X-ray), plus a search for one kind of block. **Activity** shows proxy messages, job events, Realm chat, and an inline chat reply box (urgent alerts pinned on top), then the minimap and inventory. Not in game: Realm Play buttons, only the connection checks that need attention, local worlds |
-| `/modules` Modules | Switches only, one fixed-order list grouped by category (background services like ChatLog, Social, ChestIndex, and Friends stay active automatically and are hidden from the grid). Hack modules and built-in world tools (X-ray with per-ore toggles, Daylight, Clear Weather, Coordinates, HUD in **Render**) share the same settings tray, keybind capture, and presets with load diff and Undo. All of them are saved at once, world tools per world, and can be changed before you join. Job-backed modules light up while they run and open their panel in Jobs |
-| `/jobs` Jobs | Every long-running task grouped into **Mining**, **Building**, and **Travel & Tools**, one panel at a time: Diamond Miner, Area Mine, Auto Mine, Tunnel (Ancient Debris / 1×2 / 3×3 modes in one panel), Surface, Auto Place, AutoBuild, Move (Go to + Nudge), Elytra flight, Macros, Packet Cut. A panel reads top to bottom: what, options, Start. Options are saved at once and can be changed before you join. **More settings** shows only extra settings not already promoted into the panel |
-| `/map` Map | One dimension at a time. The **Overworld / Nether / End** tabs follow you through portals. Click a waypoint or found chest for a tray at the bottom with **Walk there**, **Fly there** (Overworld/End), Copy, and Rename/Delete or Save as waypoint. The world seed comes from the server you join, so **Open in Chunkbase** and the predicted End Cities (with **Walk there** and **Fly there**) need no setup; a Chunkbase link pasted behind the gear overrides it |
-| `/system` System | Chat and players (with ChatLog/Social alert settings), Keys (pick an action from the list, press a key), Logs, Settings (presets that load on join, the servers in `config.json`, Reset layout, Stop proxy), and Help with the keyboard shortcuts. Only the open sub-tab polls |
+| `/` Home | State, not configuration. In game: position (click to copy), facing, what you hold and wear with its wear, and a depth gauge with the levels that matter (ores, the lava sea, debris). **Jobs** lists your pinned jobs in a fixed order, then anything else that is running (including VeinMiner and TreeChop), each with what it is doing and one Start or Stop (Start uses the last settings; the name opens its panel). Move has nudge arrows while you stand still and Packet Cut its cut buttons in their row. **Switches** holds pinned modules as tiles that keep their place when toggled, plus presets (which include built-in render tools). **X-ray** is one bar: Off, All ores, Overworld, Nether, Storage, or **Pick ores…** (opens Modules → X-ray), plus a search for one kind of block. **Activity** shows proxy messages, job events, Realm chat, and an inline chat reply box (urgent alerts pinned on top), then the minimap and inventory. Not in game: a Play button with the steps to a world, Realms, the connection checks that need attention, your last session, local worlds |
+| `/modules` Modules | Switches only, one fixed-order list grouped by category (background services like ChatLog, Social, ChestIndex, and Friends stay active automatically and are hidden from the grid). Hack modules and built-in world tools (X-ray with per-ore toggles, Daylight, Clear Weather, Coordinates, HUD in **Render**) share the same settings tray, keybind capture, and presets with load diff, rename, export, import and Undo. Keys and macros that load a preset follow its new name. **Reset changes** in a module's tray puts its settings back to the defaults, with Undo. All of them are saved at once, world tools per world, and can be changed before you join. Job-backed modules light up while they run and open their panel in Jobs |
+| `/jobs` Jobs | Every long-running task grouped into **Mining**, **Building**, and **Travel & Tools**, one panel at a time: Diamond Miner, Area Mine, Auto Mine, Tunnel (Ancient Debris / 1×2 / 3×3 modes in one panel), Surface, Auto Place, AutoBuild, Move (Go to + Nudge), Elytra flight, Macros, Packet Cut. A panel reads top to bottom: what, options, Start. It opens on the job that is running. Options are saved at once and can be changed before you join. **More settings** shows only extra settings not already promoted into the panel |
+| `/map` Map | One dimension at a time. The **Overworld / Nether / End** tabs follow you through portals. Click a waypoint or found chest for a tray at the bottom with **Walk there**, **Fly there** (Overworld/End), Copy, and Edit (name, coordinates, dimension) and Delete, or Save as waypoint. Your last five deaths are listed, and a fresh one counts down how long the dropped items last at least. **Slime chunks** tints the chunks where slimes spawn (Overworld). **Find an item** searches the chests you have opened, **Everything you own** adds them up with your inventory, and a chest can be forgotten on its own. The world seed comes from the server you join, so **Open in Chunkbase** and the predicted End Cities (with **Walk there** and **Fly there**) need no setup; a Chunkbase link pasted behind the gear overrides it |
+| `/system` System | Chat and players (with ChatLog/Social alert settings, and **Past chat** to search the saved days), Keys (pick an action from the list, press a key), Logs, Settings (presets that load on join, the servers and Realms in `config.json`, which the proxy reads when it starts, copying X-ray and HUD choices from another world, text size, desktop notifications, sounds, backup and restore, Reset layout, Stop proxy), and Help with the keyboard shortcuts. Only the open sub-tab polls |
 
-Pick 1, 2 or 3 panes in the bottom bar (default: Home | Modules). Each pane has its own view links; the open view is underlined. Picking a view that another pane already shows swaps the two panes. Drag a divider to resize it, or double-click it to reset. The layout is remembered, and layouts saved before the Home/Modules/Jobs/System rename migrate by themselves. Below 900 px only one pane is shown and its links work as tabs. While the Map is open in a pane, the Home mini-map is hidden. Use `Ctrl+K` for the palette (views, jobs, modules, actions), `Alt+1-5` for Home, Modules, Jobs, Map, System in the focused pane, `Alt+Shift+1-3` to set the pane count, and `/` to search modules. The UI is light only. The old `/play`, `/mods`, `/more`, `/autobuild`, `/hacks`, `/control`, `/map.html`, `/social.html`, `/macros.html` and `/settings` URLs still open the view that now holds the feature.
+Pick 1, 2 or 3 panes at the top right (default: Home | Modules). With more than one, a pane's title is a list to change its view, and the hotbar changes the pane you used last. Picking a view that another pane already shows swaps the two panes. Drag a divider to resize it, or double-click it to reset. The layout is remembered, and layouts saved before the Home/Modules/Jobs/System rename migrate by themselves. Below 900 px only one pane is shown. While the Map is open in a pane, the Home mini-map is hidden. Use `Ctrl+K` for the palette (views, jobs, modules, actions), `1-5` for Home, Modules, Jobs, Map, System in the focused pane (with `Alt` also while you type), `6-9` for your pinned modules, `Alt+Shift+1-3` to set the pane count, and `/` to search modules. The UI is light only. The old `/play`, `/mods`, `/more`, `/autobuild`, `/hacks`, `/control`, `/map.html`, `/social.html`, `/macros.html` and `/settings` URLs still open the view that now holds the feature.
 
 ## Features
 
@@ -101,8 +105,8 @@ See [`config.example.json`](config.example.json) for a full multi-target example
 
 | Key | Purpose |
 | --- | --- |
-| `targets` | Array of named targets (`{ "name", "realm" \| "remote_addr", "default": true }`). Select at startup with `-target <name>` (backward compatible with top-level `realm` / `remote_addr`). |
-| `auto_presets` | Map of target ID (`realm:<id>`, `server:<host:port>`, or `<host:port>`) to a hack preset name loaded automatically on join. |
+| `targets` | Array of named targets (`{ "name", "realm" \| "remote_addr", "default": true }`). Select at startup with `-target <name>` (backward compatible with top-level `realm` / `remote_addr`). Can be edited in **System → Settings**, which turns the top-level form into this list. |
+| `auto_presets` | Map of target ID (`realm:<id>`, `server:<host:port>`, or `<host:port>`) to a hack preset name loaded automatically on join. Tasks in it (miner, tunnel, AutoWalk, ...) get their settings but are not started. |
 | `hot_reload` | When `true`, polls `config.json` and hot-reloads `auto_presets` live (restart-only keys are logged). |
 
 ### CLI & Logging Flags
@@ -131,6 +135,39 @@ Choose blocks, walk near them, and they are mined as soon as they are in reach. 
 - **Choose on the website:** click cells on the layer around you, type a position, or add a block type.
 - **It is checked:** a block leaves the list only when the server says it is gone. A refused break is tried again, and one that keeps failing stays on the list with the reason.
 - Chosen blocks are outlined in the game and saved for each world.
+
+### Organizer (`organizer`)
+
+Sorts your inventory, the chest you have open, or a whole storage room. Open **Jobs → Organizer**. **It moves your items for real**, so for a first try use one chest or a small area.
+
+- **My inventory:** **Sort** it, or **Save hotbar** and later **Restore hotbar**. Click a slot in the picture to lock it; what is in it stays put.
+- **The chest I have open:** open a chest in the game, then **Sort**, **Put matching**, **Put everything** or **Take everything**. **Sort chests when I open them** does the first by itself.
+- **Around me:** **Unload** puts things into nearby chests that already hold them. Add items and numbers under **My kit**, then **Restock my kit** fetches what is missing.
+- **Whole storage:**
+  1. Choose the area: **Around me**, or two corners (**Here** or **Pick on map**).
+  2. Press **Scan**. It looks into every chest and takes nothing.
+  3. Read the plan. **Storage options** holds the rarer switches. Under **Containers**, a chest's **Rule** button says what belongs in it, or that it is to be emptied or left alone.
+  4. Press **Start**. Nothing moves before that. **Pause**, **Resume** and **Stop** are at the top of the panel.
+- **Junk:** nothing is thrown away unless you allow it, list the item and press **Throw away junk** twice. Enchanted, named or worn items stay.
+
+The common actions can have a key or be a macro step (group **Organizer**).
+
+### Game Look (`gamelook`)
+
+Our own client-side mod. The proxy hands your game a small resource pack when you join, so nothing is installed by hand and nobody else sees it. It is off by default: **Modules → Game Look**, then leave and rejoin.
+
+- **Info panel:** position, heading, speed, ping, waypoint and nearby hostiles in a steady panel, at the left, right or top and in three text sizes. It also shows the running job with its progress, and warns about low food and gear that is almost worn out. The line above the hotbar is then left to warnings.
+- **Low fire**, **Clear water**, **Clear glass**, **No dark edges** and **No pumpkin blur:** less in front of your eyes.
+- **Quiet sounds** (off by default): rain, portals, furnaces, minecarts, elytra, beacons and conduits at a quarter of their volume.
+- **See-through building preview** (off by default, not yet seen on a real screen): AutoBuild shows the plan as see-through blocks next to its outlines. Blue is to place; from 12 blocks away also red for a wrong block and yellow for one to clear.
+- **Download the pack** gives the same pack as an `.mcpack` for playing without the proxy. It has no info panel and no building preview, because only the proxy can fill those.
+- **If a join fails while it is on**, the next join leaves it out and the module's row says so. Turn it off and on to try again.
+
+How it works, and what has not been seen on a real screen yet: [docs/rd/client-mod.md](docs/rd/client-mod.md).
+
+### Dark Spots (`darkspots`)
+
+Marks the floor nearby where hostile mobs can spawn, so you can light it up. Red is any time; yellow is only at night, or in the Nether only zombified piglins. The light is worked out from the blocks around you, because the server does not send it. It does not look at the biome, so mushroom fields are marked too, and it marks nothing in the End.
 
 ### Trajectory (`trajectory`)
 
@@ -222,9 +259,21 @@ Press **Mine Ancient Debris** in **Jobs → Tunnel** (Start for the Diamond Mine
 
 It mines up to 100,000 cells using the same pathfinding, safety, tool, food and danger handling as diamond mining, and needs any pickaxe. It leaves, and reports when done, blocks next to lava or water, under gravel or sand, containers and player builds (glass, wool, beds, doors…), and cells in unloaded chunks. Mined blocks drop where they break; the miner only picks up what it walks over. **Stop** pauses without losing your box; **Clear** forgets it.
 
+## Builder
+
+Plan a shape, a copy or a change in the game and let AutoBuild build it. Open **Builder** in World Launcher (first under **Building** in Jobs) while connected, and work from top to bottom:
+
+1. **Tool.** A shape (line, wall, floor, box, circle, cylinder, sphere, dome, pyramid, stairs, roof), or **Extend**, **Copy**, **Paste**, **Replace** or **Level**.
+2. **Points.** Tap a block in the game for the first corner and another for the second, or press **Where I look** or **My feet**. **Type coordinates** takes exact places. Extend and Paste need one point.
+3. **Changes.** Only what the tool can use: the blocks (the one in your hand, a mix with a share each, or one above the other from bottom to top), full or hollow, height, and **Break what is in the way**. Turn, mirror, copies around the middle, repeat and nudge are under **Turn, copy, move**, which says when something in it is changed.
+4. **Plan.** Size, how many blocks, what you carry and what is missing, and warnings. The plan is also drawn in the game.
+5. **Build.** Choose **Place as I walk** or **Walk for me** and press **Build**. **Undo** and **Redo** name the build they take back or bring back. When something would be lost, press the same button again to go on. **Save to library** (folded below) keeps the plan under a name, to build again from AutoBuild.
+
+A running build is shown at the top with **Stop** and a link to AutoBuild, where it can be resumed. You can put the Builder's actions on keys or in macros under **Builder**.
+
 ## Survival AutoBuild
 
-Open **AutoBuild** in World Launcher. Import a `.mcstructure` file and review its materials and layers. Connect a Survival player through the proxy, then place the hologram under **Place & orient**: **Here** and **5 blocks ahead** use your position, **Pick on map** and the X/Y/Z fields take any other spot. Choose a mode and press **Start build**. To build part of a structure, use **Build preview layer** or enter a region in rotated local coordinates.
+Open **AutoBuild** in World Launcher. Import a `.mcstructure` file, or a Java `.litematic`, `.schem` (versions 2 and 3) or structure `.nbt` file (converted on import; chest contents, sign text, entities and banner or bed colours are not kept), and review its materials and layers. Connect a Survival player through the proxy, then place the hologram under **Place & orient**: **Here** and **5 blocks ahead** use your position, **Pick on map** and the X/Y/Z fields take any other spot. Choose a mode and press **Start build**. To build part of a structure, use **Build preview layer** or enter a region in rotated local coordinates.
 
 | Mode | Behavior |
 | --- | --- |
@@ -295,6 +344,8 @@ All persisted runtime data resolves under a single app data directory (`os.UserC
 ├── social_mutes.json            # Client-side muted players
 ├── logs/chat/YYYY-MM-DD.log     # Daily rotating chat/system logs (10 MiB/day cap)
 ├── macros.json                  # User automation macros (Jobs → Macros)
+├── history.json                 # Finished job runs (Jobs → Recent runs)
+├── backup-undo.json             # What a restored backup replaced, for its Undo
 ├── autobuild/                   # Imported structures and persisted Survival jobs
 └── nethernet.pem                # Local NetherNet listener identity key
 ```
@@ -306,10 +357,19 @@ There are no typed commands: everything is a button, a switch or a form in the W
 | I want to | Where |
 | --- | --- |
 | Do something with one key, or with a double sneak | **System → Keys**, then pick the action |
-| Find any view, job, module or action | **Find anything** in the bottom bar, or `Ctrl+K` |
+| Find any view, job, module or action | **Find anything** at the top, or `Ctrl+K` |
 | Do several things in a row | **Jobs → Macros** |
-| Stop everything, or drop the connection | **Panic** and **Cut** in the bottom bar |
+| Stop everything, or drop the connection | **Panic** and **Cut** in the bottom corners |
+| Move my setup to another PC, or keep a copy | **System → Settings → Backup** (never holds your sign-in) |
+| Do something when a job ends | **Jobs → Macros**, "When a job ends" |
+| See where mobs can spawn | **Modules → Dark Spots** |
+| Make the game look clearer | **Modules → Game Look** |
+| Know what I own, and where | **Map → Everything you own** |
+| Read or search old chat | **System → Chat → Past chat** |
+| Give a preset to someone else | **Modules → Presets**, the export button on it |
+| Add a server or Realm | **System → Settings → Servers and Realms** |
 | Mine blocks I choose | **Jobs → Auto Mine** |
+| Sort my inventory or my storage, put things away, fetch my kit | **Jobs → Organizer** |
 | See where a throw or shot lands | **Modules → Trajectory** |
 | Dig a vein or a short 1×2 tunnel, rescue me from the void | the gear of **VeinMiner** or **VoidRescue** in **Modules** |
 | Save or load what is switched on | **Modules → Presets** |
@@ -319,7 +379,7 @@ There are no typed commands: everything is a button, a switch or a form in the W
 
 ## Troubleshooting
 
-- **Realm join fails:** Click the connection status in the launcher's bottom bar to check the Windows proxy, MuMu device, TCP signaling, UDP gameplay, Microsoft sign-in, and Realm connection. The time below the list shows when MuMu was last checked. A Realm join verifies the upstream connection.
+- **Realm join fails:** Click the connection status at the top left of the launcher to check the Windows proxy, MuMu device, TCP signaling, UDP gameplay, Microsoft sign-in, and Realm connection. The time below the list shows when MuMu was last checked. A Realm join verifies the upstream connection.
 - **Windows Firewall admin prompt keeps appearing:** Run `.\scripts\firewall-setup.ps1` once and always rebuild via `.\build.ps1` so the binary stays at `proxy.exe`. Keep `listen_addr` on `127.0.0.1`.
 - **MuMu relay dies after emulator reboot:** Android kills `/data/local/tmp/mumu-relay` and drops `adb reverse` when MuMu restarts. Click **Reconnect MuMu** in the connection popover (or just **Play**) in the World Launcher at `http://127.0.0.1:8787/`, or re-run the `adb` commands above.
 - **Can't reconnect after restarting the proxy:** Cold-restart Minecraft inside MuMu (force-stop and reopen) whenever `proxy.exe` restarts so the client resets its NetherNet session cleanly.

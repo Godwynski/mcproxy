@@ -7,10 +7,12 @@
 {"node": "objects/CONTEXT.md", "type": "", "title": "Objects (Noun Clusters)", "description": "", "tags": ""}
 {"node": "objects/modules/_index.md", "type": "", "title": "Modules", "description": "", "tags": ""}
 {"node": "objects/modules/autobuilder.md", "type": "object", "title": "AutoBuild & mcstructure (`hack.AutoBuilder`, `internal/mcstructure`, `proxy.AutoBuildView`)", "description": "Survival .mcstructure AutoBuild module, NBT blueprint parser/library, and session-scoped HTTP control surface", "tags": ""}
+{"node": "objects/modules/builder.md", "type": "object", "title": "Builder (`hack.BuildTool`, module `buildtool`)", "description": "In-game Builder that turns shapes, copies, replacements and undo into AutoBuild jobs, with see-through ghost blocks", "tags": ""}
 {"node": "objects/modules/diamond-miner.md", "type": "object", "title": "Diamond Miner (`hack.DiamondMiner`, `internal/miner`)", "description": "Autonomous diamond/ore mining state machine backed by the internal/miner A* pathfinder and chunk grid", "tags": ""}
 {"node": "objects/modules/hack-manager.md", "type": "object", "title": "Hack Manager (`hack.Manager`, `hack.Module`, `hack.Base`)", "description": "Cheat/survival module registry, 20 Hz tick loop, packet dispatch, in-game menus, and hacks.json presets", "tags": ""}
 {"node": "objects/modules/hack-world.md", "type": "object", "title": "Hack World (`hack.World`, `hack.Self`, `hack.Entity`)", "description": "Live packet-tracked mirror of player state, entities, inventory, containers, and cooperative slot/break locks", "tags": ""}
 {"node": "objects/modules/input-automation.md", "type": "object", "title": "Input Automation (`internal/keybind`, `internal/macro`)", "description": "Windows PC hotkeys, in-game double-tap-sneak gesture, and deterministic tick-driven macro engine", "tags": ""}
+{"node": "objects/modules/organizer.md", "type": "object", "title": "Organizer (`hack.Organizer`, `internal/organize`)", "description": "Sorts the inventory, an open chest, nearby chests and whole storage rooms, with shulker packing", "tags": ""}
 {"node": "objects/relay/_index.md", "type": "", "title": "Relay", "description": "", "tags": ""}
 {"node": "objects/relay/config.md", "type": "object", "title": "Config, Profiles & Auth (`config.Config`, `config.ProfileStore`, `auth.TokenSource`)", "description": "Startup config.json, hot-reload watcher, per-target WorldProfile store, and Microsoft OAuth token cache", "tags": ""}
 {"node": "objects/relay/mumu-bridge.md", "type": "object", "title": "MuMu Bridge (`launcher.MuMu`, `BridgeWatchdog`, `cmd/mumu-relay`)", "description": "MuMu Android ADB bridge, TCP signaling reverse, UDP gameplay relay binary, watchdog, and input walker", "tags": ""}
@@ -53,20 +55,22 @@
 {"edge": ["effects/CONTEXT.md", "objects/relay/config.md"]}
 {"edge": ["effects/CONTEXT.md", "processes/session-join-and-relay.md"]}
 {"edge": ["effects/CONTEXT.md", "objects/relay/target.md"]}
+{"edge": ["effects/CONTEXT.md", "objects/modules/hack-manager.md"]}
+{"edge": ["effects/CONTEXT.md", "objects/modules/hack-world.md"]}
+{"edge": ["effects/CONTEXT.md", "objects/world-view/navigation.md"]}
+{"edge": ["effects/CONTEXT.md", "objects/modules/input-automation.md"]}
+{"edge": ["effects/CONTEXT.md", "objects/surfaces/world-launcher.md"]}
 {"edge": ["effects/CONTEXT.md", "objects/relay/session.md"]}
 {"edge": ["effects/CONTEXT.md", "processes/command-and-bind-dispatch.md"]}
 {"edge": ["effects/CONTEXT.md", "objects/surfaces/module-catalog.md"]}
-{"edge": ["effects/CONTEXT.md", "objects/surfaces/world-launcher.md"]}
-{"edge": ["effects/CONTEXT.md", "objects/modules/hack-manager.md"]}
-{"edge": ["effects/CONTEXT.md", "objects/modules/hack-world.md"]}
 {"edge": ["effects/CONTEXT.md", "objects/modules/diamond-miner.md"]}
 {"edge": ["effects/CONTEXT.md", "objects/modules/autobuilder.md"]}
 {"edge": ["effects/CONTEXT.md", "objects/world-view/xray.md"]}
 {"edge": ["effects/CONTEXT.md", "processes/autobuild-workflow.md"]}
+{"edge": ["effects/CONTEXT.md", "objects/modules/builder.md"]}
+{"edge": ["effects/CONTEXT.md", "objects/modules/organizer.md"]}
 {"edge": ["effects/CONTEXT.md", "objects/world-view/worldmap.md"]}
-{"edge": ["effects/CONTEXT.md", "objects/world-view/navigation.md"]}
 {"edge": ["effects/CONTEXT.md", "objects/world-view/social.md"]}
-{"edge": ["effects/CONTEXT.md", "objects/modules/input-automation.md"]}
 {"edge": ["effects/CONTEXT.md", "objects/relay/mumu-bridge.md"]}
 {"edge": ["effects/CONTEXT.md", "processes/mumu-bridge-launch.md"]}
 {"edge": ["effects/CONTEXT.md", "processes/build-and-deploy.md"]}
@@ -76,16 +80,23 @@
 {"edge": ["objects/CONTEXT.md", "objects/world-view/_index.md"]}
 {"edge": ["objects/CONTEXT.md", "objects/surfaces/_index.md"]}
 {"edge": ["objects/modules/_index.md", "objects/modules/autobuilder.md"]}
+{"edge": ["objects/modules/_index.md", "objects/modules/builder.md"]}
 {"edge": ["objects/modules/_index.md", "objects/modules/diamond-miner.md"]}
 {"edge": ["objects/modules/_index.md", "objects/modules/hack-manager.md"]}
 {"edge": ["objects/modules/_index.md", "objects/modules/hack-world.md"]}
 {"edge": ["objects/modules/_index.md", "objects/modules/input-automation.md"]}
+{"edge": ["objects/modules/_index.md", "objects/modules/organizer.md"]}
+{"edge": ["objects/modules/autobuilder.md", "objects/modules/builder.md"]}
 {"edge": ["objects/modules/autobuilder.md", "objects/modules/hack-manager.md"]}
 {"edge": ["objects/modules/autobuilder.md", "objects/relay/proxy.md"]}
 {"edge": ["objects/modules/autobuilder.md", "objects/modules/hack-world.md"]}
 {"edge": ["objects/modules/autobuilder.md", "objects/world-view/xray.md"]}
 {"edge": ["objects/modules/autobuilder.md", "objects/surfaces/world-launcher.md"]}
 {"edge": ["objects/modules/autobuilder.md", "objects/world-view/worldmap.md"]}
+{"edge": ["objects/modules/builder.md", "objects/modules/hack-manager.md"]}
+{"edge": ["objects/modules/builder.md", "objects/modules/autobuilder.md"]}
+{"edge": ["objects/modules/builder.md", "objects/relay/proxy.md"]}
+{"edge": ["objects/modules/builder.md", "objects/surfaces/world-launcher.md"]}
 {"edge": ["objects/modules/diamond-miner.md", "objects/modules/hack-manager.md"]}
 {"edge": ["objects/modules/diamond-miner.md", "objects/modules/hack-world.md"]}
 {"edge": ["objects/modules/diamond-miner.md", "objects/world-view/xray.md"]}
@@ -109,6 +120,10 @@
 {"edge": ["objects/modules/input-automation.md", "objects/modules/hack-manager.md"]}
 {"edge": ["objects/modules/input-automation.md", "objects/surfaces/world-launcher.md"]}
 {"edge": ["objects/modules/input-automation.md", "objects/relay/mumu-bridge.md"]}
+{"edge": ["objects/modules/organizer.md", "objects/modules/hack-manager.md"]}
+{"edge": ["objects/modules/organizer.md", "objects/modules/hack-world.md"]}
+{"edge": ["objects/modules/organizer.md", "objects/relay/proxy.md"]}
+{"edge": ["objects/modules/organizer.md", "objects/surfaces/world-launcher.md"]}
 {"edge": ["objects/relay/_index.md", "objects/relay/config.md"]}
 {"edge": ["objects/relay/_index.md", "objects/relay/mumu-bridge.md"]}
 {"edge": ["objects/relay/_index.md", "objects/relay/proxy.md"]}
@@ -150,9 +165,11 @@
 {"edge": ["objects/surfaces/module-catalog.md", "objects/modules/hack-manager.md"]}
 {"edge": ["objects/surfaces/module-catalog.md", "objects/surfaces/world-launcher.md"]}
 {"edge": ["objects/surfaces/module-catalog.md", "objects/relay/config.md"]}
+{"edge": ["objects/surfaces/repo-leftovers.md", "../docs/rd/enchanting.md"]}
 {"edge": ["objects/surfaces/repo-leftovers.md", "../docs/rd/packet-experiments-2026-12-18.md"]}
 {"edge": ["objects/surfaces/repo-leftovers.md", "objects/modules/diamond-miner.md"]}
 {"edge": ["objects/surfaces/repo-leftovers.md", "objects/modules/autobuilder.md"]}
+{"edge": ["objects/surfaces/world-launcher.md", "../docs/rd/ux-laws.md"]}
 {"edge": ["objects/surfaces/world-launcher.md", "objects/relay/proxy.md"]}
 {"edge": ["objects/surfaces/world-launcher.md", "objects/relay/target.md"]}
 {"edge": ["objects/surfaces/world-launcher.md", "objects/relay/mumu-bridge.md"]}
@@ -164,6 +181,7 @@
 {"edge": ["objects/world-view/_index.md", "objects/world-view/social.md"]}
 {"edge": ["objects/world-view/_index.md", "objects/world-view/worldmap.md"]}
 {"edge": ["objects/world-view/_index.md", "objects/world-view/xray.md"]}
+{"edge": ["objects/world-view/navigation.md", "objects/relay/config.md"]}
 {"edge": ["objects/world-view/navigation.md", "objects/relay/proxy.md"]}
 {"edge": ["objects/world-view/navigation.md", "objects/relay/session.md"]}
 {"edge": ["objects/world-view/navigation.md", "objects/world-view/worldmap.md"]}

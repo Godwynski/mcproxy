@@ -51,9 +51,11 @@ Done when every line that applies is true and `.\build.ps1` is green.
 - **Feedback**: toast answers your click; alert is urgent; Activity and Logs are history.
 - **Names** are plain words. The action line behind a button (`.panic`) never appears on screen.
 - Every `<button>` has a `type`. Every new `.js`/`.css` file is loaded by `index.html`.
-- **Polling**: hidden views stay quiet; app-wide counters ride on `/api/health`. The exception is `/api/live`, polled in every view while in game because the depth rail is always visible.
+- **Polling**: hidden views stay quiet; app-wide counters ride on `/api/health`. The exception is `/api/live`, polled in every view while in game because the HUD (hearts, food, job progress, the ground you stand on) is always visible.
 - **Nothing moves under the pointer**: a poll rebuilds a list of buttons only when its content changed (`rebuild` in `home.js`), and toggling never reorders it. Details open in one docked tray (class `tray`: `#mod-sheet` in `mods.js`, `#place-sheet` and `#spot-sheet` in `places.js`), never inside the list. Otherwise clicks get lost mid-game.
-- **Color means something** (tokens at the top of `style.css`): glowstone yellow = on or running, lapis blue = do it, redstone red = stop or failed. Nothing else uses them. The UI is light only.
+- **Color means something** (tokens at the top of `style.css`): emerald = on, running or go; redstone = stop, danger or failed; amber = a warning; ink = selected. Nothing else uses them, and none stands alone: a check mark, a word or a shape says it too. The UI is light only.
+- **The page is the game's screen** ([why, law by law](rd/ux-laws.md)): content sits in windows (`.win`, one per group), readouts and items in slots, and the HUD at the bottom is shared by every view (`hud.js`). Do not add a second navigation or a second place for hearts, progress or Panic.
+- **Measured, not judged**: text contrast 4.5:1, nothing to click under 24 px, no text under 12 px, no cut-off labels at 420 px.
 - **Every module and job has an icon** (`icons.css`, 12-pixel SVG masks in `web/img/ic-*.svg`): a new module gets a line in `MODULE_LOOK` (`core.js`) with an icon and a hint of at most 20 characters, a new job an `icon` in `JOBS`. The full description belongs in the tile's details. Tiles, rows and the palette draw it with `iconWell` (`parts.js`), and feeds use `addLine`.
 - **Lightweight**: plain JS and CSS, no new frameworks or dependencies.
 

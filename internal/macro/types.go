@@ -40,6 +40,7 @@ const (
 	CondModuleOn     = "module_on"
 	CondModuleOff    = "module_off"
 	CondWithinRadius = "within_radius"
+	CondJobRunning   = "job_running"
 )
 
 // Trigger types.
@@ -49,6 +50,7 @@ const (
 	TriggerOnHealthBelow = "on_health_below"
 	TriggerInterval      = "interval"
 	TriggerOnChatMatch   = "on_chat_match"
+	TriggerOnJobDone     = "on_job_done"
 )
 
 // Sentinel errors returned by Engine.
@@ -77,6 +79,7 @@ type Trigger struct {
 	Value   float64 `json:"value,omitempty"`   // on_health_below threshold
 	Seconds float64 `json:"seconds,omitempty"` // interval period in seconds
 	Pattern string  `json:"pattern,omitempty"` // on_chat_match regex
+	Job     string  `json:"job,omitempty"`     // on_job_done: one of JobIDs, "" = any
 
 	re *regexp.Regexp // compiled once during Parse
 }
@@ -100,6 +103,7 @@ type Condition struct {
 	Value    float64  `json:"value,omitempty"`    // health_below / hunger_below
 	Item     string   `json:"item,omitempty"`     // has_item substring
 	Module   string   `json:"module,omitempty"`   // module_on / module_off
+	Job      string   `json:"job,omitempty"`      // job_running: one of JobIDs, "" = any
 	Radius   float64  `json:"radius,omitempty"`   // within_radius
 	Waypoint string   `json:"waypoint,omitempty"` // within_radius by waypoint name
 	X        *float64 `json:"x,omitempty"`        // within_radius by coords
@@ -127,6 +131,8 @@ type Env interface {
 	ModuleEnabled(id string) bool
 	Position() (x, y, z float64)
 	Waypoint(name string) (x, y, z float64, ok bool)
+	// Jobs returns the ids of the running jobs. It must not call the engine, which is locked.
+	Jobs() []string
 
 	RunCommand(cmd string) error
 	SendChat(msg string) error

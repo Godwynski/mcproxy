@@ -312,6 +312,7 @@ func injectClickBlockFace(w *World, p *packet.PlayerAuthInput, pos protocol.Bloc
 	}
 	p.InputData.Set(packet.InputFlagPerformItemInteraction)
 	p.ItemInteractionData = protocol.Option(clickBlockUse(w, pos, face, clicked, slot, held, p.Position))
+	w.injected = p
 	return true
 }
 

@@ -1,0 +1,100 @@
+{
+  "format_version": "1.20.20",
+  "sound_definitions": {
+    "ambient.weather.rain": {
+      "category": "weather",
+      "min_distance": 100.0,
+      "__use_legacy_max_distance": "true",
+      "subtitle": "subtitles.weather.rain",
+      "sounds": [
+        { "name": "sounds/ambient/weather/rain1", "volume": 0.005 },
+        { "name": "sounds/ambient/weather/rain2", "volume": 0.005 },
+        { "name": "sounds/ambient/weather/rain3", "volume": 0.005 },
+        { "name": "sounds/ambient/weather/rain4", "volume": 0.005 }
+      ]
+    },
+    "portal.portal": {
+      "category": "block",
+      "__use_legacy_max_distance": "true",
+      "subtitle": "subtitles.block.portal.travel",
+      "sounds": [
+        { "name": "sounds/portal/portal", "volume": 0.25 }
+      ]
+    },
+    "beacon.ambient": {
+      "category": "block",
+      "__use_legacy_max_distance": "true",
+      "subtitle": "subtitles.block.beacon.ambient",
+      "sounds": [
+        { "name": "sounds/block/beacon/ambient", "volume": 0.25 }
+      ]
+    },
+    "conduit.ambient": {
+      "category": "block",
+      "__use_legacy_max_distance": "true",
+      "subtitle": "subtitles.block.conduit.ambient",
+      "sounds": [
+        { "name": "sounds/block/conduit/ambient", "volume": 0.25 }
+      ]
+    },
+    "block.furnace.lit": {
+      "category": "block",
+      "__use_legacy_max_distance": "true",
+      "subtitle": "subtitles.block.furnace.fire_crackle",
+      "sounds": [
+        { "name": "sounds/block/furnace/fire_crackle1", "volume": 0.25 },
+        { "name": "sounds/block/furnace/fire_crackle2", "volume": 0.25 },
+        { "name": "sounds/block/furnace/fire_crackle3", "volume": 0.25 },
+        { "name": "sounds/block/furnace/fire_crackle4", "volume": 0.25 },
+        { "name": "sounds/block/furnace/fire_crackle5", "volume": 0.25 }
+      ]
+    },
+    "block.blastfurnace.fire_crackle": {
+      "category": "block",
+      "__use_legacy_max_distance": "true",
+      "subtitle": "subtitles.block.blastfurnace.fire_crackle",
+      "sounds": [
+        { "name": "sounds/block/furnace/fire_crackle1", "volume": 0.25 },
+        { "name": "sounds/block/furnace/fire_crackle2", "volume": 0.25 },
+        { "name": "sounds/block/furnace/fire_crackle3", "volume": 0.25 },
+        { "name": "sounds/block/furnace/fire_crackle4", "volume": 0.25 },
+        { "name": "sounds/block/furnace/fire_crackle5", "volume": 0.25 }
+      ]
+    },
+    "block.smoker.smoke": {
+      "category": "block",
+      "__use_legacy_max_distance": "true",
+      "subtitle": "subtitles.block.smoker.smoke",
+      "sounds": [
+        { "name": "sounds/block/smoker/smoke1", "volume": 0.25 },
+        { "name": "sounds/block/smoker/smoke2", "volume": 0.25 },
+        { "name": "sounds/block/furnace/fire_crackle4", "pitch": 0.8, "volume": 0.25 }
+      ]
+    },
+    "minecart.base": {
+      "category": "neutral",
+      "__use_legacy_max_distance": "true",
+      "subtitle": "subtitles.entity.minecart.riding",
+      "sounds": [
+        { "name": "sounds/minecart/base", "volume": 0.25 }
+      ]
+    },
+    "minecart.inside": {
+      "category": "neutral",
+      "__use_legacy_max_distance": "true",
+      "subtitle": "subtitles.entity.minecart.inside",
+      "sounds": [
+        { "name": "sounds/minecart/inside", "volume": 0.25 }
+      ]
+    },
+    "elytra.loop": {
+      "category": "player",
+      "min_distance": 5.0,
+      "__use_legacy_max_distance": "true",
+      "subtitle": "subtitles.item.elytra.flying",
+      "sounds": [
+        { "name": "sounds/elytra/elytra_loop", "volume": 0.25 }
+      ]
+    }
+  }
+}

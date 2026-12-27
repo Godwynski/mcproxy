@@ -60,9 +60,11 @@ const MODULE_LOOK = {
   antiblind: ["eye", "No blindness"],
   blockesp: ["cube", "Outlines blocks"],
   breadcrumbs: ["trail", "Shows your trail"],
+  darkspots: ["moon", "Where mobs can spawn"],
   esp: ["creeper", "Boxes around mobs"],
   freecam: ["camera", "Camera only"],
   fullbright: ["lamp", "Light everywhere"],
+  gamelook: ["picture", "Fire, water, info"],
   lavaguard: ["bucket", "Warns of hidden lava"],
   nametags: ["tag", "Names through walls"],
   tracers: ["tracer", "Lines to mobs"],
@@ -80,6 +82,7 @@ const MODULE_LOOK = {
   vitalshud: ["heart", "Warns at low health"],
   airplace: ["float", "Places blocks in air"],
   autobuilder: ["house", "Builds a structure"],
+  buildtool: ["cube", "Plan walls, domes"],
   automine: ["crosshair", "Mines what you pick"],
   autofarm: ["wheat", "Harvests, replants"],
   autoplacer: ["wall", "Fills walls, floors"],
@@ -94,6 +97,7 @@ const MODULE_LOOK = {
   chatlog: ["chat", "Saves chat each day"],
   recorder: ["script", "Records your play"],
   chestindex: ["search", "Remembers chests"],
+  organizer: ["chest", "Sorts your things"],
   dangeralert: ["bell", "Warns of creepers"],
   friends: ["star", "Never attacked"],
   macro: ["script", "Runs saved steps"],
@@ -123,8 +127,10 @@ function moduleMatches(mod, query) {
       if (c && c.name) parts.push(c.name);
     }
   }
+  // Every word has to be there, in any order; "auto totem", "autototem" and "totem auto" all find AutoTotem.
   const haystack = parts.filter(Boolean).join(" ").toLowerCase();
-  return haystack.includes(q);
+  const squashed = haystack.replace(/[^a-z0-9]+/g, "");
+  return q.split(/\s+/).every((word) => haystack.includes(word)) || squashed.includes(q.replace(/[^a-z0-9]+/g, "") || q);
 }
 
 function categoryCounts(hacks) {
@@ -222,6 +228,16 @@ const ACTIONS = [
   { group: "Mining", line: ".vein", label: "Mine the vein I just hit" },
   { group: "Mining", line: ".vein stop", label: "Stop VeinMiner" },
   { group: "Mining", line: ".chop stop", label: "Stop TreeChop" },
+  { group: "Builder", line: ".shape next", label: "Builder: next tool" },
+  { group: "Builder", line: ".shape point", label: "Builder: set a point where I look" },
+  { group: "Builder", line: ".shape point feet", label: "Builder: set a point at my feet" },
+  { group: "Builder", line: ".shape turn", label: "Builder: turn the plan" },
+  { group: "Builder", line: ".shape mirror", label: "Builder: mirror the plan" },
+  { group: "Builder", line: ".shape build", label: "Builder: build the plan" },
+  { group: "Builder", line: ".shape undo", label: "Builder: undo the last build" },
+  { group: "Builder", line: ".shape redo", label: "Builder: redo" },
+  { group: "Builder", line: ".shape cancel", label: "Builder: clear the points" },
+  { group: "Builder", line: ".shape stop", label: "Builder: stop the build" },
   { group: "Building", line: ".place select", label: "Auto Place: tap 2 corners" },
   { group: "Building", line: ".place start", label: "Start Auto Place" },
   { group: "Building", line: ".place stop", label: "Stop Auto Place" },
@@ -236,6 +252,15 @@ const ACTIONS = [
   { group: "Travel", line: ".efly", label: "Elytra: fly where I look" },
   { group: "Travel", line: ".efly land", label: "Elytra: land here" },
   { group: "Travel", line: ".efly stop", label: "Elytra: stop" },
+  { group: "Organizer", line: ".organize inventory", label: "Organizer: sort my inventory" },
+  { group: "Organizer", line: ".organize open", label: "Organizer: sort the open chest" },
+  { group: "Organizer", line: ".organize matching", label: "Organizer: put matching into the chest" },
+  { group: "Organizer", line: ".organize unload", label: "Organizer: unload around me" },
+  { group: "Organizer", line: ".organize restock", label: "Organizer: restock my kit" },
+  { group: "Organizer", line: ".organize hotbar", label: "Organizer: restore my hotbar" },
+  { group: "Organizer", line: ".organize junk", label: "Organizer: throw away junk" },
+  { group: "Organizer", line: ".organize start", label: "Organizer: start sorting storage" },
+  { group: "Organizer", line: ".organize stop", label: "Organizer: stop" },
   { group: "In the game", line: ".gui", label: "Modules menu in the game" },
   { group: "In the game", line: ".mods", label: "Main menu in the game" },
   { group: "In the game", line: ".pos", label: "Say where I am" },
@@ -996,7 +1021,7 @@ function quickChips(hacks, pinIds) {
 }
 
 // What a running job says it is doing right now, from /api/live; "" when it does not report.
-const JOB_LIVE_FIELD = { miner: "miner", area: "area", place: "placer", tunnel: "tunnel", tunnel3x3: "tunnel3x3", move: "moving", elytra: "elytra", cut: "cut", automine: "automine" };
+const JOB_LIVE_FIELD = { miner: "miner", area: "area", place: "placer", tunnel: "tunnel", tunnel3x3: "tunnel3x3", move: "moving", elytra: "elytra", cut: "cut", automine: "automine", organize: "organizer" };
 function jobStatus(id, live) {
   const text = live?.[JOB_LIVE_FIELD[id]] || (id === "tunnel" && live?.tunnel3x3) || "";
   return String(text).trim();
@@ -1020,10 +1045,12 @@ const JOBS = [
   { id: "automine", icon: "crosshair", label: "Auto Mine", stop: ".mark stop", module: "automine", panel: true, group: "Mining" },
   { id: "tunnel", icon: "tunnel", label: "Tunnel", stop: ".autotunnel stop", module: "autotunnel", panel: true, group: "Mining" },
   { id: "surface", icon: "up", label: "Surface", stop: ".surface stop", module: "surface", panel: true, group: "Mining" },
+  { id: "builder", icon: "cube", label: "Builder", stop: ".shape stop", module: "buildtool", panel: true, group: "Building" },
   { id: "place", icon: "wall", label: "Auto Place", stop: ".place stop", module: "autoplacer", panel: true, group: "Building" },
   { id: "build", icon: "house", label: "AutoBuild", stop: ".build stop", module: "autobuilder", panel: true, group: "Building" },
   { id: "move", icon: "move", label: "Move", stop: ".goto stop", module: "packetmove", panel: true, group: "Travel & Tools" },
   { id: "elytra", icon: "elytra", label: "Elytra flight", stop: ".efly stop", panel: true, group: "Travel & Tools" },
+  { id: "organize", icon: "chest", label: "Organizer", stop: ".organize stop", module: "organizer", panel: true, group: "Travel & Tools" },
   { id: "macros", icon: "script", label: "Macros", stop: ".macro stop", module: "macro", panel: true, group: "Travel & Tools" },
   { id: "cut", icon: "cut", label: "Packet Cut", stop: ".cut off", panel: true, group: "Travel & Tools" },
   { id: "vein", icon: "pickaxe", label: "VeinMiner", stop: ".vein stop" },
@@ -1092,6 +1119,7 @@ const JOB_LOG_PATTERNS = {
   miner: /diamond miner|\bminer\b(?! area)/i,
   area: /\barea\b/i,
   automine: /\bauto mine\b/i,
+  builder: /\bbuilder:/i,
   place: /\bplace[rd]?\b|auto place\b/i,
   tunnel: /tunnel|3[×x]3|debris/i,
   surface: /surface|mineup/i,
@@ -1099,6 +1127,7 @@ const JOB_LOG_PATTERNS = {
   elytra: /(^|\s)Elytra:/,
   macros: /macro/i,
   cut: /\bcut\b|dropcut/i,
+  organize: /\borganizer\b/i,
 };
 function jobLogMatch(id, text) {
   const re = JOB_LOG_PATTERNS[id];
@@ -1194,6 +1223,8 @@ const CORNER_TARGETS = [
   { id: "place2", label: "Auto Place corner 2", job: "place", cmd: ".place pos2" },
   { id: "mark", label: "Auto Mine block", job: "automine", cmd: ".mark at" },
   { id: "tunnel3x3", label: "3×3 Tunnel target", job: "tunnel", cmd: "" },
+  { id: "org1", label: "Organizer area corner 1", job: "organize", cmd: "" },
+  { id: "org2", label: "Organizer area corner 2", job: "organize", cmd: "" },
   { id: "build", label: "AutoBuild anchor", job: "build", cmd: "" },
 ];
 function cornerCommand(targetId, x, y, z) {
@@ -1226,10 +1257,13 @@ const STEP_KINDS = [
 const TRIGGER_KINDS = [
   ["manual", "Only when I run it"], ["on_join", "When I join"], ["on_health_below", "When my health drops below"],
   ["interval", "Every few seconds"], ["on_chat_match", "When chat matches"],
+  ["on_job_done", "When a job ends"],
 ];
+// The jobs a macro can wait for, by the ids the proxy uses.
+const MACRO_JOBS = [["", "any job"], ...["miner", "area", "automine", "place", "tunnel", "surface", "build", "move", "elytra", "organize"].map((id) => [id, jobById(id).label])];
 const CONDITION_KINDS = [
   ["health_below", "health is below"], ["hunger_below", "hunger is below"], ["has_item", "I carry"], ["module_on", "module is on"],
-  ["module_off", "module is off"], ["within_radius", "I am near"],
+  ["module_off", "module is off"], ["within_radius", "I am near"], ["job_running", "this job runs"],
 ];
 function stepKind(step) {
   if (step?.type !== "cmd") return step?.type || "action";
@@ -1270,6 +1304,119 @@ function worldChoices(targets, realms) {
 function moreSectionsFor(groups, id) {
   const list = Array.isArray(groups) ? groups.filter((g) => Array.isArray(g) && g.length) : [];
   return list.find((g) => g.includes(id)) || list[0] || [];
+}
+
+// ---------- the HUD: progress, endings, scenery ----------
+// How far a job is, from what it says it is doing: "42 of 200 blocks" or "240 left (360 mined)".
+// null when it gives no total, so the bar never invents a number.
+function jobProgress(text) {
+  const t = String(text || "").replace(/(\d),(?=\d{3})/g, "$1");
+  let done, total;
+  const of = /(\d+) of (\d+) (?:blocks?|placed)/.exec(t), left = /(\d+) left \((\d+) mined\)/.exec(t);
+  if (of) { done = Number(of[1]); total = Number(of[2]); }
+  else if (left) { done = Number(left[2]); total = done + Number(left[1]); }
+  if (!total) return null;
+  return { done, total, percent: Math.min(100, Math.floor((done / total) * 100)) };
+}
+
+// "3 min", "1 h 4 min", "20 s".
+function spanText(ms) {
+  const s = Math.max(0, Math.round(Number(ms) / 1000) || 0);
+  if (s < 60) return s + " s";
+  const m = Math.round(s / 60);
+  return m < 60 ? m + " min" : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+}
+
+// Which jobs began and ended between two polls. `open` maps id -> { at, status } for what is running.
+function trackRuns(open, health, live, now) {
+  const next = new Map(), ended = [];
+  const running = runningJobs(health);
+  for (const j of running) {
+    const was = open.get(j.id);
+    next.set(j.id, { at: was?.at ?? now, status: jobStatus(j.id, live) || was?.status || "" });
+  }
+  for (const [id, was] of open) if (!next.has(id)) ended.push({ id, at: was.at, ms: now - was.at, status: was.status });
+  return { open: next, ended };
+}
+
+// "12 runs, 4 h 10 min in all"; "" until there is something to add up.
+function jobTotals(runs) {
+  const list = Array.isArray(runs) ? runs : [];
+  return list.length < 2 ? "" : `${list.length} runs, ${spanText(list.reduce((n, r) => n + (Number(r.ms) || 0), 0))} in all`;
+}
+
+// The colour of the air around you: open sky, stone, deepslate, or the other two dimensions.
+function skyTone(dim, y) {
+  if (dim === 1) return "nether";
+  if (dim === 2) return "end";
+  const h = Number(y);
+  return !Number.isFinite(h) || h >= 58 ? "sky" : h >= 0 ? "stone" : "deep";
+}
+
+// The first pinned switches that exist, for the hotbar slots 6 to 9.
+function hotbarPins(items, pins, count = 4) {
+  const list = Array.isArray(items) ? items : [];
+  const out = [];
+  for (const pin of Array.isArray(pins) ? pins : DEFAULT_STARTER_PINS) {
+    const id = String(pin);
+    const m = list.find((x) => (id.startsWith("w:") ? !x.hack_id && x.id === id.slice(2) : x.hack_id === id));
+    if (m && moduleKind(m) === "switch" && !out.includes(m)) out.push(m);
+    if (out.length === count) break;
+  }
+  return out;
+}
+
+// The road to a world in four steps, from the health checks. The first step that is not ready is where
+// to look, so the ones after it only wait.
+function routeSteps(health) {
+  const checks = new Map((Array.isArray(health?.checks) ? health.checks : []).map((c) => [c.id, c]));
+  const stops = [["Proxy", ["proxy"]], ["MuMu", ["adb"]], ["Game link", ["tcp", "udp"]], ["World", ["upstream"]]];
+  let blocked = false;
+  return stops.map(([label, ids]) => {
+    const list = ids.map((id) => checks.get(id)).filter(Boolean);
+    const bad = list.find((c) => c.state === "problem");
+    const ready = list.length > 0 && list.every((c) => c.state === "ready" || c.state === "disabled");
+    const state = bad ? "err" : ready && !blocked ? "ok" : "off";
+    const detail = (bad || list.find((c) => c.state !== "ready") || list[0])?.detail || "";
+    if (state !== "ok") blocked = true;
+    return { label, state, detail, icon: state === "ok" ? "check" : state === "err" ? "warn" : "clock", word: state === "ok" ? ", ready" : state === "err" ? ", problem" : ", waiting" };
+  });
+}
+
+// Percent of an item's durability that is left, null for things that do not wear.
+function wearLeft(it) {
+  const max = Number(it?.max_durability) || 0;
+  return max > 0 ? Math.max(0, Math.min(100, Math.round((Number(it.durability) || 0) / max * 100))) : null;
+}
+
+// Armour from head to feet, then the off hand; only what is there.
+function wornItems(state) {
+  const armor = Array.isArray(state?.armor) ? state.armor : [];
+  const names = ["Head", "Chest", "Legs", "Feet"];
+  const out = armor.map((it, i) => [names[it?.slot ?? i] || "Worn", it]);
+  if (state?.offhand) out.push(["Off hand", state.offhand]);
+  return out.filter(([, it]) => it && it.name);
+}
+
+// Coordinates in whatever shape they were copied: "120 64 -300", "X: 120, Z: -300", "(120, 64, -300)".
+// Two numbers are X and Z. Anything with other words in it is not a place.
+function coordsIn(text) {
+  const t = String(text || "").trim();
+  if (!t || !/^[-\d.,;:/()[\]\s=~xyzXYZ]+$/.test(t)) return null;
+  const n = (t.match(/-?\d+(?:\.\d+)?/g) || []).map((v) => Math.floor(Number(v)));
+  if (n.some((v) => Math.abs(v) > 30000000)) return null;
+  if (n.length === 2) return { x: n[0], y: null, z: n[1] };
+  return n.length === 3 ? { x: n[0], y: n[1], z: n[2] } : null;
+}
+
+// What this page remembers about itself. Unknown or broken values fall back one by one.
+const DEFAULT_PREFS = { size: "normal", sound: false, notify: false, scenery: true };
+function normalizePrefs(saved) {
+  const s = saved && typeof saved === "object" ? saved : {};
+  const out = { ...DEFAULT_PREFS };
+  if (["small", "normal", "large"].includes(s.size)) out.size = s.size;
+  for (const k of ["sound", "notify", "scenery"]) if (typeof s[k] === "boolean") out[k] = s[k];
+  return out;
 }
 
 // ---------- workspace panes ----------
@@ -1355,6 +1502,7 @@ function dragSizes(sizes, slot, delta) {
 
 if (typeof globalThis !== "undefined") {
   Object.assign(globalThis, {
+    jobProgress, spanText, trackRuns, jobTotals, skyTone, hotbarPins, routeSteps, wearLeft, wornItems, coordsIn, DEFAULT_PREFS, normalizePrefs,
     moreSectionsFor,
     JOBS,
     JOB_PANELS,
@@ -1379,6 +1527,7 @@ if (typeof globalThis !== "undefined") {
     STEP_KINDS,
     TRIGGER_KINDS,
     CONDITION_KINDS,
+    MACRO_JOBS,
     stepKind,
     newStep,
     newMacro,
